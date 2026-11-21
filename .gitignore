@@ -1,0 +1,16 @@
+## .NET build output
+bin/
+obj/
+*.user
+
+## Rider / VS
+.idea/
+.vs/
+
+## Sample output artifacts
+*.docx
+*.pdf
+!FluentDocx.Samples/**
+
+## OS
+.DS_Store
