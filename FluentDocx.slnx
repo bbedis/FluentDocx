@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="FluentDocx.Samples/FluentDocx.Samples.csproj" />
+  <Project Path="FluentDocx.Tests/FluentDocx.Tests.csproj" />
+  <Project Path="FluentDocx/FluentDocx.csproj" />
+</Solution>

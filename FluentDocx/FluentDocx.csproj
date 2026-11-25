@@ -1,0 +1,25 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+
+    <PackageId>FluentDocx</PackageId>
+    <RootNamespace>FluentDocx</RootNamespace>
+    <AssemblyName>FluentDocx</AssemblyName>
+    <Authors>FluentDocx contributors</Authors>
+    <Description>A fluent, Office-free .NET library to create Word .docx files and export PDF, from an in-memory document model.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Allowed dependencies ONLY. See CLAUDE.md hard constraints.
+         DocumentFormat.OpenXml (MIT) and QuestPDF (community license, free under $1M annual revenue). -->
+    <PackageReference Include="DocumentFormat.OpenXml" Version="3.5.1" />
+    <PackageReference Include="QuestPDF" Version="2026.9.2" />
+  </ItemGroup>
+
+</Project>

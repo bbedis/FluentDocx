@@ -4,9 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## State
 
-Greenfield — design approved 2026-11-20, **not yet scaffolded**. The only file is the design doc
-`docs/superpowers/specs/2026-11-20-fluentdocx-design.md` — read it first, it is the source of truth.
-No `.sln`/code exists yet; the next step is `writing-plans`, then scaffolding + `git init`.
+Scaffolded and green. **v1** (build-from-zero) and **v2 slice 1** are implemented; the suite is
+green on net8/9/10 (build clean, tests passing). Design docs are the source of truth under
+`docs/superpowers/`: v1 `2026-11-20-fluentdocx-design.md`, v2 slice 1
+`2026-11-22-fluentdocx-v2-headers-footers-design.md`, and the next slice
+`2026-11-23-fluentdocx-v3-reports-design.md` (not yet built).
 
 ## Goal
 
@@ -39,8 +41,9 @@ path from `Create(path)` or throws; an unknown extension throws (no silent fallb
 `Save`/`SaveAs`/`SavePdf`, basic bold/italic/size formatting. PDF = QuestPDF for paragraphs/headings/tables.
 Tests: docx round-trip (re-open the produced file, assert content) + PDF smoke (file produced, expected page count).
 
-**Deferred to v2**: images, sections, headers/footers, `PAGE`/`NUMPAGES` fields, styles/fonts,
-hyperlinks, numbered/bulleted lists, document merge, template engine, bookmarks/Word fields, protection.
+**v2 slice 1 (done)**: document-global header/footer, `PAGE`/`NUMPAGES` fields, `AddSection()`.
+**Still deferred**: images, styles/fonts, hyperlinks, numbered/bulleted lists, document merge,
+template engine, bookmarks/Word fields, protection.
 
 ## Workflow (once the `.sln` exists — after writing-plans + scaffold)
 
@@ -48,9 +51,9 @@ hyperlinks, numbered/bulleted lists, document merge, template engine, bookmarks/
 - Test all: `dotnet test`
 - Single test: `dotnet test --filter "FullyQualifiedName~NameOfTest"`
 - Run a sample: `dotnet run --project FluentDocx.Samples`
-- Guard the dependency rule: `dotnet list package -r net8.0` must show only OpenXml + QuestPDF.
+- Guard the dependency rule: `dotnet list package --project FluentDocx/FluentDocx.csproj` must show only OpenXml + QuestPDF.
 
 ## Planned structure
 
-`FluentDocx/` (class lib, multi-target), `FluentDocx.Tests/`, `FluentDocx.Samples/`, `FluentDocx.sln`.
+`FluentDocx/` (class lib, multi-target), `FluentDocx.Tests/`, `FluentDocx.Samples/`, `FluentDocx.slnx`.
 Intended package license: MIT.

@@ -10,7 +10,6 @@ obj/
 ## Sample output artifacts
 *.docx
 *.pdf
-!FluentDocx.Samples/**
 
 ## OS
 .DS_Store

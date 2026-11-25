@@ -1,0 +1,303 @@
+using DocumentFormat.OpenXml;
+using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Wordprocessing;
+using FluentDocx.Model;
+
+namespace FluentDocx.Serialization;
+
+/// <summary>
+/// Default <see cref="IDocxSerializer"/> backed by the Open XML SDK. The
+/// in-memory model is the source of truth; this walks it and emits a valid
+/// <c>.docx</c> package. Text escaping (XML metacharacters, non-ASCII, newlines)
+/// is handled by the SDK — we never hand-escape.
+/// </summary>
+public sealed class OpenXmlDocxSerializer : IDocxSerializer
+{
+    /// <inheritdoc />
+    public void Serialize(WordDocument doc, Stream target)
+    {
+        ArgumentNullException.ThrowIfNull(doc);
+        ArgumentNullException.ThrowIfNull(target);
+
+        // WordprocessingDocument.Create owns the target stream; disposing flushes it.
+        using var wordDoc = WordprocessingDocument.Create(target, WordprocessingDocumentType.Document);
+        var mainDocument = wordDoc.AddMainDocumentPart();
+
+        // A freshly created MainDocumentPart has no Document and no Body. Assign both back
+        // to the part (not to a local) so the content we build is the content that gets saved.
+        var document = mainDocument.Document ??= new Document();
+        var body = document.Body ??= new Body();
+
+        // Ensure a fresh Body so we control child ordering: content first, sectPr last.
+        body.RemoveAllChildren();
+
+        // Create the header/footer parts up front so every section can reference them by id.
+        // OpenXml 3.x: parts are added generically via AddNewPart<T>() and addressed by the
+        // relationship id resolved through GetIdOfPart(part).
+        var headerPart = doc.HeaderContent is null
+            ? null
+            : BuildHeaderPart(mainDocument, doc.HeaderContent);
+        var footerPart = doc.FooterContent is null
+            ? null
+            : BuildFooterPart(mainDocument, doc.FooterContent);
+        var headerId = headerPart is null ? null : mainDocument.GetIdOfPart(headerPart);
+        var footerId = footerPart is null ? null : mainDocument.GetIdOfPart(footerPart);
+
+        foreach (var element in doc.Elements)
+        {
+            switch (element)
+            {
+                case WordParagraph paragraph:
+                    body.AppendChild(ToParagraph(paragraph));
+                    break;
+
+                case WordTable table:
+                    body.AppendChild(ToTable(table));
+                    break;
+
+                case WordSection _:
+                    // A new section on a new page. The section break lives in the w:pPr of the
+                    // paragraph that *closes* the ending section; the canonical OOXML way to
+                    // force a break is an (empty) paragraph whose pPr carries the sectPr.
+                    body.AppendChild(ToSectionBreakParagraph(headerId, footerId));
+                    break;
+            }
+        }
+
+        // The final section's w:sectPr is the last child of the body.
+        body.AppendChild(ToSectionProperties(nextPage: false, headerId, footerId));
+        wordDoc.Save();
+    }
+
+    private static HeaderPart BuildHeaderPart(MainDocumentPart main, WordPageContent content)
+    {
+        var part = main.AddNewPart<HeaderPart>();
+        var header = part.Header ??= new Header();
+        header.AppendChild(ToPageContentParagraph(content));
+        return part;
+    }
+
+    private static FooterPart BuildFooterPart(MainDocumentPart main, WordPageContent content)
+    {
+        var part = main.AddNewPart<FooterPart>();
+        var footer = part.Footer ??= new Footer();
+        footer.AppendChild(ToPageContentParagraph(content));
+        return part;
+    }
+
+    private static Paragraph ToPageContentParagraph(WordPageContent content)
+    {
+        var paragraph = new Paragraph();
+
+        // pPr (when present) must precede the runs; a left alignment needs no w:jc (Word's
+        // default), so we only emit one for center/right.
+        if (content.Alignment != PageContentAlignment.Left)
+        {
+            // OpenXml 3.x: w:jc is the Justification class with JustificationValues.
+            var properties = new ParagraphProperties
+            {
+                Justification = new Justification
+                {
+                    Val = content.Alignment switch
+                    {
+                        PageContentAlignment.Center => JustificationValues.Center,
+                        PageContentAlignment.Right => JustificationValues.Right,
+                        _ => JustificationValues.Left,
+                    },
+                },
+            };
+            paragraph.AppendChild(properties);
+        }
+
+        foreach (var item in content.Items)
+        {
+            switch (item)
+            {
+                case WordTextItem text:
+                    paragraph.AppendChild(ToRun(text.Text, bold: false, italic: false, fontSize: null, fontName: null));
+                    break;
+
+                case WordFieldItem field:
+                    AppendField(paragraph, field.Kind);
+                    break;
+            }
+        }
+
+        return paragraph;
+    }
+
+    // The canonical complex field: a run sequence of FieldChar(begin) / FieldCode (w:instrText) /
+    // FieldChar(separate) / Text(cached value) / FieldChar(end) — the form Word itself
+    // produces, and the easiest to assert on round-trip (look for the w:instrText).
+    private static void AppendField(Paragraph paragraph, WordFieldKind kind)
+    {
+        var instruction = kind == WordFieldKind.NumPages ? " NUMPAGES " : " PAGE ";
+        // A sane cached value so the file is not "0 / 0" until Word refreshes the field.
+        var cachedValue = "1";
+
+        paragraph.AppendChild(new Run(new FieldChar { FieldCharType = FieldCharValues.Begin }));
+        // OpenXml 3.x: w:instrText is the FieldCode class (InstrText was the 2.x name).
+        paragraph.AppendChild(new Run(new FieldCode { Text = instruction }));
+        paragraph.AppendChild(new Run(new FieldChar { FieldCharType = FieldCharValues.Separate }));
+        paragraph.AppendChild(new Run(new Text(cachedValue) { Space = SpaceProcessingModeValues.Preserve }));
+        paragraph.AppendChild(new Run(new FieldChar { FieldCharType = FieldCharValues.End }));
+    }
+
+    // A section break: an empty paragraph whose pPr carries a w:sectPr with
+    // SectionType = nextPage plus the shared header/footer references.
+    private static Paragraph ToSectionBreakParagraph(string? headerId, string? footerId)
+    {
+        var properties = new ParagraphProperties();
+        properties.AppendChild(ToSectionProperties(nextPage: true, headerId, footerId));
+        var paragraph = new Paragraph();
+        paragraph.AppendChild(properties);
+        return paragraph;
+    }
+
+    // Builds a w:sectPr referencing the shared header/footer parts (same id on every section,
+    // so the header/footer repeats) and, when nextPage, marks a new-section-on-new-page break.
+    private static SectionProperties ToSectionProperties(bool nextPage, string? headerId, string? footerId)
+    {
+        var sectionProperties = new SectionProperties();
+
+        // Schema order (CT_SectPr): headerReference, footerReference, then type (SectionType).
+        // OpenXml 3.x: reference ids and types are plain strings (the 2.x enums are gone).
+        if (headerId is not null)
+        {
+            sectionProperties.AppendChild(new HeaderReference
+            {
+                Id = headerId,
+                Type = HeaderFooterValues.Default,
+            });
+        }
+
+        if (footerId is not null)
+        {
+            sectionProperties.AppendChild(new FooterReference
+            {
+                Id = footerId,
+                Type = HeaderFooterValues.Default,
+            });
+        }
+
+        if (nextPage)
+        {
+            sectionProperties.AppendChild(new SectionType { Val = SectionMarkValues.NextPage });
+        }
+
+        return sectionProperties;
+    }
+
+    private static Paragraph ToParagraph(WordParagraph p)
+    {
+        var paragraph = new Paragraph();
+
+        if (p.HeadingLevel is int level)
+        {
+            // In Open XML 3.x ParagraphStyleId.Val is a StringValue (the old StyleName
+            // enum no longer exists), so we emit the built-in "Heading1..Heading9" id
+            // directly as a string. AddHeading already gates the 1..9 range.
+            var properties = new ParagraphProperties();
+            properties.AppendChild(new ParagraphStyleId { Val = $"Heading{level}" });
+            paragraph.AppendChild(properties); // pPr must precede the run.
+        }
+
+        paragraph.AppendChild(ToRun(p.Text, p.Bold, p.Italic, p.FontSize, p.FontName));
+        return paragraph;
+    }
+
+    private static Run ToRun(string text, bool bold, bool italic, double? fontSize, string? fontName)
+    {
+        var run = new Run();
+
+        var props = new RunProperties();
+        if (bold)
+        {
+            props.Bold = new Bold();
+        }
+
+        if (italic)
+        {
+            props.Italic = new Italic();
+        }
+
+        if (fontSize is double size)
+        {
+            // w:sz is measured in half-points (12pt -> 24); Open XML 3.x types
+            // FontSize.Val as a StringValue, so the number is passed as a string.
+            var halfPoints = (int)Math.Round(size * 2);
+            props.FontSize = new FontSize { Val = halfPoints.ToString() };
+        }
+
+        if (!string.IsNullOrEmpty(fontName))
+        {
+            // The run font is w:rFonts (RunFonts). Open XML 3.x renamed the per-script
+            // family properties: HAnsi -> HighAnsi, EastAsian -> EastAsia, Cs ->
+            // ComplexScript (Ascii keeps its name). All are StringValue, so the
+            // implicit string conversion applies.
+            props.RunFonts = new RunFonts
+            {
+                Ascii = fontName,
+                HighAnsi = fontName,
+                EastAsia = fontName,
+                ComplexScript = fontName,
+            };
+        }
+
+        if (props.ChildElements.Count > 0)
+        {
+            run.AppendChild(props);
+        }
+
+        run.AppendChild(new Text(text ?? string.Empty) { Space = SpaceProcessingModeValues.Preserve });
+        return run;
+    }
+
+    private static Table ToTable(WordTable table)
+    {
+        // Normalize ragged rows to the widest row's column count.
+        var maxColumns = table.Rows.Count == 0 ? 0 : table.Rows.Max(r => r.Cells.Count);
+
+        var tableGrid = new TableGrid();
+        const int defaultColumnWidth = 3000; // twips, a sensible default column width
+        for (var i = 0; i < maxColumns; i++)
+        {
+            // GridCol was renamed GridColumn in Open XML 3.x; its Width is a StringValue
+            // (twips), so the column width is passed as a string.
+            tableGrid.AppendChild(new GridColumn { Width = defaultColumnWidth.ToString() });
+        }
+
+        var ooxmlTable = new Table();
+        ooxmlTable.AppendChild(tableGrid);
+
+        foreach (var row in table.Rows)
+        {
+            var ooxmlRow = new TableRow();
+
+            foreach (var cell in row.Cells)
+            {
+                ooxmlRow.AppendChild(ToCell(cell));
+            }
+
+            // Pad short rows so every row has exactly maxColumns cells.
+            for (var i = row.Cells.Count; i < maxColumns; i++)
+            {
+                ooxmlRow.AppendChild(ToCell(new WordCell(string.Empty)));
+            }
+
+            ooxmlTable.AppendChild(ooxmlRow);
+        }
+
+        return ooxmlTable;
+    }
+
+    private static TableCell ToCell(WordCell cell)
+    {
+        var paragraph = new Paragraph();
+        paragraph.AppendChild(ToRun(cell.Text, cell.Bold, italic: false, fontSize: null, fontName: null));
+
+        var tableCell = new TableCell();
+        tableCell.AppendChild(paragraph);
+        return tableCell;
+    }
+}
