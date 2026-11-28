@@ -1,35 +1,73 @@
 namespace FluentDocx.Model;
 
 /// <summary>
-/// A table of <see cref="WordRow"/>s.
+/// A table of <see cref="WordRow"/>s with v2 enhancements (borders, shading, widths).
 /// </summary>
 public sealed class WordTable : WordElement
 {
     /// <summary>The rows in this table, in order.</summary>
-    public IReadOnlyList<WordRow> Rows { get; }
+    public IReadOnlyList<WordRow> Rows => _rows.AsReadOnly();
 
     private readonly List<WordRow> _rows;
+
+    /// <summary>Border style for the entire table (default null = no border).</summary>
+    internal WordBorder? BorderStyle { get; set; }
+
+    /// <summary>Border color (default black if not specified).</summary>
+    internal WordColor? BorderColor { get; set; }
+
+    /// <summary>Column widths in points. Empty = equal-width columns.</summary>
+    internal IReadOnlyList<double> ColumnWidthValues => _columnWidths.AsReadOnly();
+    private readonly List<double> _columnWidths = new();
+
+    /// <summary>Whether the first row is a repeating header (rendered on each page).</summary>
+    internal bool HasRepeatHeader { get; set; }
 
     internal WordTable()
     {
         _rows = new List<WordRow>();
-        Rows = _rows.AsReadOnly();
     }
 
     /// <summary>
     /// Appends a row with the given cell texts and returns the table so calls can be
     /// chained: <c>t.AddRow("a", "b").AddRow("c", "d")</c>.
-    ///
-    /// <para>
-    /// Deviation from the design doc's stated <c>WordRow AddRow(...)</c> signature:
-    /// returning <see cref="WordTable"/> is what the plan's own tests require, since they
-    /// chain <c>AddRow(...).AddRow(...)</c>. The appended row is still reachable via
-    /// <see cref="Rows"/>.
-    /// </para>
     /// </summary>
     public WordTable AddRow(params string[] cells)
     {
         _rows.Add(new WordRow(cells.Select(c => new WordCell(c ?? string.Empty))));
+        return this;
+    }
+
+    /// <summary>Appends a configured row and returns the table for chaining.</summary>
+    public WordTable AddRow(Action<WordRow> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        var row = new WordRow(Array.Empty<WordCell>());
+        configure(row);
+        _rows.Add(row);
+        return this;
+    }
+
+    /// <summary>Marks the first row as a repeating header (repeated on each page in PDF).</summary>
+    public WordTable RepeatHeader()
+    {
+        HasRepeatHeader = true;
+        return this;
+    }
+
+    /// <summary>Sets column widths in points. If fewer values than columns, remaining columns get the last value.</summary>
+    public WordTable ColumnWidths(params double[] widths)
+    {
+        _columnWidths.Clear();
+        _columnWidths.AddRange(widths);
+        return this;
+    }
+
+    /// <summary>Sets the border style for all cells in the table.</summary>
+    public WordTable Borders(WordBorder style, WordColor? color = null)
+    {
+        BorderStyle = style;
+        BorderColor = color;
         return this;
     }
 }

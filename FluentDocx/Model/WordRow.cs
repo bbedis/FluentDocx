@@ -9,8 +9,28 @@ public sealed class WordRow
     /// <summary>The cells in this row, in order.</summary>
     public IReadOnlyList<WordCell> Cells { get; }
 
+    private readonly List<WordCell> _cells;
+
     internal WordRow(IEnumerable<WordCell> cells)
     {
-        Cells = cells.ToList();
+        _cells = cells.ToList();
+        Cells = _cells.AsReadOnly();
+    }
+
+    /// <summary>Appends a cell with the given text and returns the row for chaining.</summary>
+    public WordRow AddCell(string text)
+    {
+        _cells.Add(new WordCell(text ?? string.Empty));
+        return this;
+    }
+
+    /// <summary>Appends a configured cell and returns the row for chaining.</summary>
+    public WordRow AddCell(Action<WordCell> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        var cell = new WordCell(string.Empty);
+        configure(cell);
+        _cells.Add(cell);
+        return this;
     }
 }

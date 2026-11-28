@@ -382,35 +382,123 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
     private static Table ToTable(WordTable table)
     {
-        // Normalize ragged rows to the widest row's column count.
         var maxColumns = table.Rows.Count == 0 ? 0 : table.Rows.Max(r => r.Cells.Count);
 
+        // --- Table grid (column definitions) ---
+        double[] finalWidths = maxColumns > 0
+            && table.ColumnWidthValues.Count == maxColumns
+                ? table.ColumnWidthValues.ToArray()
+                : Enumerable.Repeat(3000, maxColumns).Select(x => (double)x).ToArray(); // twips default
+
         var tableGrid = new TableGrid();
-        const int defaultColumnWidth = 3000; // twips, a sensible default column width
         for (var i = 0; i < maxColumns; i++)
+            tableGrid.AppendChild(new GridColumn { Width = ((int)Math.Round(finalWidths[i])).ToString() });
+
+        // --- Borders ---
+        BorderValues borderVal = table.BorderStyle switch
         {
-            // GridCol was renamed GridColumn in Open XML 3.x; its Width is a StringValue
-            // (twips), so the column width is passed as a string.
-            tableGrid.AppendChild(new GridColumn { Width = defaultColumnWidth.ToString() });
+            WordBorder.Single => BorderValues.Single,
+            WordBorder.Double => BorderValues.Double,
+            WordBorder.Dashed => BorderValues.DashSmallGap,
+            WordBorder.Dotted => BorderValues.DotDash,
+            WordBorder.Thick => BorderValues.Thick,
+            _ => BorderValues.None,
+        };
+        string borderClr = table.BorderColor?.Hex ?? "000000";
+
+        TableBorders tblBorders;
+        if (borderVal != BorderValues.None)
+        {
+            Border mkBorder() => new Border { Val = borderVal, Color = borderClr, Size = 4 };
+            Border mkNoBorder() => new Border { Val = BorderValues.None, Color = "auto", Size = 0 };
+            tblBorders = new(
+                mkBorder(), mkBorder(), mkBorder(), mkBorder(),
+                maxColumns > 1 ? mkBorder() : mkNoBorder(),
+                maxColumns > 1 ? mkBorder() : mkNoBorder());
+        }
+        else
+        {
+            Border mkNoBorder() => new Border { Val = BorderValues.None, Color = "auto", Size = 0 };
+            tblBorders = new(mkNoBorder(), mkNoBorder(), mkNoBorder(), mkNoBorder(), mkNoBorder(), mkNoBorder());
         }
 
+        // --- Column widths (points → twips) if specified, else reuse tableGrid ---
+        DocumentFormat.OpenXml.Wordprocessing.TableGrid? widthGrid = null;
+        if (table.ColumnWidthValues.Count > 0 && table.ColumnWidthValues.Count == maxColumns)
+        {
+            widthGrid = new TableGrid();
+            foreach (var w in table.ColumnWidthValues)
+                widthGrid.AppendChild(new GridColumn { Width = ((int)Math.Round(w * 20)).ToString() });
+        }
+
+        // --- Build table ---
         var ooxmlTable = new Table();
-        ooxmlTable.AppendChild(tableGrid);
+        // Use widthGrid if available, else the default tableGrid.
+        ooxmlTable.AppendChild(widthGrid ?? tableGrid);
+
+        var tblProps = new DocumentFormat.OpenXml.Wordprocessing.TableProperties();
+        tblProps.AppendChild(tblBorders);
+        // widthGrid already appended above as the table's grid — no need to re-add.
+        ooxmlTable.AppendChild(tblProps);
+
+        // --- Rows ---
+        var hasHeader = table.HasRepeatHeader;
+
+        if (table.Rows.Count == 0)
+        {
+            // Empty table — still emit a valid (empty) structure.
+            ooxmlTable.AppendChild(new TableRow(
+                new TableCell(new Paragraph(new Run(new Text(string.Empty))))));
+            return ooxmlTable;
+        }
 
         foreach (var row in table.Rows)
         {
             var ooxmlRow = new TableRow();
 
-            foreach (var cell in row.Cells)
+            if (hasHeader && row == table.Rows.First())
             {
-                ooxmlRow.AppendChild(ToCell(cell));
+                hasHeader = false;
+                var rowProps = new DocumentFormat.OpenXml.Wordprocessing.TableRowProperties();
+                rowProps.AppendChild(new TableHeader()); // presence alone = repeat header in OOXML
+                ooxmlRow.PrependChild(rowProps);
             }
 
-            // Pad short rows so every row has exactly maxColumns cells.
-            for (var i = row.Cells.Count; i < maxColumns; i++)
+            foreach (var cell in row.Cells)
             {
-                ooxmlRow.AppendChild(ToCell(new WordCell(string.Empty)));
+                var ooxmlCell = ToCell(cell, maxColumns);
+
+                if (cell.ColSpan > 1 || cell.VerticalAlignment.HasValue)
+                {
+                    var cellProps = new DocumentFormat.OpenXml.Wordprocessing.TableCellProperties();
+                    if (cell.ColSpan > 1) cellProps.AppendChild(new GridSpan { Val = cell.ColSpan });
+                    if (cell.VerticalAlignment.HasValue)
+                    {
+                        // Use string-based approach; the OOXML schema accepts strings for vertical alignment.
+                        var vert = cell.VerticalAlignment.Value switch
+                        {
+                            WordVerticalAlignment.Top => "top",
+                            WordVerticalAlignment.Center => "center",
+                            _ => "bottom",
+                        };
+                        // Use TableCellVerticalAlignment with typed enum values.
+                        var va = new DocumentFormat.OpenXml.Wordprocessing.TableCellVerticalAlignment();
+                        va.Val = cell.VerticalAlignment.Value switch
+                        {
+                            WordVerticalAlignment.Top => DocumentFormat.OpenXml.Wordprocessing.TableVerticalAlignmentValues.Top,
+                            WordVerticalAlignment.Center => DocumentFormat.OpenXml.Wordprocessing.TableVerticalAlignmentValues.Center,
+                            _ => DocumentFormat.OpenXml.Wordprocessing.TableVerticalAlignmentValues.Bottom,
+                        };
+                        cellProps.AppendChild(va);
+                    }
+                    ooxmlCell.PrependChild(cellProps);
+                }
+
+                ooxmlRow.AppendChild(ooxmlCell);
             }
+
+            for (var i = row.Cells.Count; i < maxColumns; i++)
+                ooxmlRow.AppendChild(ToCell(new WordCell(string.Empty), 0));
 
             ooxmlTable.AppendChild(ooxmlRow);
         }
@@ -418,13 +506,26 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         return ooxmlTable;
     }
 
-    private static TableCell ToCell(WordCell cell)
+    private static TableCell ToCell(WordCell cell, int maxColumns)
     {
         var paragraph = new Paragraph();
         paragraph.AppendChild(ToRun(cell.Text, cell.Bold, italic: false, fontSize: null, fontName: null));
 
         var tableCell = new TableCell();
         tableCell.AppendChild(paragraph);
+
+        if (cell.ShadeColor is WordColor shadeColor)
+        {
+            // Shading must be on the cell's tcPr, not on the paragraph.
+            var shdProp = new DocumentFormat.OpenXml.Wordprocessing.TableCellProperties();
+            shdProp.AppendChild(new Shading
+            {
+                Val = ShadingPatternValues.Clear,
+                Fill = shadeColor.Hex,
+            });
+            tableCell.PrependChild(shdProp);
+        }
+
         return tableCell;
     }
 }
