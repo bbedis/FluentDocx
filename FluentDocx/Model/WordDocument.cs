@@ -15,6 +15,8 @@ namespace FluentDocx.Model;
 public sealed class WordDocument : IDisposable
 {
     private readonly List<WordElement> _elements;
+    private readonly Dictionary<string, WordStyle> _styles = new();
+    private readonly WordProperties _properties = new();
 
     /// <summary>The elements in document order. Exposed for tests and serializers.</summary>
     public IReadOnlyList<WordElement> Elements => _elements.AsReadOnly();
@@ -91,6 +93,18 @@ public sealed class WordDocument : IDisposable
         ArgumentNullException.ThrowIfNull(configure);
         var paragraph = new WordParagraph(string.Empty);
         configure(paragraph);
+        // Sync paragraph.Text into the first run so the serializer (which walks Runs) picks it up.
+        // Runs is an immutable array-backed list — must rebuild to update.
+        if (paragraph.Runs.Count > 0 && string.IsNullOrEmpty(paragraph.Runs[0].Text) && !string.IsNullOrEmpty(paragraph.Text))
+        {
+            var runsList = ((List<WordRun>)((IList<WordRun>)paragraph.Runs).ToList()).ToList();
+            runsList[0] = new WordRun(paragraph.Text)
+            {
+                Bold = paragraph.Bold, Italic = paragraph.Italic,
+                FontSize = paragraph.FontSize, FontName = paragraph.FontName
+            };
+            paragraph.Runs = runsList.AsReadOnly();
+        }
         _elements.Add(paragraph);
         return this;
     }
@@ -148,6 +162,43 @@ public sealed class WordDocument : IDisposable
         _elements.Add(new WordSection());
         return this;
     }
+
+    /// <summary>Adds a multi-run body paragraph, configured through the lambda.</summary>
+    public WordDocument AddParagraph(Action<WordRunBuilder> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        var builder = new WordRunBuilder();
+        configure(builder);
+        var paragraph = new WordParagraph();
+        builder.BuildInto(paragraph);
+        _elements.Add(paragraph);
+        return this;
+    }
+
+    /// <summary>Registers a named style. Last call per name wins.</summary>
+    public WordDocument Style(string name, Action<WordStyle> configure)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(configure);
+        var style = new WordStyle(name);
+        configure(style);
+        _styles[name] = style;
+        return this;
+    }
+
+    /// <summary>Configures document metadata (author, title, etc.).</summary>
+    public WordDocument Properties(Action<WordProperties> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        configure(_properties);
+        return this;
+    }
+
+    /// <summary>The registered styles, exposed for serializers.</summary>
+    internal IReadOnlyDictionary<string, WordStyle> Styles => _styles.AsReadOnly();
+
+    /// <summary>The document metadata, exposed for serializers.</summary>
+    internal WordProperties PropertiesModel => _properties;
 
     /// <summary>
     /// Writes the document to the path stored by <see cref="Create(string)"/>, routing by

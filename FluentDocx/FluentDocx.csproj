@@ -13,6 +13,7 @@
     <Description>A fluent, Office-free .NET library to create Word .docx files and export PDF, from an in-memory document model.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+    <InternalsVisibleTo>FluentDocx.Tests</InternalsVisibleTo>
   </PropertyGroup>
 
   <ItemGroup>

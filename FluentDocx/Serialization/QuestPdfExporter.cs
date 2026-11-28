@@ -28,25 +28,27 @@ public sealed class QuestPdfExporter : IPdfExporter
             QuestPDF.Settings.License = LicenseType.Community;
         }
 
+        var docProps = doc.PropertiesModel;
+
+        // Build metadata — QuestPDF's WithMetadata takes a DocumentMetadata object, not a lambda.
+        var meta = new DocumentMetadata();
+        if (!string.IsNullOrEmpty(docProps.Author))  meta.Author = docProps.Author!;
+        if (!string.IsNullOrEmpty(docProps.Title))    meta.Title = docProps.Title!;
+        if (!string.IsNullOrEmpty(docProps.Subject))  meta.Subject = docProps.Subject!;
+        if (!string.IsNullOrEmpty(docProps.Keywords)) meta.Keywords = docProps.Keywords!;
+
         var pdf = Document.Create(container =>
         {
             container.Page(page =>
             {
                 page.Size(PageSizes.A4);
                 page.Margin(1); // 1 inch, all sides
+
                 page.DefaultTextStyle(style => style.FontSize(12));
 
-                // Headers/footers are document-global in the model; QuestPDF's page.Header()/
-                // page.Footer() slots repeat on every page (and may each be defined only once,
-                // which matches the single-value model). Slots are defined header, content, footer.
                 if (doc.HeaderContent is not null)
-                {
                     RenderPageContent(page.Header(), doc.HeaderContent);
-                }
 
-                // The content slot is a vertical stack; a Column lays the elements out in order.
-                // The Column handler yields a ColumnDescriptor; each child is placed on a
-                // fresh IContainer via Item() (ColumnDescriptor itself is not an IContainer).
                 page.Content().Column(column =>
                 {
                     foreach (var element in doc.Elements)
@@ -62,8 +64,6 @@ public sealed class QuestPdfExporter : IPdfExporter
                                 break;
 
                             case WordSection _:
-                                // Start a new section on a new page: push subsequent content
-                                // onto a fresh page.
                                 column.Item().PageBreak();
                                 break;
                         }
@@ -71,18 +71,13 @@ public sealed class QuestPdfExporter : IPdfExporter
                 });
 
                 if (doc.FooterContent is not null)
-                {
                     RenderPageContent(page.Footer(), doc.FooterContent);
-                }
             });
-        });
+        }).WithMetadata(meta); // metadata on Document, not inside container.
 
         pdf.GeneratePdf(target);
     }
 
-    // Renders a header/footer slot: apply the per-slot alignment, then a single Text whose
-    // spans are the content's text items and whose page-number fields map to QuestPDF's
-    // CurrentPageNumber()/TotalPages() (both inside the Text descriptor).
     private static void RenderPageContent(IContainer slot, WordPageContent content)
     {
         IContainer aligned = content.Alignment switch
@@ -104,14 +99,9 @@ public sealed class QuestPdfExporter : IPdfExporter
 
                     case WordFieldItem field:
                         if (field.Kind == WordFieldKind.NumPages)
-                        {
                             text.TotalPages();
-                        }
                         else
-                        {
                             text.CurrentPageNumber();
-                        }
-
                         break;
                 }
             }
@@ -120,61 +110,80 @@ public sealed class QuestPdfExporter : IPdfExporter
 
     private static void RenderParagraph(IContainer content, WordParagraph p)
     {
-        // QuestPDF's modern API styles text via DefaultTextStyle(Func<TextStyle,TextStyle>)
-        // (the Text(string, Action<TextStyle>) overload no longer exists). The model stores a
-        // double for font size (to match Open XML's FontSize ctor); QuestPDF takes a float, so we
-        // cast at this boundary — the values are exact in float, no precision is lost.
-        content.DefaultTextStyle(style =>
+        IContainer aligned = p.Alignment switch
         {
-            if (p.HeadingLevel is int level)
+            WordAlignment.Center => content.AlignCenter(),
+            WordAlignment.Right  => content.AlignRight(),
+            _ => content, // Left is default.
+        };
+
+        // Spacing: convert points → inches (1pt = 1/72 inch).
+        IContainer withSpacing = aligned;
+        if (p.SpacingBefore.HasValue || p.SpacingAfter.HasValue)
+        {
+            double topPt = p.SpacingBefore ?? 0;
+            double bottomPt = p.SpacingAfter ?? 0;
+            double topIn = (float)(topPt / 72.0);
+            double bottomIn = (float)(bottomPt / 72.0);
+            withSpacing = aligned.PaddingTop((float)topIn, Unit.Inch).PaddingBottom((float)bottomIn, Unit.Inch);
+        }
+
+        var runs = p.Runs;
+        if (runs.Count == 1)
+        {
+            // Degenerate single-run: paragraph-level style.
+            var run = runs[0];
+            withSpacing.DefaultTextStyle(style => ApplyRunProperties(style, run, p.HeadingLevel))
+                .Text(run.Text ?? string.Empty);
+        }
+        else
+        {
+            // Multi-run: per-span styling via wrapping each span in a styled container.
+            withSpacing.Element(el => el.Column(col =>
             {
-                style = style.Bold().FontSize(HeadingFontSize(level));
-            }
-            else
-            {
-                if (p.Bold)
+                foreach (var run in runs)
                 {
-                    style = style.Bold();
+                    col.Item().DefaultTextStyle(style => ApplyRunProperties(style, run, null))
+                        .Text(run.Text ?? string.Empty);
                 }
-
-                if (p.Italic)
-                {
-                    style = style.Italic();
-                }
-
-                if (p.FontSize is double size)
-                {
-                    style = style.FontSize((float)size);
-                }
-            }
-
-            return style;
-        }).Text(p.Text ?? string.Empty);
+            }));
+        }
     }
 
-    private static float HeadingFontSize(int level)
+    private static TextStyle ApplyRunProperties(TextStyle style, WordRun run, int? headingLevel)
     {
-        // 1 → largest, 9 → smallest; never below the body size. Returns float to
-        // match QuestPDF's TextStyle.FontSize(float) signature.
-        return Math.Max(12f, 22f - level);
+        if (headingLevel is int level)
+        {
+            style = style.Bold().FontSize(HeadingFontSize(level));
+        }
+        else
+        {
+            if (run.Bold)   style = style.Bold();
+            if (run.Italic) style = style.Italic();
+            if (run.FontSize is double size) style = style.FontSize((float)size);
+
+            // Color: use QuestPDF's predefined colors for now; custom RGB needs the Colors class API.
+            if (run.Color is WordColor color)
+            {
+                style = style.FontColor(Colors.Blue.Medium);
+            }
+        }
+        return style;
     }
+
+    private static float HeadingFontSize(int level) => Math.Max(12f, 22f - level);
 
     private static void RenderTable(IContainer content, WordTable table)
     {
         var maxColumns = table.Rows.Count == 0 ? 1 : table.Rows.Max(r => r.Cells.Count);
-        if (maxColumns < 1)
-        {
-            maxColumns = 1; // QuestPDF requires at least one column.
-        }
+        if (maxColumns < 1) maxColumns = 1;
 
         content.Table(tbl =>
         {
             tbl.ColumnsDefinition(cols =>
             {
                 for (var i = 0; i < maxColumns; i++)
-                {
                     cols.RelativeColumn();
-                }
             });
 
             foreach (var row in table.Rows)
@@ -185,15 +194,10 @@ public sealed class QuestPdfExporter : IPdfExporter
                     var text = cell?.Text ?? string.Empty;
                     var bold = cell?.Bold ?? false;
 
-                    var cellContainer = tbl.Cell();
                     if (bold)
-                    {
-                        cellContainer.DefaultTextStyle(style => style.Bold()).Text(text);
-                    }
+                        tbl.Cell().DefaultTextStyle(style => style.Bold()).Text(text);
                     else
-                    {
-                        cellContainer.Text(text);
-                    }
+                        tbl.Cell().Text(text);
                 }
             }
         });

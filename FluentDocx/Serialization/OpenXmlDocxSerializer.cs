@@ -43,6 +43,63 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         var headerId = headerPart is null ? null : mainDocument.GetIdOfPart(headerPart);
         var footerId = footerPart is null ? null : mainDocument.GetIdOfPart(footerPart);
 
+        // Emit named styles part if any styles were registered.
+        StyleDefinitionsPart? stylesPart = null;
+        if (doc.Styles.Count > 0)
+        {
+            stylesPart = mainDocument.AddNewPart<StyleDefinitionsPart>();
+            var stylesDoc = new DocumentFormat.OpenXml.Wordprocessing.Styles();
+            foreach (var style in doc.Styles)
+            {
+                var styleElement = new DocumentFormat.OpenXml.Wordprocessing.Style()
+                {
+                    Type = DocumentFormat.OpenXml.Wordprocessing.StyleValues.Paragraph,
+                    StyleId = style.Key,
+                    CustomStyle = true,
+                };
+                var name = new DocumentFormat.OpenXml.Wordprocessing.Name { Val = style.Key };
+                styleElement.Append(name);
+
+                var styleRunProperties = new DocumentFormat.OpenXml.Wordprocessing.StyleRunProperties();
+                if (style.Value.Bold == true)  styleRunProperties.Append(new Bold());
+                if (style.Value.Italic == true) styleRunProperties.Append(new Italic());
+                if (style.Value.FontSize is double fontSize)
+                {
+                    styleRunProperties.Append(new FontSize { Val = ((int)Math.Round(fontSize * 2)).ToString() });
+                }
+                if (!string.IsNullOrEmpty(style.Value.FontName))
+                {
+                    styleRunProperties.Append(new RunFonts
+                    {
+                        Ascii = style.Value.FontName,
+                        HighAnsi = style.Value.FontName,
+                        EastAsia = style.Value.FontName,
+                        ComplexScript = style.Value.FontName,
+                    });
+                }
+                if (style.Value.Color is WordColor color)
+                {
+                    styleRunProperties.Append(new DocumentFormat.OpenXml.Wordprocessing.Color { Val = color.Hex });
+                }
+                if (styleRunProperties.ChildElements.Count > 0)
+                {
+                    styleElement.Append(styleRunProperties);
+                }
+
+                stylesDoc.Append(styleElement);
+            }
+            stylesPart.Styles = stylesDoc;
+        }
+
+        // Set document metadata.
+        var pkgProps = wordDoc.PackageProperties;
+        if (!string.IsNullOrEmpty(doc.PropertiesModel.Author))  pkgProps.Creator = doc.PropertiesModel.Author;
+        if (!string.IsNullOrEmpty(doc.PropertiesModel.Title))   pkgProps.Title = doc.PropertiesModel.Title;
+        if (!string.IsNullOrEmpty(doc.PropertiesModel.Subject))  pkgProps.Subject = doc.PropertiesModel.Subject;
+        if (!string.IsNullOrEmpty(doc.PropertiesModel.Keywords)) pkgProps.Keywords = doc.PropertiesModel.Keywords;
+        if (doc.PropertiesModel.Created.HasValue)  pkgProps.Created = DateTime.SpecifyKind(doc.PropertiesModel.Created.Value, DateTimeKind.Utc);
+        if (doc.PropertiesModel.Modified.HasValue) pkgProps.Modified = DateTime.SpecifyKind(doc.PropertiesModel.Modified.Value, DateTimeKind.Utc);
+
         foreach (var element in doc.Elements)
         {
             switch (element)
@@ -191,18 +248,88 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
     private static Paragraph ToParagraph(WordParagraph p)
     {
         var paragraph = new Paragraph();
+        var pPr = new ParagraphProperties();
 
+        // Heading level → w:pStyle "HeadingN" (already in existing code via HeadingLevel).
         if (p.HeadingLevel is int level)
         {
-            // In Open XML 3.x ParagraphStyleId.Val is a StringValue (the old StyleName
-            // enum no longer exists), so we emit the built-in "Heading1..Heading9" id
-            // directly as a string. AddHeading already gates the 1..9 range.
-            var properties = new ParagraphProperties();
-            properties.AppendChild(new ParagraphStyleId { Val = $"Heading{level}" });
-            paragraph.AppendChild(properties); // pPr must precede the run.
+            pPr.AppendChild(new ParagraphStyleId { Val = $"Heading{level}" });
         }
 
-        paragraph.AppendChild(ToRun(p.Text, p.Bold, p.Italic, p.FontSize, p.FontName));
+        // StyleName reference → w:pStyle.
+        if (!string.IsNullOrEmpty(p.StyleName))
+        {
+            pPr.AppendChild(new ParagraphStyleId { Val = p.StyleName! });
+        }
+
+        // Alignment → w:jc.
+        if (p.Alignment is WordAlignment alignment && alignment != WordAlignment.Left)
+        {
+            pPr.AppendChild(new Justification
+            {
+                Val = alignment switch
+                {
+                    WordAlignment.Center => JustificationValues.Center,
+                    WordAlignment.Right => JustificationValues.Right,
+                    WordAlignment.Justify => JustificationValues.Both,
+                    _ => JustificationValues.Left,
+                },
+            });
+        }
+
+        // Spacing → w:spacing (before/after in twips = points × 20).
+        if (p.SpacingBefore is double spacingBefore || p.SpacingAfter is double spacingAfter)
+        {
+            var spacing = new SpacingBetweenLines();
+            if (p.SpacingBefore is double before) spacing.Before = ((int)Math.Round(before * 20)).ToString();
+            if (p.SpacingAfter is double after)   spacing.After  = ((int)Math.Round(after  * 20)).ToString();
+            pPr.AppendChild(spacing);
+        }
+
+        paragraph.AppendChild(pPr);
+
+        // Walk runs — at least one always exists (degenerate single-run).
+        // Distinguish builder-path (Runs populated by WordRunBuilder) from text-path (default empty run).
+        bool isBuilderPath = p.Runs.Any(r => !string.IsNullOrEmpty(r.Text));
+
+        foreach (var run in p.Runs)
+        {
+            var rPr = new RunProperties();
+            if (!isBuilderPath)
+            {
+                // Paragraph-level formatting — apply to each run (usually just one).
+                if (p.Bold)  rPr.AppendChild(new Bold());
+                if (p.Italic) rPr.AppendChild(new Italic());
+                if (p.FontSize is double fontSize)
+                    rPr.AppendChild(new FontSize { Val = ((int)Math.Round(fontSize * 2)).ToString() });
+                if (!string.IsNullOrEmpty(p.FontName))
+                    rPr.AppendChild(new RunFonts
+                    {
+                        Ascii = p.FontName, HighAnsi = p.FontName, EastAsia = p.FontName, ComplexScript = p.FontName,
+                    });
+            }
+            else
+            {
+                // Run-level formatting (set by WordRunBuilder).
+                if (run.Bold)  rPr.AppendChild(new Bold());
+                if (run.Italic) rPr.AppendChild(new Italic());
+                if (run.FontSize is double fontSize)
+                    rPr.AppendChild(new FontSize { Val = ((int)Math.Round(fontSize * 2)).ToString() });
+                if (!string.IsNullOrEmpty(run.FontName))
+                    rPr.AppendChild(new RunFonts
+                    {
+                        Ascii = run.FontName, HighAnsi = run.FontName, EastAsia = run.FontName, ComplexScript = run.FontName,
+                    });
+                if (run.Color is WordColor color)
+                    rPr.AppendChild(new DocumentFormat.OpenXml.Wordprocessing.Color { Val = color.Hex });
+            }
+
+            var runElement = new Run();
+            if (rPr.ChildElements.Count > 0) runElement.AppendChild(rPr);
+            runElement.AppendChild(new Text(run.Text ?? string.Empty) { Space = SpaceProcessingModeValues.Preserve });
+            paragraph.AppendChild(runElement);
+        }
+
         return paragraph;
     }
 

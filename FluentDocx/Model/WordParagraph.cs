@@ -11,14 +11,13 @@ namespace FluentDocx.Model;
 /// <c>AddParagraph(p =&gt; { p.Text = "Title"; p.Bold = true; p.FontSize = 14; })</c>.
 /// </para>
 /// <para>
-/// Note: C# does not allow a property and a method to share a name, so per-paragraph
-/// formatting is property-based rather than <c>p.Bold()</c> methods; the fluent,
-/// chainable API lives at the document level (<c>AddHeading().AddParagraph()...</c>).
+/// For multi-run paragraphs use <c>WordDocument.AddParagraph(Action&lt;WordRunBuilder&gt;)</c>
+/// with per-span formatting.
 /// </para>
 /// </summary>
 public sealed class WordParagraph : WordElement
 {
-    /// <summary>The paragraph text. Never null; an empty string yields an empty run.</summary>
+    /// <summary>The paragraph text (back-compat for single-run paragraphs). Never null.</summary>
     public string Text { get; set; } = string.Empty;
 
     /// <summary>
@@ -39,8 +38,34 @@ public sealed class WordParagraph : WordElement
     /// <summary>Font family name, when set explicitly.</summary>
     public string? FontName { get; set; }
 
+    /// <summary>Paragraph text alignment (DOCX w:jc / PDF alignment). Default is Left.</summary>
+    public WordAlignment? Alignment { get; set; }
+
+    /// <summary>Spacing before the paragraph in points.</summary>
+    public double? SpacingBefore { get; set; }
+
+    /// <summary>Spacing after the paragraph in points.</summary>
+    public double? SpacingAfter { get; set; }
+
+    /// <summary>Named style reference (DOCX w:pStyle / PDF inline resolution).</summary>
+    public string? StyleName { get; set; }
+
+    /// <summary>The runs for this paragraph. Populated by WordRunBuilder or single-run from flat properties.</summary>
+    internal IReadOnlyList<WordRun> Runs { get; set; } = new List<WordRun>().AsReadOnly();
+
     internal WordParagraph(string text)
     {
         Text = text;
+        // Default: single run built from flat properties — serializer walks Runs always.
+        var run = new WordRun(text)
+        {
+            Bold = false, Italic = false, FontSize = null, FontName = null, Color = null
+        };
+        Runs = new[] { run }.AsReadOnly();
+    }
+
+    /// <summary>Constructs a paragraph pre-built from a WordRunBuilder's runs.</summary>
+    internal WordParagraph()
+    {
     }
 }
