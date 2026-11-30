@@ -1,7 +1,7 @@
 # FluentDocx — Design
 
 Date : 2026-11-20
-Statut : en attente d'approbation
+Statut : en attente d'approbation → **implémenté et dépassé** (codebase est à v3.2)
 
 ## Intent & why
 
@@ -83,7 +83,7 @@ Surface publique v1 :
 - `.AddTable(builder => { builder.AddRow("a","b"); ... })`
 - `.Save()`, `.SaveAs(path)`, `.SavePdf(path)`
 - Formatage de base (bold/italic/size) sur paragraphes/cellules — **en v1, léger** (mon appel, validé par builder-check).
-- **`Image` HORS v1** → v2 (hors surface des exemples, gros effort, mon appel).
+- **`Image` HORS v1** (built in later slice) ; **formatage de base en v1** (léger, mon appel).
 
 **Contrat `Save` (mon appel)** : `Save()` sans chemin réutilise le chemin stocké par `Create(path)`, sinon `throw` (« chemin requis »). Extension inconnue/absente → `throw` explicite, pas de fallback silencieux. `SaveAs("x.pdf")` route via `IPdfExporter` (QuestPDF).
 
@@ -100,8 +100,8 @@ Livrables v1 : lib class, projet de tests, projet de samples, README.
 2. Styles, polices, paragraphes avancés.
 3. Hyperliens internes/externes.
 4. Listes numérotées / à puces.
-5. Fusion de documents (conservation des styles).
-6. **Template engine** : `Open` + `Replace` avec **gère des runs fragmentés** (piège n°1 : `{{X}}` souvent scindé en plusieurs `<w:r>` → reconstituer le texte sur tous les runs avant remplacement), variables dans runs/tableaux, répétitions/loops.
+5. Fusion de documents (conservation des styles). Built in v3.x as `Merge<T>()`.
+6. **Template engine** : `Open` + `Replace` avec **gère des runs fragmentés** (piège n°1 : `{{X}}` souvent scindé en plusieurs `<w:r>` → reconstituer le texte sur tous les runs avant remplacement), variables dans runs/tableaux, répétitions/loops. Built in v3.x as `Replace()`.
 7. Signets + champs Word.
 8. Protection / déprotection (selon ce que supporte DOCX).
 
@@ -110,7 +110,7 @@ Livrables v1 : lib class, projet de tests, projet de samples, README.
 - **Nom de méthode & retour** : le chaînage retourne `WordDocument`/`this`.
 - **Shape du builder de table** : `AddTable(Action<WordTableBuilder>)`, `AddRow(params string[])`.
 - **`Create(path)`** : ne sauvegarde pas au dispose ; seule `.Save()`/`.SaveAs()` écrit. (À confirmer.)
-- **I/O synchrone en v1** (exemples de la spec sync) ; async plus tard.
+- I/O synchrone en v1 (async ajouté en v2+).
 - **PDF par défaut** : A4, marges 1 pouce, police système par défaut.
 - **Structure** : `FluentDocx/` (class), `FluentDocx.Tests/`, `FluentDocx.Samples/`, `.sln`, multi-cible.
 - **Licence du package** : MIT recommandé (cohérent avec « indépendant, gratuit »).

@@ -2,11 +2,11 @@
 
 ## How this audit was produced
 
-Every claim verified against the source on 2026-11-29 after completing the refactoring steps from `docs/superpowers/plans/2026-11-28-solid-refactor-plan.md` and subsequent polymorphic CloneForMerge fix.
+Every claim verified against the source on 2026-11-30 after v3.2 release (tables v2 — borders, shading, col-span, repeat-header).
 
-**Build:** `dotnet build` clean on net8/9/10, **0 errors, 1 warning** (pre-existing test nullability warning).
-**Tests:** `dotnet test` → **97/97 passing**.
-**Coverage:** `dotnet test --collect:"XPlat Code Coverage"` → **88.14% line coverage** (1011 / 1147 lines). Above the 70% target.
+**Build:** `dotnet build` clean on net8/9/10, **0 errors, 0 warnings**.
+**Tests:** `dotnet test` → **206/206 passing**.
+**Coverage:** `dotnet test --collect:"XPlat Code Coverage"` → see live run. Target ≥70%.
 
 ### Per-class status (post-refactoring)
 

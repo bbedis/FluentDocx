@@ -4,12 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## State
 
-Build from zero, green on net8/9/10. The library covers v2 slice 1 fully:
-paragraphs, headings (1–9), tables with borders / cell config / repeat header,
-per-paragraph and per-cell formatting (bold / italic / size / font name / color / alignment / spacing),
-document-global header & footer with PAGE/NUMPAGES fields, section breaks,
-images, hyperlinks, bulleted & numbered lists, named styles, document properties,
-template token replace, and multi-document merge — across both `.docx` and `.pdf`.
+Build from zero, green on net8/9/10. The library covers v3.2 fully:
+paragraphs, headings (1–9), tables with borders, cell shading, col-span, repeat header / cell config, per-paragraph and per-cell formatting (bold / italic / size / font name / color / alignment / spacing), document-global header & footer with PAGE/NUMPAGES fields, section breaks, images, hyperlinks, bulleted & numbered lists, named styles, document properties, template token replace, and multi-document merge — across both `.docx` and `.pdf`.
 
 Design docs are the source of truth under `docs/superpowers/`:
 v1: `2026-11-20-fluentdocx-design.md`, v2 slice 1:

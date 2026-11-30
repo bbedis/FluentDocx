@@ -255,9 +255,16 @@ There is **no** LibreOffice/`soffice`, **no** Word/COM, **no** paid package. "Ze
 means no *install-time* system binary; a bundled font (QuestPDF ships Lato) is an allowed
 package resource.
 
-## Status — v2 slice 1 (current)
+## Status — v3.2 (current)
 
-The library supports: paragraphs, headings (levels 1–9), tables with cell-level formatting and borders, per-paragraph/cell formatting (bold / italic / font size / font name / color / alignment / spacing), header/footer with PAGE/NUMPAGES fields, section breaks, images, hyperlinks, bulleted & numbered lists, named styles, document properties, template token replacement, and multi-document merge — across both `.docx` and `.pdf`.
+The library supports: paragraphs, headings (levels 1–9), tables with cell-level formatting and borders (including col-span, repeat header, shading), per-paragraph/cell formatting (bold / italic / font size / font name / color / alignment / spacing), header/footer with PAGE/NUMPAGES fields, section breaks, images, hyperlinks, bulleted & numbered lists, named styles, document properties, template token replacement, and multi-document merge — across both `.docx` and `.pdf`.
+
+### Roadmap
+
+- **v1**: Build-from-zero .docx + PDF export (complete).
+- **v2.1**: Section breaks, document-global header/footer, PAGE/NUMPAGES fields (complete).
+- **v3.1**: Rich multi-run text (`WordRunBuilder`), named styles, metadata properties, per-element alignment/spacing (complete).
+- **v3.2**: Tables v2 — borders, shading, column widths, repeat header, cell col-span (complete).
 
 ### Known limitations
 
@@ -265,7 +272,7 @@ The library supports: paragraphs, headings (levels 1–9), tables with cell-leve
 - **One alignment** per header/footer block (no mixed left/right on the same line).
 - Header/footer content supports only plain text + PAGE/NUMPAGES fields (no bold / italic / font size inside them).
 - Lists are single-level only (nested lists deferred).
-- Tables: ragged rows are normalized to the widest row; no per-cell merging via column span in v1.
+- Tables: ragged rows are normalized to the widest row; no per-cell merging via col-span in v1.
 
 ## Develop
 

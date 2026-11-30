@@ -1,7 +1,7 @@
 # FluentDocx v2 — Slice 1: Sections, Headers/Footers, PAGE/NUMPAGES fields
 
 Date : 2026-11-22
-Statut : en attente d'approbation (suite de v1, `2026-11-20-fluentdocx-design.md`)
+Statut : implémenté (codebase est à v3.2)
 
 > This is the first v2 slice of the roadmap in the v1 design doc ("Phases suivantes",
 > phase 1). v1 is complete and green (build clean on net8/9/10, 36/36 tests, dependency
