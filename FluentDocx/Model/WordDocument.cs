@@ -59,6 +59,42 @@ public sealed class WordDocument : IDisposable
         return doc;
     }
 
+    #region Load existing .docx
+
+    /// <summary>
+    /// Loads an existing .docx file into a new WordDocument. Uses the registered
+    /// <see cref="Serialization.IDocxLoader"/> factory (default: <c>OpenXmlDocxLoader</c>)
+    /// to parse paragraphs, headings, tables and other elements from the file.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="path"/> is <see langword="null"/>.</exception>
+    public static WordDocument Load(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        var loader = Serializers.DocxLoader();
+        using var stream = File.OpenRead(path);
+        return LoadInternal(loader, stream);
+    }
+
+    /// <summary>
+    /// Loads an existing .docx from a stream. Uses the registered
+    /// <see cref="Serialization.IDocxLoader"/> factory to parse the content.
+    /// </summary>
+    public static WordDocument Load(Stream source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var loader = Serializers.DocxLoader();
+        return LoadInternal(loader, source);
+    }
+
+    private static WordDocument LoadInternal(Serialization.IDocxLoader loader, Stream source)
+    {
+        var doc = new WordDocument();
+        loader.Load(doc, source);
+        return doc;
+    }
+
+    #endregion
+
     /// <summary>
     /// Internal constructor for test injection. Uses <see cref="Serializers.Docx"/> /
     /// <see cref="Serializers.Pdf"/> by default.

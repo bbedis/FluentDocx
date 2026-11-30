@@ -51,6 +51,105 @@ public class CoverageTests
         }
     }
 
+    // ---- ApplyTo clone paths exercised via SaveAs --- -
+
+    [Fact]
+    public void WordImage_ApplyTo_ExercisedViaSave()
+    {
+        var png = Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVQI12NgAAIABQAB" +
+            "Nl7BcQAAAABJRU5ErkJggg==");
+
+        var tempPath = Path.GetTempFileName() + ".docx";
+        try
+        {
+            WordDocument.Create()
+                .AddImage(png, "png")
+                .SaveAs(tempPath);  // Serializes image → exercises WordImage.ApplyTo
+
+            Assert.True(File.Exists(tempPath), "Doc with image must produce valid package");
+            Assert.True(new FileInfo(tempPath).Length > 100, "Package must be substantial");
+        }
+        finally { if (File.Exists(tempPath)) File.Delete(tempPath); }
+    }
+
+    [Fact]
+    public void WordSection_ApplyTo_ExercisedViaSave()
+    {
+        var tempPath = Path.GetTempFileName() + ".docx";
+        try
+        {
+            WordDocument.Create()
+                .AddSection()
+                .SaveAs(tempPath);  // Serializes section break → exercises WordSection.ApplyTo
+
+            Assert.True(File.Exists(tempPath), "Doc with section must produce valid package");
+            Assert.True(new FileInfo(tempPath).Length > 100, "Package must be substantial");
+        }
+        finally { if (File.Exists(tempPath)) File.Delete(tempPath); }
+    }
+
+    [Fact]
+    public void WordTable_ApplyTo_ExercisedViaSave()
+    {
+        var tempPath = Path.GetTempFileName() + ".docx";
+        try
+        {
+            WordDocument.Create()
+                .AddTable(t => t.AddRow("A", "B").Borders(WordBorder.Single))
+                .SaveAs(tempPath);  // Serializes table → exercises WordTable.ApplyTo
+
+            Assert.True(File.Exists(tempPath), "Doc with table must produce valid package");
+            Assert.True(new FileInfo(tempPath).Length > 100, "Package must be substantial");
+        }
+        finally { if (File.Exists(tempPath)) File.Delete(tempPath); }
+    }
+
+    [Fact]
+    public void WordListItem_ApplyTo_ExercisedViaSave()
+    {
+        var tempPath = Path.GetTempFileName() + ".docx";
+        try
+        {
+            WordDocument.Create()
+                .AddBullet("bullet item")
+                .AddNumber("numbered item")
+                .SaveAs(tempPath);  // Serializes list items → exercises WordListItem.ApplyTo
+
+            Assert.True(File.Exists(tempPath), "Doc with lists must produce valid package");
+            Assert.True(new FileInfo(tempPath).Length > 100, "Package must be substantial");
+        }
+        finally { if (File.Exists(tempPath)) File.Delete(tempPath); }
+    }
+
+    [Fact]
+    public void WordStyle_Name_AccessedViaElements()
+    {
+        var doc = WordDocument.Create()
+            .Style("RedStyle", s => { s.Bold = true; s.Color = WordColor.Red; })
+            .AddParagraph(p => { p.Text = "Styled"; p.StyleName = "RedStyle"; });
+
+        // Access Name through the paragraph's StyleName property.
+        var para = doc.Elements.OfType<WordParagraph>().Single();
+        Assert.Equal("RedStyle", para.StyleName);
+    }
+
+    [Fact]
+    public void WordHyperlink_ApplyTo_ExercisedViaSave()
+    {
+        var tempPath = Path.GetTempFileName() + ".docx";
+        try
+        {
+            WordDocument.Create()
+                .AddHyperlink("click me", "https://example.com")
+                .SaveAs(tempPath);  // Serializes hyperlink → exercises WordHyperlink.ApplyTo
+
+            Assert.True(File.Exists(tempPath), "Doc with hyperlink must produce valid package");
+            Assert.True(new FileInfo(tempPath).Length > 100, "Package must be substantial");
+        }
+        finally { if (File.Exists(tempPath)) File.Delete(tempPath); }
+    }
+
     // ---- QuestPdfExporter — PDF rendering edge paths ----
 
     [Fact]
@@ -211,6 +310,32 @@ public class CoverageTests
 
         Assert.True(bytes.Length >= 4);
         Assert.Equal((byte)'%', bytes[0]);
+    }
+
+    [Fact]
+    public void Export_Header_WithAlignLeft_ProducesPdf()
+    {
+        var bytes = ExportPdf(WordDocument.Create()
+            .AddParagraph("Body")
+            .Header(h => h.AlignLeft().Text("LEFT")));
+
+        Assert.True(bytes.Length >= 4);
+        Assert.Equal((byte)'%', bytes[0]);
+    }
+
+    // ---- Model edge cases for coverage ----
+
+    [Fact]
+    public void WordColor_FromHex_InvalidLength_Throws()
+    {
+        Assert.Throws<ArgumentException>("hex", () => WordColor.FromHex("FF00"));
+        Assert.Throws<ArgumentException>("hex", () => WordColor.FromHex("FF00000"));
+    }
+
+    [Fact]
+    public void WordColor_FromHex_NonHexDigits_Throws()
+    {
+        Assert.Throws<ArgumentException>("hex", () => WordColor.FromHex("GGGGGG"));
     }
 
     // ---- OpenXmlDocxSerializer — cell-level features ----

@@ -13,6 +13,9 @@ public static class Serializers
     /// <summary>The default <see cref="IPdfExporter"/> (QuestPDF).</summary>
     public static Func<IPdfExporter> Pdf { get; set; } = () => CreatePdf();
 
+    /// <summary>The default <see cref="IDocxLoader"/> (reads .docx streams via Open XML SDK).</summary>
+    public static Func<IDocxLoader> DocxLoader { get; set; } = () => new OpenXmlDocxLoader();
+
     private static IDocxSerializer CreateDocx() => new OpenXmlDocxSerializer();
     private static IPdfExporter    CreatePdf()   => new QuestPdfExporter();
 }
