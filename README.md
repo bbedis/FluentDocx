@@ -2,7 +2,7 @@
 
 A modern, fluent .NET library to **create Word `.docx` files and export `.pdf`** — with
 **no Microsoft Office dependency**, **no paid NuGet package**, and **no system binary** to
-install. Cross-platform (Windows / macOS / Linux).
+install. Cross-platform (Windows / macOS / Linux). Targets .NET 8, 9 and 10.
 
 FluentDocx builds a document through a readable, chainable API on top of an in-memory model.
 That model is the single source of truth consumed by two serializers:
@@ -20,7 +20,7 @@ The public API never leaks Open XML SDK or QuestPDF types.
 dotnet add package FluentDocx
 ```
 
-## Build from zero
+## Quick Start
 
 ```csharp
 using FluentDocx.Model;
@@ -30,99 +30,242 @@ using var document = WordDocument.Create("rapport.docx");
 document
     .AddHeading("Rapport annuel", 1)
     .AddParagraph("Voici le rapport de l'année 2026.")
-    .AddHeading("Statistiques", 2)
-    .AddTable(table =>
+    .Header(h => h.AlignCenter().Text("Confidentiel"))
+    .Footer(f => f.AlignRight().Text("Page ").PageNumber().Text(" / ").TotalPages())
+    .Save();
+```
+
+## API Reference
+
+### Document Creation
+
+```csharp
+// Create with no stored path (must call SaveAs(path) explicitly)
+var document = WordDocument.Create();
+
+// Create and store the output path for later Save()
+var document = WordDocument.Create("output.docx");
+```
+
+### Headings & Paragraphs
+
+```csharp
+document.AddHeading("Main Title", 1);   // Level 1–9, default 1
+document.AddHeading("Subtitle", 2);
+document.AddParagraph("Body text goes here.");
+
+// Per-paragraph formatting
+document.AddParagraph(p =>
+{
+    p.Text = "Styled paragraph";
+    p.Bold = true;
+    p.Italic = true;
+    p.FontSize = 14;
+    p.FontName = "Georgia";
+    p.Alignment = WordAlignment.Center;
+    p.SpacingBefore = 6;
+    p.SpacingAfter = 6;
+});
+
+// Multi-run paragraph (per-span formatting)
+document.AddParagraph(r =>
+{
+    r.Bold().Text("Bold text");
+    r.Italic().FontSize(12).Text(" Italic, smaller");
+    r.Color(WordColor.Red).Text(" and red");
+    r.Hyperlink("https://example.com").Text("a link");
+});
+```
+
+### Tables
+
+```csharp
+document.AddTable(table =>
+{
+    // Simple rows (cell count normalized to widest row)
+    table.AddRow("Column A", "Column B");
+    table.AddRow("Row 1", "Value 1");
+    table.AddRow("Row 2", "Value 2");
+
+    // Configured rows & cells
+    table.AddRow(row =>
     {
-        table.AddRow("Année", "Chiffre d'affaires");
-        table.AddRow("2025", "150 000 €");
-        table.AddRow("2026", "200 000 €");
+        row.AddCell("Bold cell").Bold = true;
+        row.AddCell("Shaded").ShadeColor = WordColor.GrayLight;
     });
 
-document.Save();             // writes rapport.docx (the path from Create)
-document.SaveAs("rapport.pdf");
+    // Table-level options
+    table.ColumnWidths(150, 200);           // column widths in points
+    table.Borders(WordBorder.Single);       // border style (None/Single/Double/Dashed/Dotted/Thick)
+    table.RepeatHeader();                   // repeat first row on each page (PDF)
+});
 ```
 
-Run the example yourself:
+### Header & Footer
 
-```bash
-dotnet run --project FluentDocx.Samples
+```csharp
+document.Header(h => h.AlignLeft().Text("My Report"));
+document.Footer(f => f.AlignCenter()
+    .Text("Page ").PageNumber().Text(" of ").TotalPages());
 ```
+
+Alignment options: `AlignLeft()`, `AlignCenter()`, `AlignRight()`.
+Content: literal `Text()` spans and page fields `PageNumber()`, `TotalPages()`.
+
+### Section Breaks
+
+```csharp
+document.AddSection();   // starts new section on a fresh page
+```
+
+### Images
+
+```csharp
+// From file path
+document.AddImage("logo.png", widthPt: 200);
+
+// From raw bytes
+byte[] imageBytes = File.ReadAllBytes("photo.jpg");
+document.AddImage(imageBytes, format: "jpeg");
+```
+
+Supported formats: PNG, JPEG, GIF, BMP, WebP.
+
+### Hyperlinks
+
+```csharp
+document.AddHyperlink("Visit our website", "https://example.com");
+```
+
+### Lists
+
+```csharp
+document.AddBullet("First bullet point");
+document.AddBullet("Second bullet point");
+document.AddNumber("First numbered item");
+document.AddNumber("Second numbered item");
+```
+
+### Styles
+
+```csharp
+document.Style("Highlight", s =>
+{
+    s.Bold = true;
+    s.Italic = false;
+    s.FontSize = 14;
+    s.FontName = "Georgia";
+    s.Color = WordColor.Blue;
+    s.Alignment = WordAlignment.Center;
+});
+
+// Apply a named style to a paragraph
+document.AddParagraph(p =>
+{
+    p.Text = "Styled with named style";
+    p.StyleName = "Highlight";
+});
+```
+
+### Document Properties
+
+```csharp
+document.Properties(p =>
+{
+    p.Author = "Jane Doe";
+    p.Title = "Annual Report 2026";
+    p.Subject = "Financial Summary";
+    p.Keywords = "finance, annual, report";
+    p.Created = new DateTime(2026, 1, 1);
+    p.Modified = DateTime.Now;
+});
+```
+
+### Template Engine (Replace Tokens)
+
+```csharp
+using var document = WordDocument.Create("template.docx");
+document.AddParagraph("Report for {{Name}} — Year: {{Year}}");
+document.Replace("Name", "Jane Doe");
+document.Replace("Year", "2026");
+document.Save();
+```
+
+### Merge Documents from Data
+
+```csharp
+var records = new { Name = "Alice", Department = "Engineering" }[]
+{
+    new { Name = "Alice", Department = "Engineering" },
+    new { Name = "Bob",   Department = "Marketing" },
+};
+
+using var template = WordDocument.Create();
+template.AddParagraph("Name: {{Name}}");
+template.AddParagraph("Dept:  {{Department}}");
+
+template.Merge(records, (rec, doc) =>
+{
+    doc.Replace("Name", rec.Name);
+    doc.Replace("Department", rec.Department);
+}, "output/docs/", "docx");
+// Produces: output/docs/0.docx, output/docs/1.docx, …
+```
+
+### Saving
+
+#### Synchronous
+
+```csharp
+document.Save();              // reuses path from Create(path), throws if none
+document.SaveAs("report.pdf"); // routes by extension (.docx or .pdf)
+document.SavePdf("output.pdf"); // forces PDF export regardless of extension
+```
+
+`Save()` with no stored path, or an unrecognized extension, throws — there is no silent fallback.
+
+#### Asynchronous
+
+```csharp
+await document.SaveAsync();             // same as Save(), but async
+await document.SaveAsAsync("report.pdf"); // routes by extension, async
+await document.SavePdfAsync("output.pdf"); // forces PDF export, async
+```
+
+Async save methods return `Task` so they can be awaited in async contexts (ASP.NET pipelines, file operations, etc.). They use a MemoryStream internally to ensure the serializer gets a seekable stream, then write the buffer to disk asynchronously.
 
 ## Export to PDF
 
-PDF export is routed by extension, or forced explicitly:
+PDF export uses QuestPDF under the hood and supports paragraphs, headings, tables (with border styling), images, hyperlinks, lists, headers/footers (including page numbers), and section breaks. Route by file extension (`SaveAs`) or force PDF (`SavePdf`).
 
 ```csharp
 document.SaveAs("rapport.pdf");   // .pdf -> QuestPDF
 document.SavePdf("output.pdf");    // always PDF, regardless of extension
 document.SaveAs("report.docx");    // .docx -> Open XML SDK
-document.Save();                   // reuses the path passed to Create(path)
 ```
 
-`Save()` with no stored path, or an unrecognized extension, throws — there is no silent
-fallback.
-
-### Per-paragraph formatting
-
-```csharp
-document.AddParagraph(p =>
-{
-    p.Text = "Titre de section";
-    p.Bold = true;
-    p.Italic = false;
-    p.FontSize = 14;
-});
-```
-
-## Independence & dependencies
+## Dependencies & Independence
 
 FluentDocx has exactly **two** dependencies, both free to use:
 
 - **`DocumentFormat.OpenXml`** — MIT licensed.
 - **`QuestPDF`** — community license, free while annual revenue is under $1 M.
 
-QuestPDF pulls in SkiaSharp (native assets bundled as package resources, not a system binary).
 There is **no** LibreOffice/`soffice`, **no** Word/COM, **no** paid package. "Zero binary"
 means no *install-time* system binary; a bundled font (QuestPDF ships Lato) is an allowed
-package resource, which is why PDF export needs no OS font.
+package resource.
 
-## Status — v1 + v2 slice 1
+## Status — v2 slice 1 (current)
 
-v1 covers **build-from-zero** documents: paragraphs, headings (levels 1–9), tables (ragged rows
-are normalized to the widest row), and basic per-paragraph/cell formatting (bold / italic /
-font size). PDF output covers paragraphs, headings, and tables.
+The library supports: paragraphs, headings (levels 1–9), tables with cell-level formatting and borders, per-paragraph/cell formatting (bold / italic / font size / font name / color / alignment / spacing), header/footer with PAGE/NUMPAGES fields, section breaks, images, hyperlinks, bulleted & numbered lists, named styles, document properties, template token replacement, and multi-document merge — across both `.docx` and `.pdf`.
 
-v2 slice 1 adds a **document-global header and footer**, the **`PAGE` / `NUMPAGES`** fields
-(rendered as Word fields in the `.docx` and as QuestPDF page-number counters in the `.pdf`),
-and **`AddSection()`** (a new section that starts on a new page). All three appear in both
-serializers, and the v1 API is unchanged:
+### Known limitations
 
-```csharp
-document
-    .Header(h => h.AlignLeft().Text("Confidentiel"))
-    .Footer(f => f.AlignRight().Text("Page ").PageNumber().Text(" / ").TotalPages())
-    .AddSection();
-```
-
-### Known limitations (v2 slice 1)
-
-- The header/footer is **document-global**: there is no per-section distinct header/footer or
-  per-section page geometry.
-- **One alignment** per header/footer (no split left/right on the same line).
-- Header/footer content is **plain text + fields** only (no bold / italic / font size inside
-  them).
-- Only the **`PAGE` / `NUMPAGES`** fields are implemented.
-
-### Coming in v2
-
-- Images
-- Styles and fonts
-- Internal / external hyperlinks
-- Numbered / bulleted lists
-- Document merge
-- **Template engine** (`Open` + `Replace`, with fragmented `{{X}}` runs)
-- Bookmarks and Word fields
-- Document protection
+- Header/footer is **document-global** (no per-section distinct header/footer).
+- **One alignment** per header/footer block (no mixed left/right on the same line).
+- Header/footer content supports only plain text + PAGE/NUMPAGES fields (no bold / italic / font size inside them).
+- Lists are single-level only (nested lists deferred).
+- Tables: ragged rows are normalized to the widest row; no per-cell merging via column span in v1.
 
 ## Develop
 
@@ -131,7 +274,13 @@ dotnet build     # multi-targets net8.0 / net9.0 / net10.0
 dotnet test      # xUnit
 ```
 
-Guard the dependency rule (must list only OpenXml + QuestPDF as direct deps):
+Run the sample project:
+
+```bash
+dotnet run --project FluentDocx.Samples
+```
+
+Guard the dependency rule (must list only OpenXml + QuestPDF):
 
 ```bash
 dotnet list package --project FluentDocx/FluentDocx.csproj

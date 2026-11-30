@@ -17,6 +17,25 @@ namespace FluentDocx.Model;
 /// </summary>
 public sealed class WordParagraph : WordElement
 {
+    /// <inheritdoc/>
+    internal override void Accept(IElementVisitor visitor, QuestPDF.Infrastructure.IContainer? container) => visitor.Visit(this, container);
+
+    /// <inheritdoc/>
+    internal override void ApplyTo(WordDocument target)
+    {
+        var p = new WordParagraph(Text);
+        p.Bold = Bold;
+        p.Italic = Italic;
+        p.HeadingLevel = HeadingLevel;
+        p.FontSize = FontSize;
+        p.FontName = FontName;
+        p.Alignment = Alignment;
+        p.SpacingBefore = SpacingBefore;
+        p.SpacingAfter = SpacingAfter;
+        p.StyleName = StyleName;
+        target.AddElement(p);
+    }
+
     /// <summary>The paragraph text (back-compat for single-run paragraphs). Never null.</summary>
     public string Text { get; set; } = string.Empty;
 
@@ -50,10 +69,13 @@ public sealed class WordParagraph : WordElement
     /// <summary>Named style reference (DOCX w:pStyle / PDF inline resolution).</summary>
     public string? StyleName { get; set; }
 
-    /// <summary>The runs for this paragraph. Populated by WordRunBuilder or single-run from flat properties.</summary>
-    internal IReadOnlyList<WordRun> Runs { get; set; } = new List<WordRun>().AsReadOnly();
+    internal List<WordRun> _runs = new();
 
-    internal WordParagraph(string text)
+    /// <summary>The runs for this paragraph. Populated by WordRunBuilder or single-run from flat properties.</summary>
+    internal IReadOnlyList<WordRun> Runs => _runs.AsReadOnly();
+
+    /// <summary>Constructs a paragraph from text.</summary>
+    public WordParagraph(string text)
     {
         Text = text;
         // Default: single run built from flat properties — serializer walks Runs always.
@@ -61,11 +83,21 @@ public sealed class WordParagraph : WordElement
         {
             Bold = false, Italic = false, FontSize = null, FontName = null, Color = null
         };
-        Runs = new[] { run }.AsReadOnly();
+        _runs.Add(run);
     }
 
     /// <summary>Constructs a paragraph pre-built from a WordRunBuilder's runs.</summary>
-    internal WordParagraph()
+    public WordParagraph()
     {
+    }
+
+    /// <summary>Adds a run to this paragraph (for multi-run builder support).</summary>
+    internal void AddRun(WordRun run) => _runs.Add(run);
+
+    /// <summary>Sets the complete list of runs (used internally by Replace and builders).</summary>
+    internal void SetRuns(IEnumerable<WordRun> runs)
+    {
+        _runs.Clear();
+        foreach (var r in runs) _runs.Add(r);
     }
 }

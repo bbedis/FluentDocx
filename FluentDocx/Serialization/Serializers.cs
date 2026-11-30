@@ -1,14 +1,18 @@
 namespace FluentDocx.Serialization;
 
 /// <summary>
-/// DI-free wiring for v1: the two default serializers as shared instances.
-/// A later version can swap these via DI without touching the public API.
+/// DI-free wiring for v1: the two default serializers as factory properties.
+/// Override these before document construction to swap serializers without
+/// touching any public API surface. Tests can inject fakes via the internal ctor.
 /// </summary>
 public static class Serializers
 {
     /// <summary>The default <see cref="IDocxSerializer"/> (Open XML SDK).</summary>
-    public static IDocxSerializer Docx { get; } = new OpenXmlDocxSerializer();
+    public static Func<IDocxSerializer> Docx { get; set; } = () => CreateDocx();
 
     /// <summary>The default <see cref="IPdfExporter"/> (QuestPDF).</summary>
-    public static IPdfExporter Pdf { get; } = new QuestPdfExporter();
+    public static Func<IPdfExporter> Pdf { get; set; } = () => CreatePdf();
+
+    private static IDocxSerializer CreateDocx() => new OpenXmlDocxSerializer();
+    private static IPdfExporter    CreatePdf()   => new QuestPdfExporter();
 }

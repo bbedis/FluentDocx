@@ -6,6 +6,11 @@ namespace FluentDocx.Model;
 /// OOXML <c>w:sectPr</c> (SectionStart = nextPage); the PDF exporter renders it as a
 /// <c>PageBreak()</c> so subsequent content begins on a fresh page.
 /// </summary>
-public sealed class WordSection : WordElement
+internal sealed class WordSection : WordElement
 {
+    /// <inheritdoc/>
+    internal override void Accept(IElementVisitor visitor, QuestPDF.Infrastructure.IContainer? container) => visitor.Visit(this, container);
+
+    /// <inheritdoc/>
+    internal override void ApplyTo(WordDocument target) => target.AddSection();
 }

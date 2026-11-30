@@ -11,5 +11,8 @@ obj/
 *.docx
 *.pdf
 
+## Test output / coverage reports
+**/TestResults/
+
 ## OS
 .DS_Store

@@ -14,12 +14,19 @@ namespace FluentDocx.Model;
 /// </remarks>
 public sealed class WordDocument : IDisposable
 {
-    private readonly List<WordElement> _elements;
+    private readonly List<WordElement> _elements = new();
     private readonly Dictionary<string, WordStyle> _styles = new();
     private readonly WordProperties _properties = new();
 
+    /// <summary>The serializers used by this document instance.</summary>
+    private readonly Func<IDocxSerializer> _docxFactory;
+    private readonly Func<IPdfExporter> _pdfFactory;
+
     /// <summary>The elements in document order. Exposed for tests and serializers.</summary>
     public IReadOnlyList<WordElement> Elements => _elements.AsReadOnly();
+
+    /// <summary>Adds an element directly (used by polymorphic <c>ApplyTo</c> from CloneForMerge).</summary>
+    internal void AddElement(WordElement element) => _elements.Add(element);
 
     /// <summary>
     /// The document-global header content, or <see langword="null"/> if none was set.
@@ -35,10 +42,7 @@ public sealed class WordDocument : IDisposable
     /// </summary>
     internal WordPageContent? FooterContent { get; private set; }
 
-    private WordDocument()
-    {
-        _elements = new List<WordElement>();
-    }
+    #region Object creation
 
     /// <summary>Creates an empty, in-memory document with no stored output path.</summary>
     public static WordDocument Create() => new();
@@ -56,13 +60,20 @@ public sealed class WordDocument : IDisposable
     }
 
     /// <summary>
-    /// Adds a heading paragraph.
+    /// Internal constructor for test injection. Uses <see cref="Serializers.Docx"/> /
+    /// <see cref="Serializers.Pdf"/> by default.
     /// </summary>
-    /// <param name="text">The heading text.</param>
-    /// <param name="level">The heading level, from 1 (most significant) to 9.</param>
-    /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="level"/> is outside the range 1..9.
-    /// </exception>
+    internal WordDocument(Func<IDocxSerializer>? docx = null, Func<IPdfExporter>? pdf = null)
+    {
+        _docxFactory = docx ?? Serializers.Docx;
+        _pdfFactory  = pdf  ?? Serializers.Pdf;
+    }
+
+    #endregion
+
+    #region Core elements
+
+    /// <summary>Adds a heading paragraph.</summary>
     public WordDocument AddHeading(string text, int level = 1)
     {
         if (level is < 1 or > 9)
@@ -85,25 +96,22 @@ public sealed class WordDocument : IDisposable
     }
 
     /// <summary>
-    /// Adds a body paragraph, configured through the lambda (formatting is set on the
-    /// paragraph properties). The paragraph is appended after the lambda runs.
+    /// Adds a body paragraph, configured through the lambda. The paragraph is appended after the lambda runs.
     /// </summary>
     public WordDocument AddParagraph(Action<WordParagraph> configure)
     {
         ArgumentNullException.ThrowIfNull(configure);
         var paragraph = new WordParagraph(string.Empty);
         configure(paragraph);
-        // Sync paragraph.Text into the first run so the serializer (which walks Runs) picks it up.
-        // Runs is an immutable array-backed list — must rebuild to update.
-        if (paragraph.Runs.Count > 0 && string.IsNullOrEmpty(paragraph.Runs[0].Text) && !string.IsNullOrEmpty(paragraph.Text))
+        if (paragraph._runs.Count > 0 && string.IsNullOrEmpty(paragraph._runs[0].Text) && !string.IsNullOrEmpty(paragraph.Text))
         {
-            var runsList = ((List<WordRun>)((IList<WordRun>)paragraph.Runs).ToList()).ToList();
-            runsList[0] = new WordRun(paragraph.Text)
+            var run = new WordRun(paragraph.Text)
             {
                 Bold = paragraph.Bold, Italic = paragraph.Italic,
                 FontSize = paragraph.FontSize, FontName = paragraph.FontName
             };
-            paragraph.Runs = runsList.AsReadOnly();
+            paragraph._runs.Clear();
+            paragraph._runs.Add(run);
         }
         _elements.Add(paragraph);
         return this;
@@ -111,7 +119,7 @@ public sealed class WordDocument : IDisposable
 
     /// <summary>
     /// Adds a table, configured through the lambda:
-    /// <c>AddTable(t =&gt; t.AddRow("a", "b").AddRow("c", "d"))</c>.
+    /// <c>AddTable(t => t.AddRow("a", "b").AddRow("c", "d"))</c>.
     /// </summary>
     public WordDocument AddTable(Action<WordTable> configure)
     {
@@ -122,12 +130,13 @@ public sealed class WordDocument : IDisposable
         return this;
     }
 
+    #endregion
+
+    #region Header / Footer
+
     /// <summary>
-    /// Sets the document-global header, configured through the lambda:
-    /// <c>Header(h =&gt; h.AlignLeft().Text("Confidentiel"))</c>. A header is a single
-    /// document-global value, so a second call replaces the first (last call wins).
+    /// Sets the document-global header, configured through the lambda.
     /// </summary>
-    /// <exception cref="ArgumentNullException"><paramref name="configure"/> is <see langword="null"/>.</exception>
     public WordDocument Header(Action<WordPageContentBuilder> configure)
     {
         ArgumentNullException.ThrowIfNull(configure);
@@ -138,12 +147,8 @@ public sealed class WordDocument : IDisposable
     }
 
     /// <summary>
-    /// Sets the document-global footer, configured through the lambda:
-    /// <c>Footer(f =&gt; f.AlignRight().Text("Page ").PageNumber().Text(" / ").TotalPages())</c>.
-    /// A footer is a single document-global value, so a second call replaces the first
-    /// (last call wins).
+    /// Sets the document-global footer, configured through the lambda.
     /// </summary>
-    /// <exception cref="ArgumentNullException"><paramref name="configure"/> is <see langword="null"/>.</exception>
     public WordDocument Footer(Action<WordPageContentBuilder> configure)
     {
         ArgumentNullException.ThrowIfNull(configure);
@@ -153,15 +158,20 @@ public sealed class WordDocument : IDisposable
         return this;
     }
 
-    /// <summary>
-    /// Starts a new section on a new page (a <see cref="WordSection"/> element appended to
-    /// the document body).
-    /// </summary>
+    #endregion
+
+    #region Section break
+
+    /// <summary>Starts a new section on a new page (a <see cref="WordSection"/> element).</summary>
     public WordDocument AddSection()
     {
         _elements.Add(new WordSection());
         return this;
     }
+
+    #endregion
+
+    #region Multi-run paragraph
 
     /// <summary>Adds a multi-run body paragraph, configured through the lambda.</summary>
     public WordDocument AddParagraph(Action<WordRunBuilder> configure)
@@ -174,6 +184,10 @@ public sealed class WordDocument : IDisposable
         _elements.Add(paragraph);
         return this;
     }
+
+    #endregion
+
+    #region Styles and properties
 
     /// <summary>Registers a named style. Last call per name wins.</summary>
     public WordDocument Style(string name, Action<WordStyle> configure)
@@ -194,52 +208,100 @@ public sealed class WordDocument : IDisposable
         return this;
     }
 
+    #endregion
+
+    #region Images
+
+    /// <summary>Adds an inline image from raw bytes.</summary>
+    public WordDocument AddImage(byte[] data, string format, double? widthPt = null, double? heightPt = null)
+    {
+        _elements.Add(new WordImage(data, format, widthPt, heightPt));
+        return this;
+    }
+
+    /// <summary>Adds an inline image from a file path.</summary>
+    public WordDocument AddImage(string path, double? widthPt = null)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        var data = File.ReadAllBytes(path);
+        var format = Path.GetExtension(path).TrimStart('.').ToLowerInvariant() switch
+        {
+            "png"  => "png",
+            "jpg" or "jpeg" => "jpeg",
+            "gif"  => "gif",
+            "bmp"  => "bmp",
+            "webp" => "webp",
+            _      => "png", // default to PNG for unknown formats
+        };
+        return AddImage(data, format, widthPt);
+    }
+
+    #endregion
+
+    #region Hyperlinks
+
+    /// <summary>Adds a hyperlink element.</summary>
+    public WordDocument AddHyperlink(string text, string url)
+    {
+        _elements.Add(new WordHyperlink(text, url));
+        return this;
+    }
+
+    #endregion
+
+    #region Lists
+
+    /// <summary>Adds a bulleted list item.</summary>
+    public WordDocument AddBullet(string text)
+    {
+        _elements.Add(new WordListItem(text ?? string.Empty, isNumbered: false));
+        return this;
+    }
+
+    /// <summary>Adds a numbered list item.</summary>
+    public WordDocument AddNumber(string text)
+    {
+        _elements.Add(new WordListItem(text ?? string.Empty, isNumbered: true));
+        return this;
+    }
+
+    #endregion
+
+    #region Styles and properties (accessors)
+
     /// <summary>The registered styles, exposed for serializers.</summary>
     internal IReadOnlyDictionary<string, WordStyle> Styles => _styles.AsReadOnly();
 
     /// <summary>The document metadata, exposed for serializers.</summary>
     internal WordProperties PropertiesModel => _properties;
 
+    #endregion
+
+    #region Synchronous I/O routing
+
     /// <summary>
-    /// Writes the document to the path stored by <see cref="Create(string)"/>, routing by
-    /// extension (.docx or .pdf). Throws if no path was stored.
+    /// Writes the document to the path stored by <see cref="Create(string)"/>, routing by extension.
     /// </summary>
-    /// <exception cref="InvalidOperationException">
-    /// No path was stored via <see cref="Create(string)"/>.
-    /// </exception>
     public void Save()
     {
         if (_path is null)
-        {
             throw new InvalidOperationException(
                 "No output path. Provide one via Create(path), or call SaveAs(path)/SavePdf(path).");
-        }
-
         SaveAs(_path);
     }
 
-    /// <summary>
-    /// Writes the document to <paramref name="path"/>, routing by (case-insensitive) extension:
-    /// <c>.docx</c> → DOCX serializer, <c>.pdf</c> → PDF exporter. Any other extension throws.
-    /// </summary>
-    /// <exception cref="ArgumentNullException"><paramref name="path"/> is <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentException">
-    /// <paramref name="path"/> has an extension that is neither .docx nor .pdf.
-    /// </exception>
+    /// <summary>Writes to <paramref name="path"/>, routing by (case-insensitive) extension.</summary>
     public void SaveAs(string path)
     {
         ArgumentNullException.ThrowIfNull(path);
-
         switch (Path.GetExtension(path).ToLowerInvariant())
         {
             case ".docx":
-                WriteFile(path, stream => Serializers.Docx.Serialize(this, stream));
+                WriteFile(path, stream => _docxFactory().Serialize(this, stream));
                 break;
-
             case ".pdf":
-                WriteFile(path, stream => Serializers.Pdf.Export(this, stream));
+                WriteFile(path, stream => _pdfFactory().Export(this, stream));
                 break;
-
             default:
                 throw new ArgumentException(
                     $"Unrecognized file extension '{Path.GetExtension(path)}'. Expected .docx or .pdf.",
@@ -247,28 +309,167 @@ public sealed class WordDocument : IDisposable
         }
     }
 
-    /// <summary>
-    /// Forces a PDF export to <paramref name="path"/>, regardless of extension.
-    /// </summary>
-    /// <exception cref="ArgumentNullException"><paramref name="path"/> is <see langword="null"/>.</exception>
+    /// <summary>Forces a PDF export to <paramref name="path"/>, regardless of extension.</summary>
     public void SavePdf(string path)
     {
         ArgumentNullException.ThrowIfNull(path);
-        WriteFile(path, stream => Serializers.Pdf.Export(this, stream));
+        WriteFile(path, stream => _pdfFactory().Export(this, stream));
     }
+
+    #endregion
+
+    #region Asynchronous I/O routing
+
+    /// <summary>
+    /// Writes the document to the path stored by <see cref="Create(string)"/> asynchronously, 
+    /// routing by extension.
+    /// </summary>
+    public async Task SaveAsync()
+    {
+        if (_path is null)
+            throw new InvalidOperationException(
+                "No output path. Provide one via Create(path), or call SaveAsAsync(path)/SavePdfAsync(path).");
+        await SaveAsAsync(_path);
+    }
+
+    /// <summary>Writes to <paramref name="path"/> asynchronously, routing by (case-insensitive) extension.</summary>
+    public async Task SaveAsAsync(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        switch (Path.GetExtension(path).ToLowerInvariant())
+        {
+            case ".docx":
+                await WriteFileAsync(path, s => _docxFactory().Serialize(this, s));
+                break;
+            case ".pdf":
+                await WriteFileAsync(path, s => _pdfFactory().Export(this, s));
+                break;
+            default:
+                throw new ArgumentException(
+                    $"Unrecognized file extension '{Path.GetExtension(path)}'. Expected .docx or .pdf.",
+                    nameof(path));
+        }
+    }
+
+    /// <summary>Forces an asynchronous PDF export to <paramref name="path"/>, regardless of extension.</summary>
+    public async Task SavePdfAsync(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        await WriteFileAsync(path, s => _pdfFactory().Export(this, s));
+    }
+
+    #endregion
+
+    #region File helpers
 
     private void WriteFile(string path, Action<Stream> write)
     {
-        // File.Create truncates/creates and is buffered; the serializer flushes on the using close.
         using var stream = File.Create(path);
         write(stream);
     }
 
-    // Saved by Create(path); consumed by Save().
+    /// <summary>Writes bytes to a file asynchronously.</summary>
+    private static async Task WriteFileAsync(string path, Action<Stream> write)
+    {
+        var ms = new MemoryStream();
+        write(ms);
+        ms.Seek(0, SeekOrigin.Begin);
+        await using var fs = new FileStream(path, FileMode.Create, FileAccess.Write, 
+            FileShare.None, bufferSize: 4096, useAsync: true);
+        await ms.CopyToAsync(fs);
+    }
+
+    /// <summary>The stored path from <see cref="Create(string)"/>; null if not set.</summary>
     private string? _path;
 
-    /// <summary>Reserved for future resource cleanup; a no-op in v1.</summary>
-    public void Dispose()
+    #endregion
+
+    #region Template engine
+
+    /// <summary>
+    /// Replaces all occurrences of the template token <c>"{{<paramref name="key"/>}}" </c> in
+    /// paragraph text with <paramref name="value"/>. Returns <c>this</c> for chaining.
+    /// </summary>
+    public WordDocument Replace(string key, string? value)
     {
+        ArgumentNullException.ThrowIfNull(key);
+        var token = "{{" + key + "}}";
+        foreach (var element in _elements)
+        {
+            if (element is WordParagraph para)
+            {
+                // Update Text property for backward compat.
+                if (!string.IsNullOrEmpty(para.Text) && para.Text.Contains(token))
+                    para.Text = para.Text.Replace(token, value ?? string.Empty);
+                // Join all runs, replace token, then split back to runs proportionally.
+                var runs = para._runs.ToList();
+                var combined = string.Concat(runs.Select(r => r.Text));
+                if (!combined.Contains(token)) continue;
+                var replaced = combined.Replace(token, value ?? string.Empty);
+                // Distribute character spans across runs proportionally.
+                var idx = 0;
+                foreach (var run in runs)
+                {
+                    var span = Math.Min(replaced.Length - idx, run.Text.Length);
+                    if (span > 0)
+                    {
+                        run.Text = replaced.Substring(idx, span);
+                        idx += span;
+                    }
+                    else
+                    {
+                        run.Text = string.Empty;
+                    }
+                }
+                // If runs consumed less text than replaced, pad last run.
+                if (idx < replaced.Length && runs.Count > 0)
+                    runs[runs.Count - 1].Text += replaced.Substring(idx);
+            }
+        }
+        return this;
     }
+
+    /// <summary>
+    /// Renders a batch of documents from template data. Each record produces one file in
+    /// <paramref name="outputPath"/> with the given <paramref name="extension"/> (.docx or .pdf).
+    /// </summary>
+    public WordDocument Merge<T>(IEnumerable<T> records, Action<T, WordDocument> fill, string outputPath, string extension)
+    {
+        ArgumentNullException.ThrowIfNull(records);
+        ArgumentNullException.ThrowIfNull(fill);
+        ArgumentNullException.ThrowIfNull(outputPath);
+        ArgumentNullException.ThrowIfNull(extension);
+
+        var validExtensions = new[] { "docx", "pdf" };
+        if (!validExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase))
+            throw new ArgumentException($"Unsupported extension '{extension}'. Expected docx or pdf.", nameof(extension));
+
+        Directory.CreateDirectory(outputPath);
+
+        int index = 0;
+        foreach (var record in records)
+        {
+            var clone = CloneForMerge();
+            fill(record, clone);
+            var fileName = Path.Combine(outputPath, $"{index}.{extension}");
+            clone.SaveAs(fileName);
+            index++;
+        }
+
+        return this;
+    }
+
+    private WordDocument CloneForMerge()
+    {
+        var clone = new WordDocument();
+        // Deep-copy elements via polymorphism: each element knows how to apply itself.
+        foreach (var element in _elements)
+            element.ApplyTo(clone);
+        return clone;
+    }
+
+    #endregion
+
+    /// <summary>Reserved for future resource cleanup; a no-op in v1.</summary>
+    public void Dispose() { }
 }

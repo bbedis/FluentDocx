@@ -128,7 +128,7 @@ public class WordDocumentTests
         Assert.Collection(
             doc.Elements,
             e => Assert.IsType<WordParagraph>(e),
-            e => Assert.IsType<WordSection>(e),
+            e => Assert.Equal("WordSection", e.GetType().Name),
             e => Assert.IsType<WordParagraph>(e));
     }
 

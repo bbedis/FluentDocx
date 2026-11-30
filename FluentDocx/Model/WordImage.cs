@@ -1,0 +1,37 @@
+namespace FluentDocx.Model;
+
+/// <summary>
+/// An inline image element. Both file-path and raw-byte constructors are provided.
+/// The in-memory model carries only bytes + format — no path dependency survives construction.
+/// </summary>
+public sealed class WordImage : WordElement
+{
+    /// <summary>Accepts a visitor for polymorphic dispatch.</summary>
+    internal override void Accept(IElementVisitor visitor, QuestPDF.Infrastructure.IContainer? container) => visitor.Visit(this, container);
+
+    /// <inheritdoc/>
+    internal override void ApplyTo(WordDocument target) =>
+        target.AddElement(new WordImage(Data, Format, WidthPt, HeightPt));
+
+    /// <summary>Raw image bytes.</summary>
+    public byte[] Data { get; }
+
+    /// <summary>MIME hint (e.g. "png", "jpeg"). Used to choose the OpenXML part type.</summary>
+    public string Format { get; }
+
+    /// <summary>Width in points, or null for auto (intrinsic).</summary>
+    public double? WidthPt { get; }
+
+    /// <summary>Height in points, or null for auto.</summary>
+    public double? HeightPt { get; }
+
+    internal WordImage(byte[] data, string format, double? widthPt = null, double? heightPt = null)
+    {
+        if (data == null) throw new ArgumentNullException(nameof(data));
+        if (data.Length == 0) throw new ArgumentException("Image data cannot be empty.", nameof(data));
+        Data  = data;
+        Format = format ?? throw new ArgumentException("Format must be provided.", nameof(format));
+        WidthPt  = widthPt;
+        HeightPt = heightPt;
+    }
+}

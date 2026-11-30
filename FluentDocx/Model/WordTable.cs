@@ -5,6 +5,20 @@ namespace FluentDocx.Model;
 /// </summary>
 public sealed class WordTable : WordElement
 {
+    /// <inheritdoc/>
+    internal override void Accept(IElementVisitor visitor, QuestPDF.Infrastructure.IContainer? container) => visitor.Visit(this, container);
+
+    /// <inheritdoc/>
+    internal override void ApplyTo(WordDocument target)
+    {
+        var t = new WordTable();
+        foreach (var row in Rows)
+        {
+            t.AddRow(row.Cells.Select(c => c.Text).ToArray());
+        }
+        target.AddElement(t);
+    }
+
     /// <summary>The rows in this table, in order.</summary>
     public IReadOnlyList<WordRow> Rows => _rows.AsReadOnly();
 
@@ -23,7 +37,7 @@ public sealed class WordTable : WordElement
     /// <summary>Whether the first row is a repeating header (rendered on each page).</summary>
     internal bool HasRepeatHeader { get; set; }
 
-    internal WordTable()
+    public WordTable()
     {
         _rows = new List<WordRow>();
     }

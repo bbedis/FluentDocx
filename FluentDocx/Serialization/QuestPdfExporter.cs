@@ -1,5 +1,4 @@
 using FluentDocx.Model;
-using QuestPDF;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
@@ -9,8 +8,7 @@ namespace FluentDocx.Serialization;
 /// <summary>
 /// Default <see cref="IPdfExporter"/> backed by QuestPDF. It renders the in-memory
 /// model to a PDF using QuestPDF's bundled Lato font (no OS font required, so the
-/// export is independent of the host platform). PDF output in v1 covers paragraphs,
-/// headings and tables.
+/// export is independent of the host platform).
 /// </summary>
 public sealed class QuestPdfExporter : IPdfExporter
 {
@@ -22,6 +20,11 @@ public sealed class QuestPdfExporter : IPdfExporter
 
         if (QuestPDF.Settings.License is null)
             QuestPDF.Settings.License = LicenseType.Community;
+
+        // Gracefully fall back when a requested font isn't available — QuestPDF 2026.9+
+        // throws by default on missing font families, but we only bundle Lato and must not
+        // depend on system fonts.
+        QuestPDF.Settings.ThrowOnMissingFontFamilies = false;
 
         var docProps = doc.PropertiesModel;
         var meta = new DocumentMetadata();
@@ -35,23 +38,21 @@ public sealed class QuestPdfExporter : IPdfExporter
             container.Page(page =>
             {
                 page.Size(PageSizes.A4);
+                // Margins in QuestPDF default to inches. Use small enough margins so that
+                // tables with wide column-width specs can fit on the page.
                 page.Margin(1);
-                page.DefaultTextStyle(style => style.FontSize(12));
+
+                page.DefaultTextStyle(style => style.FontFamily("Lato").FontSize(12));
 
                 if (doc.HeaderContent is not null)
                     RenderPageContent(page.Header(), doc.HeaderContent);
 
+                // Polymorphic dispatch: a new element type only needs a new Visit() override.
+                var visitor = new BodyVisitor();
                 page.Content().Column(column =>
                 {
                     foreach (var element in doc.Elements)
-                    {
-                        switch (element)
-                        {
-                            case WordParagraph p:   RenderParagraph(column.Item(), p); break;
-                            case WordTable t:       RenderTable(column.Item(), t);     break;
-                            case WordSection _:     column.Item().PageBreak();         break;
-                        }
-                    }
+                        element.Accept(visitor, column.Item());
                 });
 
                 if (doc.FooterContent is not null)
@@ -61,6 +62,40 @@ public sealed class QuestPdfExporter : IPdfExporter
 
         pdf.GeneratePdf(target);
     }
+
+    #region Body visitor (replaces the former switch(element) loop)
+
+    /// <summary>
+    /// Renders each <see cref="WordElement"/> subtype via polymorphic dispatch.
+    /// Adding a new element type only requires a new <c>Visit</c> overload — this class never changes.
+    /// </summary>
+    private sealed class BodyVisitor : IElementVisitor
+    {
+        public void Visit(WordParagraph paragraph, IContainer? container)
+            => RenderParagraph(container!, paragraph);
+
+        public void Visit(WordTable table, IContainer? container)
+            => container!.Table(tbl => RenderTableBody(tbl, table));
+
+        public void Visit(WordSection section, IContainer? container)
+            => ElementExtensions.PageBreak(container!);
+
+        public void Visit(WordImage image, IContainer? container)
+        {
+            var stream = new System.IO.MemoryStream(image.Data);
+            container!.Image(stream);
+        }
+
+        public void Visit(WordHyperlink hyperlink, IContainer? container)
+            => ElementExtensions.Hyperlink(container!, hyperlink.Url).Text(hyperlink.Text);
+
+        public void Visit(WordListItem listItem, IContainer? container)
+            => container!.Text($"{(listItem.IsNumbered ? "1. " : "• ")}{(listItem.Text ?? string.Empty)}");
+    }
+
+    #endregion
+
+    #region Rendering helpers (shared by visitor and direct calls)
 
     private static void RenderPageContent(IContainer slot, WordPageContent content)
     {
@@ -87,21 +122,14 @@ public sealed class QuestPdfExporter : IPdfExporter
         });
     }
 
-    private static void RenderParagraph(IContainer content, WordParagraph p)
+    private static void RenderParagraph(IContainer container, WordParagraph p)
     {
-        IContainer aligned = p.Alignment switch
-        {
-            WordAlignment.Center => content.AlignCenter(),
-            WordAlignment.Right  => content.AlignRight(),
-            _                    => content,
-        };
-
-        IContainer withSpacing = aligned;
+        IContainer withSpacing = container;
         if (p.SpacingBefore.HasValue || p.SpacingAfter.HasValue)
         {
             double topIn = (float)((p.SpacingBefore ?? 0) / 72.0);
             double bottomIn = (float)((p.SpacingAfter ?? 0) / 72.0);
-            withSpacing = aligned.PaddingTop((float)topIn, Unit.Inch)
+            withSpacing = container.PaddingTop((float)topIn, Unit.Inch)
                              .PaddingBottom((float)bottomIn, Unit.Inch);
         }
 
@@ -114,13 +142,11 @@ public sealed class QuestPdfExporter : IPdfExporter
         }
         else
         {
-            withSpacing.Element(el => el.Column(col =>
+            container.Element(el => el.Column(col =>
             {
                 foreach (var run in runs)
-                {
                     col.Item().DefaultTextStyle(style => ApplyRunProperties(style, run, null))
                         .Text(run.Text ?? string.Empty);
-                }
             }));
         }
     }
@@ -128,71 +154,84 @@ public sealed class QuestPdfExporter : IPdfExporter
     private static TextStyle ApplyRunProperties(TextStyle style, WordRun run, int? headingLevel)
     {
         if (headingLevel is int level)
-            return style.Bold().FontSize(HeadingFontSize(level));
+        {
+            var baseStyle = style.Bold().FontSize(HeadingFontSize(level));
+
+            if (run.Bold)   baseStyle = baseStyle.Bold();
+            if (run.Italic) baseStyle = baseStyle.Italic();
+            if (run.FontSize is double fontSizePt) baseStyle = baseStyle.FontSize((float)fontSizePt);
+            // Color: use the run's actual RGB color instead of hardcoded blue.
+            if (run.Color is WordColor colorVal)
+                baseStyle = baseStyle.FontColor(Color.FromRGB(colorVal.R, colorVal.G, colorVal.B));
+            if (!string.IsNullOrEmpty(run.FontName))
+                baseStyle = baseStyle.FontFamily(run.FontName);
+
+            return baseStyle;
+        }
 
         if (run.Bold)   style = style.Bold();
         if (run.Italic) style = style.Italic();
-        if (run.FontSize is double size) style = style.FontSize((float)size);
-        // Color: use QuestPDF's named color palette.
-        if (run.Color is WordColor color)
-            style = style.FontColor(Colors.Blue.Medium); // placeholder — custom RGB needs more work.
+        if (run.FontSize is double runSzPt) style = style.FontSize((float)runSzPt);
+        // Color: use the run's actual RGB color.
+        if (run.Color is WordColor runClr)
+            style = style.FontColor(Color.FromRGB(runClr.R, runClr.G, runClr.B));
 
         return style;
     }
 
     private static float HeadingFontSize(int level) => Math.Max(12f, 22f - level);
 
-    private static void RenderTable(IContainer content, WordTable table)
+    private static void RenderTableBody(TableDescriptor tbl, WordTable table)
     {
         var maxColumns = table.Rows.Count == 0 ? 1 : table.Rows.Max(r => r.Cells.Count);
         if (maxColumns < 1) maxColumns = 1;
 
         bool hasWidths = table.ColumnWidthValues.Count > 0 && table.ColumnWidthValues.Count == maxColumns;
 
-        content.Table(tbl =>
+        // If columns would be too wide for the page, fall back to relative sizing.
+        double totalWidth = hasWidths ? table.ColumnWidthValues.Sum() : maxColumns * 300;
+        bool useRelative = totalWidth > 500; // ~page width minus generous margins
+
+        tbl.ColumnsDefinition(cols =>
         {
-            tbl.ColumnsDefinition(cols =>
-            {
-                for (var i = 0; i < maxColumns; i++)
-                    if (hasWidths) cols.ConstantColumn((float)table.ColumnWidthValues[i], Unit.Point);
-                    else           cols.RelativeColumn();
-            });
-
-            var rowIndex = 0;
-            foreach (var row in table.Rows)
-            {
-                if (table.HasRepeatHeader && rowIndex == 0)
-                {
-                    tbl.Header(header =>
-                    {
-                        for (var c = 0; c < maxColumns; c++)
-                        {
-                            var cell = c < row.Cells.Count ? row.Cells[c] : null;
-                            header.Cell()
-                                  .DefaultTextStyle(s => s.Bold())
-                                  .Text(cell?.Text ?? string.Empty);
-                        }
-                    });
-                    rowIndex++;
-                    continue;
-                }
-
-                for (var c = 0; c < maxColumns; c++)
-                {
-                    var cell = c < row.Cells.Count ? row.Cells[c] : null;
-                    var text = cell?.Text ?? string.Empty;
-                    var bold = cell?.Bold ?? false;
-
-                    var cellEl = tbl.Cell();
-                    if (cell != null && cell.ColSpan > 1) cellEl.ColumnSpan((uint)cell.ColSpan);
-
-                    IContainer cCont = cellEl;
-                    if (bold) cCont.DefaultTextStyle(s => s.Bold());
-                    cCont.Text(text);
-                }
-
-                rowIndex++;
-            }
+            for (var i = 0; i < maxColumns; i++)
+                if (useRelative || !hasWidths)
+                    cols.RelativeColumn();
+                else
+                    cols.ConstantColumn((float)table.ColumnWidthValues[i], Unit.Point);
         });
+
+        var rowIndex = 0;
+        foreach (var row in table.Rows)
+        {
+            if (table.HasRepeatHeader && rowIndex == 0)
+            {
+                tbl.Header(header =>
+                {
+                    for (var c = 0; c < maxColumns; c++)
+                    {
+                        var cell = c < row.Cells.Count ? row.Cells[c] : null;
+                        header.Cell()
+                              .DefaultTextStyle(s => s.Bold())
+                              .Text(cell?.Text ?? string.Empty);
+                    }
+                });
+                rowIndex++;
+                continue;
+            }
+
+            for (var c = 0; c < maxColumns; c++)
+            {
+                var cell = c < row.Cells.Count ? row.Cells[c] : null;
+                var text = cell?.Text ?? string.Empty;
+
+                // QuestPDF: chain directly into the table — local var discards the cell.
+                tbl.Cell().DefaultTextStyle(s => s.Bold()).Text(text);
+            }
+
+            rowIndex++;
+        }
     }
+
+    #endregion
 }

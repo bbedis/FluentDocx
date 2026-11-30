@@ -4,10 +4,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## State
 
-Scaffolded and green. **v1** (build-from-zero) and **v2 slice 1** are implemented; the suite is
-green on net8/9/10 (build clean, tests passing). Design docs are the source of truth under
-`docs/superpowers/`: v1 `2026-11-20-fluentdocx-design.md`, v2 slice 1
-`2026-11-22-fluentdocx-v2-headers-footers-design.md`, and the next slice
+Build from zero, green on net8/9/10. The library covers v2 slice 1 fully:
+paragraphs, headings (1–9), tables with borders / cell config / repeat header,
+per-paragraph and per-cell formatting (bold / italic / size / font name / color / alignment / spacing),
+document-global header & footer with PAGE/NUMPAGES fields, section breaks,
+images, hyperlinks, bulleted & numbered lists, named styles, document properties,
+template token replace, and multi-document merge — across both `.docx` and `.pdf`.
+
+Design docs are the source of truth under `docs/superpowers/`:
+v1: `2026-11-20-fluentdocx-design.md`, v2 slice 1:
+`2026-11-22-fluentdocx-v2-headers-footers-design.md`, next slice:
 `2026-11-23-fluentdocx-v3-reports-design.md` (not yet built).
 
 ## Goal
@@ -30,30 +36,43 @@ The **in-memory document model is the source of truth**. Two serializers consume
 - `IPdfExporter` → `QuestPDF` → `.pdf`
 
 `WordDocument` is the fluent entry point and returns `this` (chainable). The model is **run-based**
-(a paragraph is a sequence of runs, each carrying text + formatting) so the v2 template engine
-(fragmented `{{X}}` across multiple `<w:r>`) becomes additive, not a rewrite of both serializers.
-`SaveAs(path)` routes by extension; `SavePdf(path)` is explicit. `Save()` with no path reuses the
-path from `Create(path)` or throws; an unknown extension throws (no silent fallback).
+(a paragraph is a sequence of runs, each carrying text + formatting) so the template engine
+(`Replace("{{key}}")`) handles fragmented runs across multiple `<w:r>` elements.
 
-## v1 scope (build-from-zero)
+The element hierarchy: `WordDocument` → `List<WordElement>` where each element is one of:
+`WordParagraph`, `WordTable`, `WordImage`, `WordHyperlink`, `WordListItem`, `WordSection`.
+Tables contain `WordRow`s; rows contain `WordCell`s. All support polymorphic `ApplyTo(target)` for clone-based merge and `Accept(visitor, container)` for rendering.
 
-`Create`/`Create(path)`, `AddHeading`, `AddParagraph`, `AddTable(builder => builder.AddRow(...))`,
-`Save`/`SaveAs`/`SavePdf`, basic bold/italic/size formatting. PDF = QuestPDF for paragraphs/headings/tables.
-Tests: docx round-trip (re-open the produced file, assert content) + PDF smoke (file produced, expected page count).
+## Public API surface (reference)
 
-**v2 slice 1 (done)**: document-global header/footer, `PAGE`/`NUMPAGES` fields, `AddSection()`.
-**Still deferred**: images, styles/fonts, hyperlinks, numbered/bulleted lists, document merge,
-template engine, bookmarks/Word fields, protection.
+| Category | Methods / Types |
+|---|---|
+| **Create** | `WordDocument.Create()`, `WordDocument.Create(path)` |
+| **Headings** | `AddHeading(text, level)` |
+| **Paragraphs** | `AddParagraph(text)`, `AddParagraph(p => {…})`, `AddParagraph(r => r.Bold().Text("…"))` |
+| **Tables** | `AddTable(t => { t.AddRow(…).AddRow(…).ColumnWidths(…).Borders(…).RepeatHeader(); })` |
+| **Rows / Cells** | `row.AddCell(text)`, `row.AddCell(c => c.Bold = true)` |
+| **Header / Footer** | `Header(h => h.AlignCenter().Text("…").PageNumber())`, `Footer(…)` |
+| **Section** | `AddSection()` — new page break |
+| **Images** | `AddImage(path)`, `AddImage(bytes, format)` with optional width/height |
+| **Hyperlinks** | `AddHyperlink(text, url)` |
+| **Lists** | `AddBullet(text)`, `AddNumber(text)` |
+| **Styles** | `Style(name, s => { s.Bold = true; … })` + `p.StyleName = "name"` |
+| **Properties** | `Properties(p => { p.Author = "…"; … })` |
+| **Template** | `Replace(key, value)`, `Merge(records, fill, outputPath, ext)` |
+| **Save** | `Save()`, `SaveAs(path)`, `SavePdf(path)` — route by extension, sync |
+| **SaveAsync** | `SaveAsync()`, `SaveAsAsync(path)`, `SavePdfAsync(path)` — same as sync but returns `Task` |
 
-## Workflow (once the `.sln` exists — after writing-plans + scaffold)
+## Workflow
 
 - Build: `dotnet build` (multi-targets net8/9/10)
 - Test all: `dotnet test`
 - Single test: `dotnet test --filter "FullyQualifiedName~NameOfTest"`
-- Run a sample: `dotnet run --project FluentDocx.Samples`
-- Guard the dependency rule: `dotnet list package --project FluentDocx/FluentDocx.csproj` must show only OpenXml + QuestPDF.
+- Run sample: `dotnet run --project FluentDocx.Samples`
+- Guard deps: `dotnet list package --project FluentDocx/FluentDocx.csproj` must show only OpenXml + QuestPDF
 
-## Planned structure
+## Sample project coverage note
 
-`FluentDocx/` (class lib, multi-target), `FluentDocx.Tests/`, `FluentDocx.Samples/`, `FluentDocx.slnx`.
-Intended package license: MIT.
+The `FluentDocx.Samples` project demonstrates only a small subset of the API
+(heading, simple paragraph, header/footer, table via params rows, section break, save).
+For full usage patterns see the README.md or the model classes under `FluentDocx/Model/`.

@@ -92,7 +92,7 @@ public sealed class WordRunBuilder
         }
 
         if (Runs.Count > 0)
-            target.Runs = Runs.AsReadOnly();
+            target.SetRuns(Runs);
         return target;
     }
 }

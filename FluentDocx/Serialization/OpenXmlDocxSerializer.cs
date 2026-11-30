@@ -1,7 +1,9 @@
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
+using FluentDocx.Internal;
 using FluentDocx.Model;
+using QuestPDF.Infrastructure;
 
 namespace FluentDocx.Serialization;
 
@@ -64,19 +66,9 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
                 if (style.Value.Bold == true)  styleRunProperties.Append(new Bold());
                 if (style.Value.Italic == true) styleRunProperties.Append(new Italic());
                 if (style.Value.FontSize is double fontSize)
-                {
-                    styleRunProperties.Append(new FontSize { Val = ((int)Math.Round(fontSize * 2)).ToString() });
-                }
+                    styleRunProperties.Append(new FontSize { Val = RunPropertyMapper.FontSizeHalfPoints(fontSize) });
                 if (!string.IsNullOrEmpty(style.Value.FontName))
-                {
-                    styleRunProperties.Append(new RunFonts
-                    {
-                        Ascii = style.Value.FontName,
-                        HighAnsi = style.Value.FontName,
-                        EastAsia = style.Value.FontName,
-                        ComplexScript = style.Value.FontName,
-                    });
-                }
+                    styleRunProperties.Append(RunPropertyMapper.BuildRunFonts(style.Value.FontName!));
                 if (style.Value.Color is WordColor color)
                 {
                     styleRunProperties.Append(new DocumentFormat.OpenXml.Wordprocessing.Color { Val = color.Hex });
@@ -100,31 +92,112 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         if (doc.PropertiesModel.Created.HasValue)  pkgProps.Created = DateTime.SpecifyKind(doc.PropertiesModel.Created.Value, DateTimeKind.Utc);
         if (doc.PropertiesModel.Modified.HasValue) pkgProps.Modified = DateTime.SpecifyKind(doc.PropertiesModel.Modified.Value, DateTimeKind.Utc);
 
-        foreach (var element in doc.Elements)
+        // Build image dedup map: MD5 hash -> relationship ID
+        var hasImages = doc.Elements.Any(e => e is WordImage);
+        var imageDedupMap = new Dictionary<string, string>();
+        if (hasImages)
         {
-            switch (element)
+            int imgCounter = 0;
+            foreach (var element in doc.Elements)
             {
-                case WordParagraph paragraph:
-                    body.AppendChild(ToParagraph(paragraph));
-                    break;
-
-                case WordTable table:
-                    body.AppendChild(ToTable(table));
-                    break;
-
-                case WordSection _:
-                    // A new section on a new page. The section break lives in the w:pPr of the
-                    // paragraph that *closes* the ending section; the canonical OOXML way to
-                    // force a break is an (empty) paragraph whose pPr carries the sectPr.
-                    body.AppendChild(ToSectionBreakParagraph(headerId, footerId));
-                    break;
+                if (element is WordImage img)
+                {
+                    var hash = Convert.ToBase64String(
+                        System.Security.Cryptography.MD5.Create().ComputeHash(img.Data));
+                    if (!imageDedupMap.ContainsKey(hash))
+                    {
+                        imageDedupMap[hash] = "img" + imgCounter++.ToString("0000");
+                        // Add the actual image part with its deduplicated ID
+                        var contentType = "image/" + (img.Format.ToLowerInvariant() == "jpeg" ? "jpg" : img.Format);
+                        var imgPart = mainDocument.AddNewPart<ImagePart>(contentType, imageDedupMap[hash]);
+                        using var ms = new System.IO.MemoryStream(img.Data);
+                        imgPart.FeedData(ms);
+                    }
+                }
             }
         }
 
-        // The final section's w:sectPr is the last child of the body.
+        // Build numbering definitions (if any list items)
+        var hasBulletItems = doc.Elements.Any(e => e is WordListItem li && !li.IsNumbered);
+        var hasNumberItems = doc.Elements.Any(e => e is WordListItem li && li.IsNumbered);
+        string? numberingNumId = null;
+        if (hasBulletItems || hasNumberItems)
+        {
+            numberingNumId = BuildNumberingPart(mainDocument, hasBulletItems, hasNumberItems);
+        }
+
+        // Render body elements via the visitor: polymorphic dispatch (OCP). A new element
+        // type only needs a new Accept()/Visit() pair — this loop never changes.
+        var visitor = new BodyVisitor(mainDocument, body, imageDedupMap, numberingNumId, headerId, footerId);
+        foreach (var element in doc.Elements)
+            element.Accept(visitor, null);
+
         body.AppendChild(ToSectionProperties(nextPage: false, headerId, footerId));
         wordDoc.Save();
     }
+
+    /// <summary>
+    /// Body-element renderer. Carries the per-<see cref="Serialize"/> state (the main
+    /// document part, the body, the image dedup map, the numbering numId, and the shared
+    /// header/footer relationship ids) and turns each model element into OOXML. It replaces
+    /// the former <c>switch(element)</c> loop so a new element type only requires a new
+    /// <see cref="IElementVisitor.Visit"/> override rather than editing the dispatch.
+    /// </summary>
+    private sealed class BodyVisitor : IElementVisitor
+    {
+        private readonly MainDocumentPart _main;
+        private readonly Body _body;
+        private readonly Dictionary<string, string> _imageDedupMap;
+        private readonly string? _numberingNumId;
+        private readonly string? _headerId;
+        private readonly string? _footerId;
+
+        public BodyVisitor(
+            MainDocumentPart main,
+            Body body,
+            Dictionary<string, string> imageDedupMap,
+            string? numberingNumId,
+            string? headerId,
+            string? footerId)
+        {
+            _main = main;
+            _body = body;
+            _imageDedupMap = imageDedupMap;
+            _numberingNumId = numberingNumId;
+            _headerId = headerId;
+            _footerId = footerId;
+        }
+
+        public void Visit(WordParagraph paragraph, IContainer? _)
+            => _body.AppendChild(ToParagraph(paragraph));
+
+        public void Visit(WordTable table, IContainer? _)
+            => _body.AppendChild(ToTable(table));
+
+        public void Visit(WordSection section, IContainer? _)
+            => _body.AppendChild(ToSectionBreakParagraph(_headerId, _footerId));
+
+        public void Visit(WordImage image, IContainer? _)
+        {
+            var hash = Convert.ToBase64String(
+                System.Security.Cryptography.MD5.Create().ComputeHash(image.Data));
+            if (_imageDedupMap.TryGetValue(hash, out var relId))
+                _body.AppendChild(BuildImagePlaceholder(relId));
+        }
+
+        public void Visit(WordHyperlink hl, IContainer? _)
+            => _body.AppendChild(BuildHyperlinkElement(_main, hl));
+
+        public void Visit(WordListItem listItem, IContainer? _)
+        {
+            var para = BuildListItemParagraph(listItem.IsNumbered, listItem.Text);
+            if (_numberingNumId is not null)
+                ApplyNumberingProperties(para, _numberingNumId!, listItem.IsNumbered);
+            _body.AppendChild(para);
+        }
+    }
+
+    #region Core serialization (paragraph, table, section)
 
     private static HeaderPart BuildHeaderPart(MainDocumentPart main, WordPageContent content)
     {
@@ -301,12 +374,9 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
                 if (p.Bold)  rPr.AppendChild(new Bold());
                 if (p.Italic) rPr.AppendChild(new Italic());
                 if (p.FontSize is double fontSize)
-                    rPr.AppendChild(new FontSize { Val = ((int)Math.Round(fontSize * 2)).ToString() });
+                    rPr.AppendChild(new FontSize { Val = RunPropertyMapper.FontSizeHalfPoints(fontSize) });
                 if (!string.IsNullOrEmpty(p.FontName))
-                    rPr.AppendChild(new RunFonts
-                    {
-                        Ascii = p.FontName, HighAnsi = p.FontName, EastAsia = p.FontName, ComplexScript = p.FontName,
-                    });
+                    rPr.AppendChild(RunPropertyMapper.BuildRunFonts(p.FontName!));
             }
             else
             {
@@ -314,12 +384,9 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
                 if (run.Bold)  rPr.AppendChild(new Bold());
                 if (run.Italic) rPr.AppendChild(new Italic());
                 if (run.FontSize is double fontSize)
-                    rPr.AppendChild(new FontSize { Val = ((int)Math.Round(fontSize * 2)).ToString() });
+                    rPr.AppendChild(new FontSize { Val = RunPropertyMapper.FontSizeHalfPoints(fontSize) });
                 if (!string.IsNullOrEmpty(run.FontName))
-                    rPr.AppendChild(new RunFonts
-                    {
-                        Ascii = run.FontName, HighAnsi = run.FontName, EastAsia = run.FontName, ComplexScript = run.FontName,
-                    });
+                    rPr.AppendChild(RunPropertyMapper.BuildRunFonts(run.FontName!));
                 if (run.Color is WordColor color)
                     rPr.AppendChild(new DocumentFormat.OpenXml.Wordprocessing.Color { Val = color.Hex });
             }
@@ -349,27 +416,10 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         }
 
         if (fontSize is double size)
-        {
-            // w:sz is measured in half-points (12pt -> 24); Open XML 3.x types
-            // FontSize.Val as a StringValue, so the number is passed as a string.
-            var halfPoints = (int)Math.Round(size * 2);
-            props.FontSize = new FontSize { Val = halfPoints.ToString() };
-        }
+            props.FontSize = new FontSize { Val = RunPropertyMapper.FontSizeHalfPoints(size) };
 
         if (!string.IsNullOrEmpty(fontName))
-        {
-            // The run font is w:rFonts (RunFonts). Open XML 3.x renamed the per-script
-            // family properties: HAnsi -> HighAnsi, EastAsian -> EastAsia, Cs ->
-            // ComplexScript (Ascii keeps its name). All are StringValue, so the
-            // implicit string conversion applies.
-            props.RunFonts = new RunFonts
-            {
-                Ascii = fontName,
-                HighAnsi = fontName,
-                EastAsia = fontName,
-                ComplexScript = fontName,
-            };
-        }
+            props.RunFonts = RunPropertyMapper.BuildRunFonts(fontName!);
 
         if (props.ChildElements.Count > 0)
         {
@@ -409,17 +459,21 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         TableBorders tblBorders;
         if (borderVal != BorderValues.None)
         {
-            Border mkBorder() => new Border { Val = borderVal, Color = borderClr, Size = 4 };
-            Border mkNoBorder() => new Border { Val = BorderValues.None, Color = "auto", Size = 0 };
-            tblBorders = new(
-                mkBorder(), mkBorder(), mkBorder(), mkBorder(),
-                maxColumns > 1 ? mkBorder() : mkNoBorder(),
-                maxColumns > 1 ? mkBorder() : mkNoBorder());
+            tblBorders = new TableBorders();
+            tblBorders.TopBorder    = new TopBorder    { Val = borderVal, Size = 4, Color = borderClr };
+            tblBorders.RightBorder  = new RightBorder  { Val = borderVal, Size = 4, Color = borderClr };
+            tblBorders.BottomBorder = new BottomBorder { Val = borderVal, Size = 4, Color = borderClr };
+            tblBorders.LeftBorder   = new LeftBorder   { Val = borderVal, Size = 4, Color = borderClr };
+            tblBorders.InsideHorizontalBorder = new InsideHorizontalBorder { Val = borderVal, Size = 4, Color = borderClr };
+            tblBorders.InsideVerticalBorder   = new InsideVerticalBorder   { Val = borderVal, Size = 4, Color = borderClr };
         }
         else
         {
-            Border mkNoBorder() => new Border { Val = BorderValues.None, Color = "auto", Size = 0 };
-            tblBorders = new(mkNoBorder(), mkNoBorder(), mkNoBorder(), mkNoBorder(), mkNoBorder(), mkNoBorder());
+            tblBorders = new TableBorders();
+            tblBorders.TopBorder    = new TopBorder    { Val = BorderValues.None, Size = 0 };
+            tblBorders.RightBorder  = new RightBorder  { Val = BorderValues.None, Size = 0 };
+            tblBorders.BottomBorder = new BottomBorder { Val = BorderValues.None, Size = 0 };
+            tblBorders.LeftBorder   = new LeftBorder   { Val = BorderValues.None, Size = 0 };
         }
 
         // --- Column widths (points → twips) if specified, else reuse tableGrid ---
@@ -528,4 +582,114 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         return tableCell;
     }
+
+    #endregion
+
+    #region Image, Hyperlink, List serialization (v3 additions)
+
+    private static Paragraph BuildImagePlaceholder(string relId)
+    {
+        const string nsW = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        const string nsR = nsW + "/2006/relationships";
+        const string nsP = "http://schemas.openxmlformats.org/drawingml/2006/picture";
+        const string nsA = "http://schemas.openxmlformats.org/drawingml/2006/main";
+
+        var xml = $@"<w:p xmlns:w=""{nsW}"">
+  <w:drawing>
+    <wp:inline xmlns:wp=""http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"">
+      <wp:ext cx=""914400"" cy=""914400""/>
+      <wp:docPr id=""1"" name=""image""/>
+      <a:graphic xmlns:a=""{nsA}"">
+        <a:graphicData uri=""http://schemas.openxmlformats.org/drawingml/2006/picture"">
+          <pic:pic xmlns:pic=""{nsP}"">
+            <pic:nvPicPr><pic:cNvPr id=""1"" name=""image""/><pic:cNvPicPr/></pic:nvPicPr>
+            <a:blipFill><a:blip r:embed=""{relId}"" xmlns:r=""{nsR}"" cstate=""print""/></a:blipFill>
+          </pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:p>";
+
+        return new Paragraph(xml);
+    }
+
+    private static Paragraph BuildHyperlinkElement(MainDocumentPart mainDoc, WordHyperlink hl)
+    {
+        var relUri = new System.Uri(hl.Url);
+        var relId = mainDoc.AddExternalRelationship("http://www.w3.org/1999/xlink", relUri);
+
+        var xml = $@"<w:p xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main"">
+  <w:hyperlink r:id=""{relId}"" xmlns:r=""http://schemas.openxmlformats.org/officeDocument/2006/relationships"">
+    <w:r><w:t>{hl.Text}</w:t></w:r>
+  </w:hyperlink></w:p>";
+
+        return new Paragraph(xml);
+    }
+
+    private static Paragraph BuildListItemParagraph(bool isNumbered, string text)
+    {
+        var pPr = new DocumentFormat.OpenXml.Wordprocessing.ParagraphProperties();
+        pPr.AppendChild(new Indentation { Left = "720", FirstLine = "720" });
+
+        var para = new Paragraph();
+        para.PrependChild(pPr);
+        para.AppendChild(new Run(new Text(text ?? string.Empty) { Space = SpaceProcessingModeValues.Preserve }));
+        return para;
+    }
+
+    private static string? BuildNumberingPart(MainDocumentPart main, bool hasBullets, bool hasNumbers)
+    {
+        var numberingPart = main.AddNewPart<NumberingDefinitionsPart>();
+        
+        // Bullet abstractNum with bullet style
+        var xml = @"<?xml version=""1.0"" encoding=""utf-8""?>
+<w:numbering xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main"">
+  <w:abstractNum w:abstractNumId=""0"">
+    <w:lvl w:ilvl=""0"">
+      <w:numFmt w:val=""bullet""/>
+      <w:pPr><w:ind w:left=""720"" w:hanging=""360""/></w:pPr>
+    </w:lvl>
+  </w:abstractNum>
+  <w:num w:numId=""1"">
+    <w:prStart w:val=""1""/>
+    <w:lsPr w:abstractNumId=""0""/>
+  </w:num>
+";
+        if (hasNumbers)
+            xml += @"  <w:abstractNum w:abstractNumId=""1"">
+    <w:lvl w:ilvl=""0"">
+      <w:numFmt w:val=""decimal""/>
+      <w:pPr><w:ind w:left=""720"" w:hanging=""360""/></w:pPr>
+    </w:lvl>
+  </w:abstractNum>
+  <w:num w:numId=""2"">
+    <w:prStart w:val=""1""/>
+    <w:lsPr w:abstractNumId=""1""/>
+  </w:num>
+";
+        xml += @"</w:numbering>";
+
+        using var ms = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(xml));
+        numberingPart.FeedData(ms);
+
+        return "1"; // numId base to reference
+    }
+
+    private static void ApplyNumberingProperties(Paragraph para, string? numId, bool isNumbered)
+    {
+        // Remove the old pPr from para and rebuild it with numbering reference
+        var existingPPr = (ParagraphProperties?)para.ChildElements.FirstOrDefault(e => e is ParagraphProperties);
+        if (existingPPr != null)
+            para.RemoveChild(existingPPr);
+
+        var newPPr = new DocumentFormat.OpenXml.Wordprocessing.ParagraphProperties();
+        var targetId = isNumbered && numId == "1" ? "2" : "1";
+        var numPrXml = $"<w:numPr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">" +
+                       $"<w:ilvl w:val=\"0\"/><w:numId w:val=\"{targetId}\"/></w:numPr>";
+
+        newPPr.InnerXml = numPrXml;
+        if (existingPPr != null)
+            foreach (var child in existingPPr.ChildElements.ToList())
+                newPPr.AppendChild(child.CloneNode(true));
+
+        para.PrependChild(newPPr);
+    }
+
+    #endregion
 }
