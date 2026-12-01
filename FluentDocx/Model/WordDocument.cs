@@ -92,6 +92,15 @@ public sealed class WordDocument : IDisposable
         return LoadInternal(loader, source);
     }
 
+    /// <summary>Loads an existing .docx file from <paramref name="path"/> asynchronously.
+    /// Reads the file bytes then delegates to <see cref="Load(Stream)"/>.</summary>
+    public static async Task<WordDocument> LoadAsync(string path, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        var bytes = await File.ReadAllBytesAsync(path, ct);
+        return Load(new MemoryStream(bytes));
+    }
+
     private static WordDocument LoadInternal(Serialization.IDocxLoader loader, Stream source)
     {
         var doc = new WordDocument();
@@ -121,6 +130,33 @@ public sealed class WordDocument : IDisposable
         for (var i = 1; i < paths.Length; i++)
         {
             using var other = Load(paths[i]);
+            result.Append(other);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Loads multiple .docx files and merges them into a single document
+    /// asynchronously. Reads each file's bytes concurrently, then builds
+    /// the merged document and returns it.
+    /// </summary>
+    public static async Task<WordDocument> MergeAsync(params string[] paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        if (paths.Length == 0)
+            throw new ArgumentException("At least one path is required.", nameof(paths));
+
+        var tasks = Array.ConvertAll(paths, p => File.ReadAllBytesAsync(p));
+        var bytes = await Task.WhenAll(tasks);
+
+        WordDocument result;
+        using (var ms = new MemoryStream(bytes[0]))
+            result = Load(ms);
+
+        for (var i = 1; i < paths.Length; i++)
+        {
+            using var otherMs = new MemoryStream(bytes[i]);
+            using var other = Load(otherMs);
             result.Append(other);
         }
         return result;
@@ -530,6 +566,39 @@ public sealed class WordDocument : IDisposable
         }
 
         return this;
+    }
+
+    /// <summary>
+    /// Renders a batch of documents from template data asynchronously.
+    /// Each record produces one file in <paramref name="outputPath"/> with
+    /// the given <paramref name="extension"/> (.docx or .pdf).
+    /// </summary>
+    public async Task MergeAsync<T>(
+        IEnumerable<T> records,
+        Func<T, WordDocument, Task> fill,
+        string outputPath,
+        string extension)
+    {
+        ArgumentNullException.ThrowIfNull(records);
+        ArgumentNullException.ThrowIfNull(fill);
+        ArgumentNullException.ThrowIfNull(outputPath);
+        ArgumentNullException.ThrowIfNull(extension);
+
+        var validExtensions = new[] { "docx", "pdf" };
+        if (!validExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase))
+            throw new ArgumentException($"Unsupported extension '{extension}'. Expected docx or pdf.", nameof(extension));
+
+        Directory.CreateDirectory(outputPath);
+
+        int index = 0;
+        foreach (var record in records)
+        {
+            var clone = CloneForMerge();
+            await fill(record, clone);
+            var fileName = Path.Combine(outputPath, $"{index}.{extension}");
+            await clone.SaveAsAsync(fileName);
+            index++;
+        }
     }
 
     /// <summary>Redacts paragraph/bullet text matching the selector.</summary>
