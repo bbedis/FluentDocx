@@ -7,7 +7,7 @@ namespace FluentDocx.Serialization;
 
 /// <summary>
 /// Reads .docx via <c>DocumentFormat.OpenXml</c>. Implementation of <see cref="IDocxLoader"/>.
-/// Parses paragraphs, headings, their formatting, and document properties.
+/// Parses paragraphs, headings, tables, images, hyperlinks, lists, and document properties.
 /// Wraps each element extraction in try/catch to produce best-effort partial loads.
 /// </summary>
 public sealed class OpenXmlDocxLoader : IDocxLoader
@@ -23,16 +23,28 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         if (mainPart?.Document?.Body == null)
             return;
 
+        // Extract numbering definitions to detect bullet/numbered paragraphs.
+        var (bulletNumIds, numberedNumIds) = ExtractNumberingInfo(doc);
+
         foreach (Paragraph paragraph in mainPart.Document.Body.Elements<Paragraph>())
         {
             try
             {
-                ExtractParagraph(target, paragraph);
+                if (IsListParagraph(paragraph, bulletNumIds))
+                    ExtractListParagraph(target, paragraph, isNumbered: false);
+                else if (IsListParagraph(paragraph, numberedNumIds))
+                    ExtractListParagraph(target, paragraph, isNumbered: true);
+                else
+                    ExtractParagraph(target, paragraph);
             }
-            catch
-            {
-                // Per-element failure: produce best-effort partial load.
-            }
+            catch { /* Best-effort: skip failing elements. */ }
+        }
+
+        // Tables are not Paragraphs — iterate separately.
+        foreach (Table table in mainPart.Document.Body.Elements<Table>())
+        {
+            try { ExtractTable(target, table); }
+            catch { /* Best-effort: skip failing elements. */ }
         }
     }
 
@@ -46,19 +58,89 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         ms.Seek(0, SeekOrigin.Begin);
 
         using var doc = WordprocessingDocument.Open(ms, false);
-        var props = new WordProperties();
-
-        props.Author   = doc.PackageProperties.Creator;
-        props.Title    = doc.PackageProperties.Title;
-        props.Subject  = doc.PackageProperties.Subject;
-        props.Keywords = doc.PackageProperties.Description;
-        if (doc.PackageProperties.Created is DateTime?)
-            props.Created = (DateTime)doc.PackageProperties.Created!;
-
-        return props;
+        return new WordProperties
+        {
+            Author   = doc.PackageProperties.Creator,
+            Title    = doc.PackageProperties.Title,
+            Subject  = doc.PackageProperties.Subject,
+            Keywords = doc.PackageProperties.Description,
+            Created  = doc.PackageProperties.Created as DateTime?,
+        };
     }
 
+    #region Numbering Info
+
+    /// <summary>
+    /// Extracts bullet and numbered numId mappings from numbering definitions.
+    /// Returns a tuple of (bulletNumIds, numberedNumIds).
+    /// </summary>
+    private static (HashSet<int> bullets, HashSet<int> numbered) ExtractNumberingInfo(WordprocessingDocument doc)
+    {
+        var bullets = new HashSet<int>();
+        var numbered = new HashSet<int>();
+        var numberingDef = doc.MainDocumentPart?.NumberingDefinitionsPart?.Numbering;
+        if (numberingDef == null) return (bullets, numbered);
+
+        foreach (OpenXmlElement child in numberingDef.ChildElements)
+        {
+            if (child.LocalName != "num") continue;
+
+            var abstractNum = child.Descendants<AbstractNum>().FirstOrDefault();
+            if (abstractNum == null) continue;
+
+            // Check numFmt val for bullet vs number.
+            string? fmtVal = null;
+            foreach (var el in abstractNum.Descendants<OpenXmlElement>())
+            {
+                if (el.LocalName == "numFmt")
+                {
+                    var valEl = el.ChildElements.FirstOrDefault(a => a.LocalName == "val");
+                    if (valEl != null) fmtVal = valEl.InnerText;
+                }
+            }
+
+            // Extract numId from the <w:num> element.
+            var numIdStr = child.Descendants<OpenXmlElement>().FirstOrDefault(
+                a => a.LocalName == "num")?.ChildElements
+                .FirstOrDefault(a => a.LocalName == "numId")?.InnerText;
+
+            if (numIdStr != null && int.TryParse(numIdStr, out var numId))
+            {
+                if (fmtVal == "bullet")
+                    bullets.Add(numId);
+                else if (fmtVal is "decimal" or "number" or "upperRoman" or "lowerRoman"
+                       or "upperAlpha" or "lowerAlpha" or "ordinal" or "cardinalText")
+                    numbered.Add(numId);
+            }
+        }
+
+        return (bullets, numbered);
+    }
+
+    private static bool IsListParagraph(Paragraph para, HashSet<int> numIds)
+    {
+        var numPr = para.ParagraphProperties?.NumberingProperties;
+        if (numPr?.NumberingId?.Val?.ToString() is string idStr &&
+            int.TryParse(idStr, out var id) &&
+            numIds.Contains(id))
+            return true;
+        return false;
+    }
+
+    #endregion
+
     #region Paragraph Parsing
+
+    private static void ExtractListParagraph(WordDocument target, Paragraph paragraph, bool isNumbered = true)
+    {
+        var textBuilder = new System.Text.StringBuilder();
+        foreach (Run run in paragraph.Elements<Run>())
+            foreach (Text textEl in run.Elements<Text>())
+                if (!string.IsNullOrEmpty(textEl.Text))
+                    textBuilder.Append(textEl.Text);
+
+        target.AddElement(new WordListItem(textBuilder.ToString(), isNumbered));
+    }
 
     private static void ExtractParagraph(WordDocument target, Paragraph paragraph)
     {
@@ -74,36 +156,30 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         double? spacingBefore = null;
         double? spacingAfter = null;
 
-        // Walk all runs to extract text and formatting.
         foreach (Run run in paragraph.Elements<Run>())
         {
             if (run.RunProperties is RunProperties rPr)
             {
-                if (rPr.Bold is Bold)
-                    hasBold = true;
-                if (rPr.Italic is Italic)
-                    hasItalic = true;
-                if (rPr.FontSize is FontSize fontSizeElem && fontSizeElem.Val != null && int.TryParse(fontSizeElem.Val.ToString(), out var halfPoints))
+                if (rPr.Bold is Bold) hasBold = true;
+                if (rPr.Italic is Italic) hasItalic = true;
+                if (rPr.FontSize is FontSize fontSizeElem &&
+                    fontSizeElem.Val != null &&
+                    int.TryParse(fontSizeElem.Val.ToString(), out var halfPoints))
                     fontSize = halfPoints / 2.0;
                 if (rPr.RunFonts is RunFonts runFonts && runFonts.Ascii != null)
                     fontName = runFonts.Ascii.ToString();
             }
 
             foreach (Text textElement in run.Elements<Text>())
-            {
                 if (!string.IsNullOrEmpty(textElement.Text))
                     textBuilder.Append(textElement.Text);
-            }
         }
 
         var text = textBuilder.ToString();
 
-        // Determine heading level and alignment from paragraph properties.
         if (pPr is not null)
         {
-            // Heading detection from style ID (e.g. "Heading1", "Heading2").
             string? sVal = pPr.ParagraphStyleId?.Val;
-
             if (!string.IsNullOrEmpty(sVal))
             {
                 const string headingPrefix = "Heading";
@@ -115,34 +191,25 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
                 }
             }
 
-            // Alignment detection — pattern-match the actual type.
             if (pPr.Justification is Justification j)
-            {
                 switch (j.Val?.ToString())
                 {
-                    case "center":
-                        alignment = WordAlignment.Center;
-                        break;
-                    case "right":
-                        alignment = WordAlignment.Right;
-                        break;
-                    case "both":
-                        alignment = WordAlignment.Justify;
-                        break;
+                    case "center": alignment = WordAlignment.Center; break;
+                    case "right":  alignment = WordAlignment.Right; break;
+                    case "both":   alignment = WordAlignment.Justify; break;
                 }
-            }
 
-            // Spacing detection (Before/After in twips).
             if (pPr.SpacingBetweenLines is SpacingBetweenLines spacing)
             {
-                if (spacing.Before is StringValue before && before.Value != null && int.TryParse(before.Value.ToString(), out var beforeTwips))
+                if (spacing.Before is StringValue before && before.Value != null &&
+                    int.TryParse(before.Value.ToString(), out var beforeTwips))
                     spacingBefore = beforeTwips / 20.0;
-                if (spacing.After is StringValue after && after.Value != null && int.TryParse(after.Value.ToString(), out var afterTwips))
+                if (spacing.After is StringValue after && after.Value != null &&
+                    int.TryParse(after.Value.ToString(), out var afterTwips))
                     spacingAfter = afterTwips / 20.0;
             }
         }
 
-        // Create the WordParagraph.
         var wordParagraph = new WordParagraph(text);
         if (hasBold)   wordParagraph.Bold   = true;
         if (hasItalic) wordParagraph.Italic = true;
@@ -154,6 +221,116 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         wordParagraph.SpacingAfter = spacingAfter;
 
         target.AddElement(wordParagraph);
+    }
+
+    #endregion
+
+    #region Table Parsing
+
+    /// <summary>
+    /// Extracts a table from OOXML, producing WordTable with rows, cells, and metadata.
+    /// </summary>
+    private static void ExtractTable(WordDocument target, Table table)
+    {
+        var wordTable = new WordTable();
+
+        // Get table properties for border/shading info.
+        var tblProps = table.Descendants<TableProperties>().FirstOrDefault();
+        if (tblProps != null)
+        {
+            // Border detection via TableBorders child.
+            var tblBorders = tblProps.Descendants<TableBorders>().FirstOrDefault();
+            if (tblBorders?.TopBorder != null)
+            {
+                var borderVal = tblBorders.TopBorder.Val?.ToString();
+                if (!string.IsNullOrEmpty(borderVal))
+                {
+                    wordTable.BorderStyle = borderVal switch
+                    {
+                        "single" => WordBorder.Single,
+                        "double" => WordBorder.Double,
+                        "dashSmallGap" => WordBorder.Dashed,
+                        "dotDash" => WordBorder.Dotted,
+                        "thick" => WordBorder.Thick,
+                        _ => (WordBorder?)null
+                    };
+                    wordTable.BorderColor = WordColor.FromHex(
+                        tblBorders.TopBorder.Color?.ToString() ?? "000000");
+                }
+            }
+
+            // Repeat header detection.
+            if (tblProps.Descendants<DocumentFormat.OpenXml.Wordprocessing.TableHeader>().Any())
+                wordTable.HasRepeatHeader = true;
+
+            // Column widths from table grid.
+            var tableGrid = table.Descendants<TableGrid>().FirstOrDefault();
+            if (tableGrid != null)
+            {
+                var widths = new List<double>();
+                foreach (GridColumn gridColumn in tableGrid.Elements<GridColumn>())
+                    if (int.TryParse(gridColumn.Width?.ToString(), out var w))
+                        widths.Add(w / 20.0); // twips → points
+                if (widths.Count > 0)
+                    wordTable.ColumnWidths(widths.ToArray());
+            }
+        }
+
+        var rows = table.Elements<TableRow>().ToList();
+        if (rows.Count == 0)
+        {
+            target.AddElement(wordTable);
+            return;
+        }
+
+        // Determine max columns across all rows for padding.
+        var maxCols = 0;
+        foreach (var row in rows)
+        {
+            var colCount = row.Elements<TableCell>().Count();
+            if (colCount > maxCols) maxCols = colCount;
+        }
+
+        // Build all rows by extracting cell texts + shading.
+        foreach (TableRow row in rows)
+        {
+            var cellsData = new List<(string text, string? shading, string? borderColor)>();
+            foreach (TableCell cell in row.Elements<TableCell>())
+            {
+                var textBuilder = new System.Text.StringBuilder();
+                string? shading = null;
+                string? borderColor = null;
+
+                // Extract cell shading.
+                var cellProps = cell.TableCellProperties;
+                if (cellProps?.Shading is Shading shadingEl)
+                {
+                    shading = shadingEl.Fill?.ToString();
+                    if (!string.IsNullOrEmpty(shadingEl.Val?.ToString()))
+                        borderColor = shadingEl.Val.ToString();
+                }
+
+                foreach (Paragraph cellPara in cell.Elements<Paragraph>())
+                    foreach (Run run in cellPara.Elements<Run>())
+                        foreach (Text textEl in run.Elements<Text>())
+                            if (!string.IsNullOrEmpty(textEl.Text))
+                                textBuilder.Append(textEl.Text);
+
+                cellsData.Add((textBuilder.ToString(), shading, borderColor));
+            }
+
+            // Pad short rows to match the widest row.
+            while (cellsData.Count < maxCols)
+                cellsData.Add((string.Empty, null, null));
+
+            var wordRow = new WordRow(cellsData.Select(c => new WordCell(c.text)
+            {
+                ShadeColor = c.shading != null ? WordColor.FromHex(c.shading) : null
+            }));
+            wordTable.RowsInternal.Add(wordRow);
+        }
+
+        target.AddElement(wordTable);
     }
 
     #endregion

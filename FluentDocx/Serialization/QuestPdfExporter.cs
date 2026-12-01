@@ -22,9 +22,10 @@ public sealed class QuestPdfExporter : IPdfExporter
             QuestPDF.Settings.License = LicenseType.Community;
 
         // Gracefully fall back when a requested font isn't available — QuestPDF 2026.9+
-        // throws by default on missing font families, but we only bundle Lato and must not
-        // depend on system fonts.
+        // throws by default on missing font families and missing glyphs, but we only
+        // bundle Lato and must not depend on system fonts.
         QuestPDF.Settings.ThrowOnMissingFontFamilies = false;
+        QuestPDF.Settings.ThrowOnMissingTextGlyphs = false;
 
         var docProps = doc.PropertiesModel;
         var meta = new DocumentMetadata();

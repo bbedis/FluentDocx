@@ -22,6 +22,9 @@ public sealed class WordTable : WordElement
     /// <summary>The rows in this table, in order.</summary>
     public IReadOnlyList<WordRow> Rows => _rows.AsReadOnly();
 
+    /// <summary>Internal row list for loader reconstruction (round-trip).</summary>
+    internal List<WordRow> RowsInternal => _rows;
+
     private readonly List<WordRow> _rows;
 
     /// <summary>Border style for the entire table (default null = no border).</summary>

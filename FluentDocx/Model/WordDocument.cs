@@ -42,6 +42,12 @@ public sealed class WordDocument : IDisposable
     /// </summary>
     internal WordPageContent? FooterContent { get; private set; }
 
+    /// <summary>The page orientation for this document. Default: Portrait.</summary>
+    internal WordPageOrientation PageOrientation { get; set; } = WordPageOrientation.Portrait;
+
+    /// <summary>The watermark configuration for this document, or <see langword="null"/> if none.</summary>
+    internal WordWatermark? WatermarkContent { get; set; }
+
     #region Object creation
 
     /// <summary>Creates an empty, in-memory document with no stored output path.</summary>
@@ -93,6 +99,33 @@ public sealed class WordDocument : IDisposable
         return doc;
     }
 
+    /// <summary>Appends all elements from another <see cref="WordDocument"/> into this one.</summary>
+    public void Append(WordDocument other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        foreach (var element in other._elements)
+            element.ApplyTo(this);
+    }
+
+    /// <summary>
+    /// Loads multiple .docx files and merges them into a single document.
+    /// The first file is loaded; subsequent files are appended.
+    /// </summary>
+    public static WordDocument Merge(params string[] paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        if (paths.Length == 0)
+            throw new ArgumentException("At least one path is required.", nameof(paths));
+
+        var result = Load(paths[0]);
+        for (var i = 1; i < paths.Length; i++)
+        {
+            using var other = Load(paths[i]);
+            result.Append(other);
+        }
+        return result;
+    }
+
     #endregion
 
     /// <summary>
@@ -139,16 +172,20 @@ public sealed class WordDocument : IDisposable
         ArgumentNullException.ThrowIfNull(configure);
         var paragraph = new WordParagraph(string.Empty);
         configure(paragraph);
-        if (paragraph._runs.Count > 0 && string.IsNullOrEmpty(paragraph._runs[0].Text) && !string.IsNullOrEmpty(paragraph.Text))
+
+        // If user set Text/Bold/Italic/FontSize/FontName via flat properties,
+        // replace the default empty run with a single formatted run.
+        if (paragraph.Bold || paragraph.Italic || paragraph.FontSize.HasValue || !string.IsNullOrEmpty(paragraph.FontName) || !string.IsNullOrEmpty(paragraph.Text))
         {
+            paragraph._runs.Clear();
             var run = new WordRun(paragraph.Text)
             {
                 Bold = paragraph.Bold, Italic = paragraph.Italic,
                 FontSize = paragraph.FontSize, FontName = paragraph.FontName
             };
-            paragraph._runs.Clear();
             paragraph._runs.Add(run);
         }
+
         _elements.Add(paragraph);
         return this;
     }
@@ -308,8 +345,8 @@ public sealed class WordDocument : IDisposable
     /// <summary>The registered styles, exposed for serializers.</summary>
     internal IReadOnlyDictionary<string, WordStyle> Styles => _styles.AsReadOnly();
 
-    /// <summary>The document metadata, exposed for serializers.</summary>
-    internal WordProperties PropertiesModel => _properties;
+    /// <summary>The document metadata (author, title, etc.).</summary>
+    public WordProperties PropertiesModel => _properties;
 
     #endregion
 
@@ -492,6 +529,14 @@ public sealed class WordDocument : IDisposable
             index++;
         }
 
+        return this;
+    }
+
+    /// <summary>Redacts paragraph/bullet text matching the selector.</summary>
+    public WordDocument Redact(Func<string, bool> selector)
+    {
+        ArgumentNullException.ThrowIfNull(selector);
+        Serializers.Redactor().Redact(this, selector);
         return this;
     }
 

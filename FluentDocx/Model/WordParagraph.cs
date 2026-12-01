@@ -37,7 +37,17 @@ public sealed class WordParagraph : WordElement
     }
 
     /// <summary>The paragraph text (back-compat for single-run paragraphs). Never null.</summary>
-    public string Text { get; set; } = string.Empty;
+    public string Text
+    {
+        get => _runs.Count > 0 ? _runs[0].Text : _text;
+        set
+        {
+            _text = value ?? string.Empty;
+            if (_runs.Count > 0) _runs[0].Text = _text;
+        }
+    }
+
+    private string _text = string.Empty;
 
     /// <summary>
     /// The heading level when this paragraph is a heading (<c>1..9</c>), or
@@ -77,9 +87,8 @@ public sealed class WordParagraph : WordElement
     /// <summary>Constructs a paragraph from text.</summary>
     public WordParagraph(string text)
     {
-        Text = text;
-        // Default: single run built from flat properties — serializer walks Runs always.
-        var run = new WordRun(text)
+        _text = text ?? string.Empty;
+        var run = new WordRun(_text)
         {
             Bold = false, Italic = false, FontSize = null, FontName = null, Color = null
         };
@@ -89,6 +98,14 @@ public sealed class WordParagraph : WordElement
     /// <summary>Constructs a paragraph pre-built from a WordRunBuilder's runs.</summary>
     public WordParagraph()
     {
+    }
+
+    internal void EnsureRun()
+    {
+        if (_runs.Count == 0)
+        {
+            _runs.Add(new WordRun(string.Empty));
+        }
     }
 
     /// <summary>Adds a run to this paragraph (for multi-run builder support).</summary>

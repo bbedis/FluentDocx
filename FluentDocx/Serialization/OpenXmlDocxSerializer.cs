@@ -128,11 +128,21 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         // Render body elements via the visitor: polymorphic dispatch (OCP). A new element
         // type only needs a new Accept()/Visit() pair — this loop never changes.
-        var visitor = new BodyVisitor(mainDocument, body, imageDedupMap, numberingNumId, headerId, footerId);
+        var visitor = new BodyVisitor(
+            mainDocument, body, imageDedupMap, numberingNumId, headerId, footerId, doc.PageOrientation);
         foreach (var element in doc.Elements)
             element.Accept(visitor, null);
 
-        body.AppendChild(ToSectionProperties(nextPage: false, headerId, footerId));
+        body.AppendChild(ToSectionProperties(nextPage: false, headerId, footerId, doc.PageOrientation));
+
+        // Watermark — inject <w:bg> into all sectPr elements.
+        if (doc.WatermarkContent is { Text: not null and not "" })
+        {
+            var color = doc.WatermarkContent.Color?.Hex ?? "808080";
+            foreach (var sectPr in body.Descendants<SectionProperties>())
+                sectPr.InnerXml += $"<w:bg w:color=\"{color}\" xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"/>";
+        }
+
         wordDoc.Save();
     }
 
@@ -151,6 +161,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         private readonly string? _numberingNumId;
         private readonly string? _headerId;
         private readonly string? _footerId;
+        private readonly WordPageOrientation _orientation;
 
         public BodyVisitor(
             MainDocumentPart main,
@@ -158,7 +169,8 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             Dictionary<string, string> imageDedupMap,
             string? numberingNumId,
             string? headerId,
-            string? footerId)
+            string? footerId,
+            WordPageOrientation orientation)
         {
             _main = main;
             _body = body;
@@ -166,6 +178,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             _numberingNumId = numberingNumId;
             _headerId = headerId;
             _footerId = footerId;
+            _orientation = orientation;
         }
 
         public void Visit(WordParagraph paragraph, IContainer? _)
@@ -175,7 +188,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             => _body.AppendChild(ToTable(table));
 
         public void Visit(WordSection section, IContainer? _)
-            => _body.AppendChild(ToSectionBreakParagraph(_headerId, _footerId));
+            => _body.AppendChild(ToSectionBreakParagraph(_headerId, _footerId, _orientation));
 
         public void Visit(WordImage image, IContainer? _)
         {
@@ -275,10 +288,11 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
     // A section break: an empty paragraph whose pPr carries a w:sectPr with
     // SectionType = nextPage plus the shared header/footer references.
-    private static Paragraph ToSectionBreakParagraph(string? headerId, string? footerId)
+    private static Paragraph ToSectionBreakParagraph(
+        string? headerId, string? footerId, WordPageOrientation orientation)
     {
         var properties = new ParagraphProperties();
-        properties.AppendChild(ToSectionProperties(nextPage: true, headerId, footerId));
+        properties.AppendChild(ToSectionProperties(nextPage: true, headerId, footerId, orientation));
         var paragraph = new Paragraph();
         paragraph.AppendChild(properties);
         return paragraph;
@@ -286,9 +300,16 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
     // Builds a w:sectPr referencing the shared header/footer parts (same id on every section,
     // so the header/footer repeats) and, when nextPage, marks a new-section-on-new-page break.
-    private static SectionProperties ToSectionProperties(bool nextPage, string? headerId, string? footerId)
+    private static SectionProperties ToSectionProperties(
+        bool nextPage, string? headerId, string? footerId, WordPageOrientation orientation)
     {
         var sectionProperties = new SectionProperties();
+
+        // Page size — default: 8.5x11in (Portrait). Landscape: swap W/H.
+        var orientationAttr = orientation == WordPageOrientation.Landscape
+            ? " w:w=\"15840\" w:h=\"12240\""
+            : " w:w=\"12240\" w:h=\"15840\"";
+        sectionProperties.InnerXml += $"<w:pageSize{orientationAttr} />";
 
         // Schema order (CT_SectPr): headerReference, footerReference, then type (SectionType).
         // OpenXml 3.x: reference ids and types are plain strings (the 2.x enums are gone).

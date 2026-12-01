@@ -347,7 +347,55 @@ document.AddParagraph(
     "The Merge method takes: records, a fill lambda (rec, doc => { ... }), output path, and extension.");
 
 // --------------------------------------------------------------------------
-//  16. Saving — All Paths
+//  16. v4 — Load, Merge, Append, Redact
+// --------------------------------------------------------------------------
+document.AddHeading("v4: Load / Merge / Append / Redact", 2);
+
+// Create a template .docx file to load back later.
+var templatePath = "v4-template.docx";
+using var tmplDoc = WordDocument.Create(templatePath);
+tmplDoc.AddParagraph("Loaded from: {{Source}}");
+tmplDoc.AddParagraph("Template filled — {{Status}}.");
+tmplDoc.Replace("Source", "external docx file");
+tmplDoc.Replace("Status", "ready for merge");
+tmplDoc.Save();
+
+// Load the template back into a new WordDocument.
+var loaded = WordDocument.Load(templatePath);
+Console.WriteLine($"Loaded {loaded.Elements.Count} elements from '{templatePath}'.");
+
+// Merge two documents: first loaded, then append second.
+var doc2Path = "v4-second.docx";
+using var doc2 = WordDocument.Create(doc2Path).AddParagraph("Appended second document.");
+doc2.Save();
+
+var merged = WordDocument.Merge(templatePath, doc2Path);
+Console.WriteLine($"Merged: {merged.Elements.Count} total elements.");
+
+// Append programmatically (no file I/O).
+using var appendedDoc = WordDocument.Create().AddHeading("Appended via code", 1);
+appendedDoc.Append(loaded);
+appendedDoc.SaveAs("v4-append-output.docx");
+Console.WriteLine($"Append output: v4-append-output.docx");
+
+// Redact sensitive content from a loaded document.
+var secretPath = "v4-secret.docx";
+using var secretDoc = WordDocument.Create(secretPath)
+    .AddParagraph("CONFIDENTIAL — internal use only.")
+    .AddParagraph("Safe public information here.");
+secretDoc.Save();
+
+var redacted = WordDocument.Load(secretPath);
+redacted.Redact(x => x == "CONFIDENTIAL");
+redacted.SaveAs("v4-redacted.docx");
+Console.WriteLine($"Redacted output: v4-redacted.docx");
+
+// Clean up temp files.
+foreach (var p in new[] { templatePath, doc2Path })
+    if (File.Exists(p)) File.Delete(p);
+
+// --------------------------------------------------------------------------
+//  17. Saving — All Paths
 // --------------------------------------------------------------------------
 document.AddHeading("Saving", 2);
 

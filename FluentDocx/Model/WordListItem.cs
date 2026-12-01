@@ -14,7 +14,7 @@ public sealed class WordListItem : WordElement
         target.AddElement(new WordListItem(Text, IsNumbered));
 
     /// <summary>The text content of this list item.</summary>
-    public string Text { get; }
+    public string Text { get; internal set; }
 
     /// <summary>True for numbered (false = bullet).</summary>
     public bool IsNumbered { get; }

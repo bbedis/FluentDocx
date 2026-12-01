@@ -16,6 +16,9 @@ public static class Serializers
     /// <summary>The default <see cref="IDocxLoader"/> (reads .docx streams via Open XML SDK).</summary>
     public static Func<IDocxLoader> DocxLoader { get; set; } = () => new OpenXmlDocxLoader();
 
+    /// <summary>The default <see cref="IDocxRedactor"/> (exact-match redaction).</summary>
+    public static Func<IDocxRedactor> Redactor { get; set; } = () => new ExactMatchRedactor();
+
     private static IDocxSerializer CreateDocx() => new OpenXmlDocxSerializer();
     private static IPdfExporter    CreatePdf()   => new QuestPdfExporter();
 }

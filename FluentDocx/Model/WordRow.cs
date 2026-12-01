@@ -17,6 +17,13 @@ public sealed class WordRow
         Cells = _cells.AsReadOnly();
     }
 
+    /// <summary>Parameterless ctor for loader round-trip reconstruction.</summary>
+    internal WordRow()
+    {
+        _cells = new List<WordCell>();
+        Cells = _cells.AsReadOnly();
+    }
+
     /// <summary>Appends a cell with the given text and returns the row for chaining.</summary>
     public WordRow AddCell(string text)
     {
