@@ -1,8 +1,7 @@
 namespace FluentDocx.Model;
 
-/// <summary>
-/// Page orientation for a section. Used by both serializers.
-/// </summary>
+/// <summary>Page orientation for a section. Used by both serializers.</summary>
+/// <remarks>Wire up via `WordDocument.Orientation(orientation)` in v4.</remarks>
 public enum WordPageOrientation
 {
     /// <summary>Portrait (default).</summary>

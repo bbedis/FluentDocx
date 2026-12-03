@@ -1,4 +1,5 @@
 ﻿using FluentDocx.Model;
+using FluentDocx.Samples;
 
 // ============================================================================
 //  FluentDocx — Complete API Reference in One Run
@@ -347,34 +348,58 @@ document.AddParagraph(
     "The Merge method takes: records, a fill lambda (rec, doc => { ... }), output path, and extension.");
 
 // --------------------------------------------------------------------------
+//  15b. LoadAsync & MergeAsync<T>
+// --------------------------------------------------------------------------
+document.AddHeading("LoadAsync & MergeAsync", 2);
+
+var v4TemplatePath = "v4-template.docx";
+
+// Create template file (if not already there).
+if (!File.Exists(v4TemplatePath))
+{
+    using var createTmpl = WordDocument.Create(v4TemplatePath);
+    createTmpl.AddParagraph("Loaded from: {{Source}}");
+    createTmpl.Replace("Source", "external docx file");
+    createTmpl.Save();
+}
+
+// LoadAsync — async variant of WordDocument.Load.
+var loadedDoc = await WordDocument.LoadAsync(v4TemplatePath);
+Console.WriteLine($"LoadAsync: read {loadedDoc.Elements.Count} elements from '{v4TemplatePath}'.");
+
+// MergeAsync<T> — async batch generation (replaces sync Merge).
+using var mergeTmpl2 = WordDocument.Create();
+mergeTmpl2.AddParagraph("Org: {{Name}}");
+mergeTmpl2.AddParagraph("Team: {{Dept}}");
+
+await mergeTmpl2.MergeAsync(new _MergeRec[]
+{
+    new() { Name = "Alpha", Dept = "R&D" },
+    new() { Name = "Beta",  Dept = "Ops" },
+}, (rec, doc) => {
+    doc.Replace("Name", rec.Name);
+    doc.Replace("Dept",  rec.Dept);
+    return Task.CompletedTask;
+}, "_merge/", "docx");
+
+Console.WriteLine($"MergeAsync<T>: wrote 2 documents to _merge/.");
+
+// --------------------------------------------------------------------------
 //  16. v4 — Load, Merge, Append, Redact
 // --------------------------------------------------------------------------
 document.AddHeading("v4: Load / Merge / Append / Redact", 2);
 
 // Create a template .docx file to load back later.
-var templatePath = "v4-template.docx";
-using var tmplDoc = WordDocument.Create(templatePath);
-tmplDoc.AddParagraph("Loaded from: {{Source}}");
-tmplDoc.AddParagraph("Template filled — {{Status}}.");
-tmplDoc.Replace("Source", "external docx file");
-tmplDoc.Replace("Status", "ready for merge");
-tmplDoc.Save();
-
-// Load the template back into a new WordDocument.
-var loaded = WordDocument.Load(templatePath);
-Console.WriteLine($"Loaded {loaded.Elements.Count} elements from '{templatePath}'.");
-
-// Merge two documents: first loaded, then append second.
 var doc2Path = "v4-second.docx";
 using var doc2 = WordDocument.Create(doc2Path).AddParagraph("Appended second document.");
 doc2.Save();
 
-var merged = WordDocument.Merge(templatePath, doc2Path);
+var merged = WordDocument.Merge(v4TemplatePath, doc2Path);
 Console.WriteLine($"Merged: {merged.Elements.Count} total elements.");
 
 // Append programmatically (no file I/O).
 using var appendedDoc = WordDocument.Create().AddHeading("Appended via code", 1);
-appendedDoc.Append(loaded);
+appendedDoc.Append(loadedDoc);
 appendedDoc.SaveAs("v4-append-output.docx");
 Console.WriteLine($"Append output: v4-append-output.docx");
 
@@ -391,7 +416,7 @@ redacted.SaveAs("v4-redacted.docx");
 Console.WriteLine($"Redacted output: v4-redacted.docx");
 
 // Clean up temp files.
-foreach (var p in new[] { templatePath, doc2Path })
+foreach (var p in new[] { v4TemplatePath, doc2Path })
     if (File.Exists(p)) File.Delete(p);
 
 // --------------------------------------------------------------------------

@@ -44,6 +44,8 @@ Tables contain `WordRow`s; rows contain `WordCell`s. All support polymorphic `Ap
 | Category | Methods / Types |
 |---|---|
 | **Create** | `WordDocument.Create()`, `WordDocument.Create(path)` |
+| **Load** | `WordDocument.Load(path)`, `WordDocument.Load(stream)`, `WordDocument.LoadAsync(path)` — loads an existing `.docx` into the model |
+| **Merge** | `WordDocument.Merge(paths...)` — merges multiple `.docx` files; `MergeAsync(paths...)` — async variant |
 | **Headings** | `AddHeading(text, level)` |
 | **Paragraphs** | `AddParagraph(text)`, `AddParagraph(p => {…})`, `AddParagraph(r => r.Bold().Text("…"))` |
 | **Tables** | `AddTable(t => { t.AddRow(…).AddRow(…).ColumnWidths(…).Borders(…).RepeatHeader(); })` |
@@ -55,9 +57,17 @@ Tables contain `WordRow`s; rows contain `WordCell`s. All support polymorphic `Ap
 | **Lists** | `AddBullet(text)`, `AddNumber(text)` |
 | **Styles** | `Style(name, s => { s.Bold = true; … })` + `p.StyleName = "name"` |
 | **Properties** | `Properties(p => { p.Author = "…"; … })` |
-| **Template** | `Replace(key, value)`, `Merge(records, fill, outputPath, ext)` |
+| **Template** | `Replace(key, value)`, `Merge<T>(records, fill, outputPath, ext)` — `MergeAsync<T>` (async batch) |
+| **Redact** | `Redact(selector)` — redacts text matching the selector function |
 | **Save** | `Save()`, `SaveAs(path)`, `SavePdf(path)` — route by extension, sync |
 | **SaveAsync** | `SaveAsync()`, `SaveAsAsync(path)`, `SavePdfAsync(path)` — same as sync but returns `Task` |
+
+## Quality Gate
+
+- **Test coverage ≥ 95%** — every new feature (unit tests + integration tests) must push total coverage to at least 95%. This is a hard rule: before any commit that introduces or modifies code, run `dotnet test --collect:"Coverage"`. If the reported line/branch coverage is below 95%, the commit is not ready. No exceptions.
+- Every public API method must have at least one unit test exercising its direct path.
+- Integration tests must verify both `.docx` (XML inspection) and `.pdf` (smoke test) outputs.
+- All tests must pass after every task: `dotnet test`.
 
 ## Workflow
 

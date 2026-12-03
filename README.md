@@ -47,6 +47,18 @@ var document = WordDocument.Create();
 var document = WordDocument.Create("output.docx");
 ```
 
+### Load Documents
+
+```csharp
+// Synchronous load
+var document = WordDocument.Load("template.docx");
+
+// Asynchronous load
+var document = await WordDocument.LoadAsync("template.docx");
+```
+
+Load reads an existing `.docx` file into the in-memory model, enabling template fill, merge, and redact workflows.
+
 ### Headings & Paragraphs
 
 ```csharp
@@ -205,6 +217,14 @@ template.AddParagraph("Name: {{Name}}");
 template.AddParagraph("Dept:  {{Department}}");
 
 template.Merge(records, (rec, doc) =>
+{
+    doc.Replace("Name", rec.Name);
+    doc.Replace("Department", rec.Department);
+}, "output/docs/", "docx");
+// Produces: output/docs/0.docx, output/docs/1.docx, …
+
+// Asynchronous batch generation
+await template.MergeAsync(records, (rec, doc) =>
 {
     doc.Replace("Name", rec.Name);
     doc.Replace("Department", rec.Department);
