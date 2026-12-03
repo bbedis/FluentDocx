@@ -138,12 +138,36 @@ public sealed class QuestPdfExporter : IPdfExporter
         if (runs.Count == 1)
         {
             var run = runs[0];
-            withSpacing.DefaultTextStyle(style => ApplyRunProperties(style, run, p.HeadingLevel))
-                .Text(run.Text ?? string.Empty);
+            switch (p.Alignment)
+            {
+                case WordAlignment.Center:
+                    withSpacing.AlignCenter()
+                        .DefaultTextStyle(style => ApplyRunProperties(style, run, p.HeadingLevel))
+                        .Text(run.Text ?? string.Empty);
+                    break;
+                case WordAlignment.Right:
+                    withSpacing.AlignRight()
+                        .DefaultTextStyle(style => ApplyRunProperties(style, run, p.HeadingLevel))
+                        .Text(run.Text ?? string.Empty);
+                    break;
+                default:
+                    withSpacing.DefaultTextStyle(style => ApplyRunProperties(style, run, p.HeadingLevel))
+                        .Text(run.Text ?? string.Empty);
+                    break;
+            }
         }
         else
         {
-            container.Element(el => el.Column(col =>
+            // Multi-run paragraphs: render spans in a column, apply alignment at container level.
+            IContainer aligner;
+            switch (p.Alignment)
+            {
+                case WordAlignment.Center: aligner = withSpacing.AlignCenter()!; break;
+                case WordAlignment.Right: aligner = withSpacing.AlignRight()!; break;
+                default: aligner = withSpacing; break;
+            }
+
+            aligner!.Element(el => el.Column(col =>
             {
                 foreach (var run in runs)
                     col.Item().DefaultTextStyle(style => ApplyRunProperties(style, run, null))
@@ -213,8 +237,8 @@ public sealed class QuestPdfExporter : IPdfExporter
                     {
                         var cell = c < row.Cells.Count ? row.Cells[c] : null;
                         header.Cell()
-                              .DefaultTextStyle(s => s.Bold())
-                              .Text(cell?.Text ?? string.Empty);
+                            .Padding(4)
+                            .Text(cell?.Text ?? string.Empty);
                     }
                 });
                 rowIndex++;
@@ -224,14 +248,20 @@ public sealed class QuestPdfExporter : IPdfExporter
             for (var c = 0; c < maxColumns; c++)
             {
                 var cell = c < row.Cells.Count ? row.Cells[c] : null;
-                var text = cell?.Text ?? string.Empty;
-
+                
                 // QuestPDF: chain directly into the table — local var discards the cell.
-                tbl.Cell().DefaultTextStyle(s => s.Bold()).Text(text);
+                tbl.Cell().Padding(4).Text(cell?.Text ?? string.Empty);
             }
 
             rowIndex++;
         }
+    }
+
+    private static Color? CellBackground(WordCell? cell)
+    {
+        if (cell is null || cell.ShadeColor is null) return null;
+        var c = cell.ShadeColor;
+        return Color.FromRGB(c.R, c.G, c.B);
     }
 
     #endregion
