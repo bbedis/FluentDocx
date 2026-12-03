@@ -11,7 +11,7 @@ public sealed class WordImage : WordElement
 
     /// <inheritdoc/>
     internal override void ApplyTo(WordDocument target) =>
-        target.AddElement(new WordImage(Data, Format, WidthPt, HeightPt));
+        target.AddElement(new WordImage(Data, Format, WidthPt, HeightPt, RotationDeg));
 
     /// <summary>Raw image bytes.</summary>
     public byte[] Data { get; }
@@ -25,7 +25,10 @@ public sealed class WordImage : WordElement
     /// <summary>Height in points, or null for auto.</summary>
     public double? HeightPt { get; }
 
-    internal WordImage(byte[] data, string format, double? widthPt = null, double? heightPt = null)
+    /// <summary>Rotation in degrees clockwise (0–360). Default: 0.</summary>
+    public double RotationDeg { get; set; }
+
+    internal WordImage(byte[] data, string format, double? widthPt = null, double? heightPt = null, double rotationDeg = 0)
     {
         if (data == null) throw new ArgumentNullException(nameof(data));
         if (data.Length == 0) throw new ArgumentException("Image data cannot be empty.", nameof(data));
@@ -33,5 +36,6 @@ public sealed class WordImage : WordElement
         Format = format ?? throw new ArgumentException("Format must be provided.", nameof(format));
         WidthPt  = widthPt;
         HeightPt = heightPt;
+        RotationDeg = rotationDeg;
     }
 }

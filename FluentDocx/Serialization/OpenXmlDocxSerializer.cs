@@ -195,7 +195,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             var hash = Convert.ToBase64String(
                 System.Security.Cryptography.MD5.Create().ComputeHash(image.Data));
             if (_imageDedupMap.TryGetValue(hash, out var relId))
-                _body.AppendChild(BuildImagePlaceholder(relId));
+                _body.AppendChild(BuildImagePlaceholder(relId, image.RotationDeg));
         }
 
         public void Visit(WordHyperlink hl, IContainer? _)
@@ -647,12 +647,18 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
     #region Image, Hyperlink, List serialization (v3 additions)
 
-    private static Paragraph BuildImagePlaceholder(string relId)
+    private static Paragraph BuildImagePlaceholder(string relId, double rotationDeg = 0)
     {
         const string nsW = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
         const string nsR = nsW + "/2006/relationships";
         const string nsP = "http://schemas.openxmlformats.org/drawingml/2006/picture";
         const string nsA = "http://schemas.openxmlformats.org/drawingml/2006/main";
+
+        // Rotation extension: 600000ths of a degree (negative = counter-clockwise).
+        string? rotExt = rotationDeg != 0 ? $@"<a:ext xmlns:a=""{nsA}"">
+          <a:extUri xmlns:a=""{nsA}"">{{B4D2E9C3-15AE-4896-BF70-A6A2ACFF0DCE}}</a:extUri>
+          <a:rot xmlns:a=""{nsA}"" rot=""{rotationDeg * 600000:0}""/>
+        </a:ext>" : null;
 
         var xml = $@"<w:p xmlns:w=""{nsW}"">
   <w:drawing>
@@ -662,7 +668,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
       <a:graphic xmlns:a=""{nsA}"">
         <a:graphicData uri=""http://schemas.openxmlformats.org/drawingml/2006/picture"">
           <pic:pic xmlns:pic=""{nsP}"">
-            <pic:nvPicPr><pic:cNvPr id=""1"" name=""image""/><pic:cNvPicPr/></pic:nvPicPr>
+            <pic:nvPicPr><pic:cNvPr id=""1"" name=""image""/><pic:cNvPicPr/>{(rotExt is not null ? $"<a:extLst>{rotExt}</a:extLst>" : "")}</pic:nvPicPr>
             <a:blipFill><a:blip r:embed=""{relId}"" xmlns:r=""{nsR}"" cstate=""print""/></a:blipFill>
           </pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:p>";
 
