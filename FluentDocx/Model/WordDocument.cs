@@ -42,6 +42,7 @@ public sealed class WordDocument : IDisposable
     /// </summary>
     internal WordPageContent? FooterContent { get; private set; }
 
+
     /// <summary>The page orientation for this document. Default: Portrait.</summary>
     internal WordPageOrientation PageOrientation { get; set; } = WordPageOrientation.Portrait;
 

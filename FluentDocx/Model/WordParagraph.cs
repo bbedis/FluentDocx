@@ -33,6 +33,7 @@ public sealed class WordParagraph : WordElement
         p.SpacingBefore = SpacingBefore;
         p.SpacingAfter = SpacingAfter;
         p.StyleName = StyleName;
+        p.Color = Color;
         target.AddElement(p);
     }
 
@@ -78,6 +79,9 @@ public sealed class WordParagraph : WordElement
 
     /// <summary>Named style reference (DOCX w:pStyle / PDF inline resolution).</summary>
     public string? StyleName { get; set; }
+
+    /// <summary>Text color for this paragraph (applied to all runs). null = default/black.</summary>
+    public WordColor? Color { get; set; }
 
     internal List<WordRun> _runs = new();
 

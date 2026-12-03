@@ -24,24 +24,22 @@ public sealed class WordColor
     }
 
     /// <summary>Parses a 6-character hex colour. Optional leading # is stripped.</summary>
-    public static WordColor FromHex(string hex)
-    {
-        ArgumentNullException.ThrowIfNull(hex);
-        var clean = hex.StartsWith('#') ? hex.Substring(1) : hex;
-        if (clean.Length != 6)
-            throw new ArgumentException("Hex colour must be 6 characters (e.g. FF0000).", nameof(hex));
+    public static WordColor FromHex(string hex) => FromHexInternal(hex);
 
-        try
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, WordColor> _hexCache = new();
+
+    private static WordColor FromHexInternal(string hex)
+    {
+        return _hexCache.GetOrAdd(hex, h =>
         {
+            var clean = h.StartsWith('#') ? h.Substring(1) : h;
+            if (clean.Length != 6)
+                throw new System.ArgumentException("Hex colour must be 6 characters.", nameof(hex));
             return new WordColor(
                 Convert.ToByte(clean[..2], 16),
                 Convert.ToByte(clean[2..4], 16),
                 Convert.ToByte(clean[4..6], 16));
-        }
-        catch (FormatException ex)
-        {
-            throw new ArgumentException("Hex colour must contain only hex digits.", nameof(hex), ex);
-        }
+        });
     }
 
     /// <summary>Creates a colour from RGB components.</summary>
