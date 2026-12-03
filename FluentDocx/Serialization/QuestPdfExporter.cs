@@ -268,13 +268,35 @@ public sealed class QuestPdfExporter : IPdfExporter
             for (var c = 0; c < maxColumns; c++)
             {
                 var cell = c < row.Cells.Count ? row.Cells[c] : null;
-                
+
                 // QuestPDF: chain directly into the table — local var discards the cell.
-                tbl.Cell().Padding(4).Text(cell?.Text ?? string.Empty);
+                IContainer cellContainer = tbl.Cell().Padding(4);
+
+                // Per-cell shading: fill background color behind text.
+                if (cell?.ShadeColor is { } shade)
+                    cellContainer = cellContainer.Background(Color.FromRGB(shade.R, shade.G, shade.B));
+
+                // Per-cell border: Single → solid line, Thick → 3pt line.
+                if (cell?.CellBorder is WordBorder cb && cb != WordBorder.None)
+                    cellContainer = ApplyCellBorder(cellContainer, cb, cell.CellBorderColor);
+
+                cellContainer.Text(cell?.Text ?? string.Empty);
             }
 
             rowIndex++;
         }
+    }
+
+    /// <summary>Applies per-cell borders to a table cell container.</summary>
+    private static IContainer ApplyCellBorder(IContainer cell, WordBorder border, WordColor? borderColor)
+    {
+        var thickness = border == WordBorder.Thick ? 3f : 1f;
+
+        return cell
+            .BorderTop(thickness)
+            .BorderBottom(thickness)
+            .BorderLeft(thickness)
+            .BorderRight(thickness);
     }
 
     private static Color? CellBackground(WordCell? cell)
