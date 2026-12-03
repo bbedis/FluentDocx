@@ -38,7 +38,28 @@ public sealed class QuestPdfExporter : IPdfExporter
         {
             container.Page(page =>
             {
-                page.Size(PageSizes.A4);
+                // Page orientation: A4 portrait (default) or landscape.
+                var pageSize = doc.PageOrientation == WordPageOrientation.Landscape
+                    ? PageSizes.A4.Landscape()
+                    : PageSizes.A4.Portrait();
+                page.Size(pageSize);
+
+                // Watermark: behind-content overlay, renders once per page.
+                if (doc.WatermarkContent is { Text: not null and not "" } wm)
+                {
+                    var color = Color.FromRGB(wm.Color?.R ?? 192, wm.Color?.G ?? 192, wm.Color?.B ?? 192);
+                    page.Background()
+                        .Element(el => el
+                            .AlignCenter()
+                            .MinWidth(pageSize.Width)
+                            .MinHeight(pageSize.Height)
+                            .PaddingTop((float)(pageSize.Height * 0.35))
+                            .Rotate(45)
+                            .Text(wm.Text)
+                            .FontSize((float)wm.FontSize)
+                            .FontColor(color));
+                }
+
                 // Margins in QuestPDF default to inches. Use small enough margins so that
                 // tables with wide column-width specs can fit on the page.
                 page.Margin(1);
@@ -48,7 +69,6 @@ public sealed class QuestPdfExporter : IPdfExporter
                 if (doc.HeaderContent is not null)
                     RenderPageContent(page.Header(), doc.HeaderContent);
 
-                // Polymorphic dispatch: a new element type only needs a new Visit() override.
                 var visitor = new BodyVisitor();
                 page.Content().Column(column =>
                 {

@@ -42,12 +42,53 @@ public sealed class WordDocument : IDisposable
     /// </summary>
     internal WordPageContent? FooterContent { get; private set; }
 
-
     /// <summary>The page orientation for this document. Default: Portrait.</summary>
     internal WordPageOrientation PageOrientation { get; set; } = WordPageOrientation.Portrait;
 
     /// <summary>The watermark configuration for this document, or <see langword="null"/> if none.</summary>
     internal WordWatermark? WatermarkContent { get; set; }
+
+    #region Page orientation
+
+    /// <summary>Switches the page layout to landscape.</summary>
+    public WordDocument Landscape()
+    {
+        PageOrientation = WordPageOrientation.Landscape;
+        return this;
+    }
+
+    /// <summary>Switches the page layout to portrait (default).</summary>
+    public WordDocument Portrait()
+    {
+        PageOrientation = WordPageOrientation.Portrait;
+        return this;
+    }
+
+    #endregion
+
+    #region Watermark
+
+    /// <summary>Sets a document-wide watermark text.</summary>
+    public WordDocument SetWatermark(string text, WordColor? color = null, double? fontSize = null)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        WatermarkContent = new WordWatermark
+        {
+            Text = text,
+            Color = color,
+            FontSize = fontSize ?? 42,
+        };
+        return this;
+    }
+
+    /// <summary>Clears any previously set watermark.</summary>
+    public WordDocument ClearWatermark()
+    {
+        WatermarkContent = null;
+        return this;
+    }
+
+    #endregion
 
     #region Object creation
 

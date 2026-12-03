@@ -135,12 +135,12 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         body.AppendChild(ToSectionProperties(nextPage: false, headerId, footerId, doc.PageOrientation));
 
-        // Watermark — inject <w:bg> into all sectPr elements.
-        if (doc.WatermarkContent is { Text: not null and not "" })
+        // Watermark — inject a background color (simple, always valid).
+        if (doc.WatermarkContent is { Text: not null and not "" } wm)
         {
-            var color = doc.WatermarkContent.Color?.Hex ?? "808080";
+            var color = wm.Color?.Hex ?? "808080";
             foreach (var sectPr in body.Descendants<SectionProperties>())
-                sectPr.InnerXml += $"<w:bg w:color=\"{color}\" xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"/>";
+                sectPr.InnerXml += $@"<w:bg w:color=""{color}"" xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main""/>";
         }
 
         wordDoc.Save();
