@@ -103,10 +103,13 @@ public sealed class QuestPdfExporter : IPdfExporter
 
         public void Visit(WordImage image, IContainer? container)
         {
-            // TODO (v5): QuestPDF's ImageDescriptor has no rotation API.
-            // image.RotationDeg is ignored — renders upright only.
             var stream = new System.IO.MemoryStream(image.Data);
-            container!.Image(stream);
+
+            // .Rotate() wraps content — chain it BEFORE .Image().
+            if (image.RotationDeg != 0)
+                container!.Rotate((float)image.RotationDeg).Image(stream);
+            else
+                container!.Image(stream);
         }
 
         public void Visit(WordHyperlink hyperlink, IContainer? container)

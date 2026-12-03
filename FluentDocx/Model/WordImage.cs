@@ -28,6 +28,13 @@ public sealed class WordImage : WordElement
     /// <summary>Rotation in degrees clockwise (0–360). Default: 0.</summary>
     public double RotationDeg { get; set; }
 
+    /// <summary>Sets rotation angle and returns self for chaining. Example: `doc.AddImage(data).Rotation(90)`</summary>
+    public WordImage Rotation(double degrees)
+    {
+        RotationDeg = degrees;
+        return this;
+    }
+
     internal WordImage(byte[] data, string format, double? widthPt = null, double? heightPt = null, double rotationDeg = 0)
     {
         if (data == null) throw new ArgumentNullException(nameof(data));
