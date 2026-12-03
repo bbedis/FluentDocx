@@ -305,7 +305,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
     {
         var sectionProperties = new SectionProperties();
 
-        // Page size — default: 8.5x11in (Portrait). Landscape: swap W/H.
+        // Page size — default: 8.5x11in Portrait. Landscape: swap W/H.
         var orientationAttr = orientation == WordPageOrientation.Landscape
             ? " w:w=\"15840\" w:h=\"12240\""
             : " w:w=\"12240\" w:h=\"15840\"";
@@ -398,6 +398,9 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
                     rPr.AppendChild(new FontSize { Val = RunPropertyMapper.FontSizeHalfPoints(fontSize) });
                 if (!string.IsNullOrEmpty(p.FontName))
                     rPr.AppendChild(RunPropertyMapper.BuildRunFonts(p.FontName!));
+                // Paragraph-level text color overrides run-level.
+                if (p.Color is WordColor paraClr)
+                    rPr.AppendChild(new DocumentFormat.OpenXml.Wordprocessing.Color { Val = paraClr.Hex });
             }
             else
             {
@@ -408,7 +411,10 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
                     rPr.AppendChild(new FontSize { Val = RunPropertyMapper.FontSizeHalfPoints(fontSize) });
                 if (!string.IsNullOrEmpty(run.FontName))
                     rPr.AppendChild(RunPropertyMapper.BuildRunFonts(run.FontName!));
-                if (run.Color is WordColor color)
+                // Paragraph-level text color takes precedence over run-level.
+                if (p.Color is WordColor paraClr)
+                    rPr.AppendChild(new DocumentFormat.OpenXml.Wordprocessing.Color { Val = paraClr.Hex });
+                else if (run.Color is WordColor color)
                     rPr.AppendChild(new DocumentFormat.OpenXml.Wordprocessing.Color { Val = color.Hex });
             }
 
@@ -421,7 +427,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         return paragraph;
     }
 
-    private static Run ToRun(string text, bool bold, bool italic, double? fontSize, string? fontName)
+    private static Run ToRun(string text, bool bold, bool italic, double? fontSize, string? fontName, WordColor? color = null)
     {
         var run = new Run();
 
@@ -441,6 +447,9 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         if (!string.IsNullOrEmpty(fontName))
             props.RunFonts = RunPropertyMapper.BuildRunFonts(fontName!);
+
+        if (color is WordColor colorVal)
+            props.AppendChild(new DocumentFormat.OpenXml.Wordprocessing.Color { Val = colorVal.Hex });
 
         if (props.ChildElements.Count > 0)
         {
@@ -584,14 +593,18 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
     private static TableCell ToCell(WordCell cell, int maxColumns)
     {
         var paragraph = new Paragraph();
-        paragraph.AppendChild(ToRun(cell.Text, cell.Bold, italic: false, fontSize: null, fontName: null));
+        
+        // Apply paragraph-level text color for shading-based cells.
+        bool needsParaColor = cell.ShadeColor is not null && cell.CellColor is not null;
+        paragraph.AppendChild(ToRun(cell.Text, cell.Bold, italic: false, fontSize: null, 
+            fontName: null, color: needsParaColor ? cell.CellColor : null));
 
         var tableCell = new TableCell();
         tableCell.AppendChild(paragraph);
 
+        // Shading must be on the cell's tcPr, not on the paragraph.
         if (cell.ShadeColor is WordColor shadeColor)
         {
-            // Shading must be on the cell's tcPr, not on the paragraph.
             var shdProp = new DocumentFormat.OpenXml.Wordprocessing.TableCellProperties();
             shdProp.AppendChild(new Shading
             {
@@ -599,6 +612,32 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
                 Fill = shadeColor.Hex,
             });
             tableCell.PrependChild(shdProp);
+        }
+
+        // Per-cell borders and per-cell text color for card-style designs.
+        if (cell.CellBorder is WordBorder cellBorder && cellBorder != WordBorder.None)
+        {
+            var tcPr = new DocumentFormat.OpenXml.Wordprocessing.TableCellProperties();
+            BorderValues borderVal = cellBorder switch
+            {
+                WordBorder.Single => BorderValues.Single,
+                WordBorder.Double => BorderValues.Double,
+                WordBorder.Dashed => BorderValues.DashSmallGap,
+                WordBorder.Dotted => BorderValues.DotDash,
+                WordBorder.Thick => BorderValues.Thick,
+                _ => BorderValues.None,
+            };
+            string borderClr = cell.CellBorderColor?.Hex ?? "000000";
+            
+            var szVal = cellBorder == WordBorder.Thick ? 12 : 4;
+            tcPr.InnerXml += $@"<w:cBdr xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main"">
+              <w:top w:val=""{borderVal}"" w:size=""{szVal}"" w:color=""{borderClr}""/>
+              <w:right w:val=""{borderVal}"" w:size=""{szVal}"" w:color=""{borderClr}""/>
+              <w:bottom w:val=""{borderVal}"" w:size=""{szVal}"" w:color=""{borderClr}""/>
+              <w:left w:val=""{borderVal}"" w:size=""{szVal}"" w:color=""{borderClr}""/>
+            </w:cBdr>";
+            
+            tableCell.PrependChild(tcPr);
         }
 
         return tableCell;
