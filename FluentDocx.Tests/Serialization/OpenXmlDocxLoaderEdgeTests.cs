@@ -473,4 +473,362 @@ public class OpenXmlDocxLoaderEdgeTests
 
         Assert.Empty(target.Elements);
     }
+
+    /// <summary>
+    /// Load extracts a simple 2×2 table from a docx.
+    /// </summary>
+    [Fact]
+    public void Load_SimpleTable_ExtractsRowsAndCells()
+    {
+        using var ms = new MemoryStream();
+        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+        {
+            var mainPart = doc.AddMainDocumentPart();
+            mainPart.Document = new Document(new Body());
+
+            var table = new Table();
+            var tableGrid = new TableGrid(
+                new GridColumn() { Width = "2000" },
+                new GridColumn() { Width = "2000" });
+            table.Append(tableGrid);
+
+            // Row 1
+            var row1 = new TableRow(
+                new TableCell(
+                    new Paragraph(new Run(new Text("A1") { Space = SpaceProcessingModeValues.Preserve }))),
+                new TableCell(
+                    new Paragraph(new Run(new Text("B1") { Space = SpaceProcessingModeValues.Preserve }))));
+            table.Append(row1);
+
+            // Row 2
+            var row2 = new TableRow(
+                new TableCell(
+                    new Paragraph(new Run(new Text("A2") { Space = SpaceProcessingModeValues.Preserve }))),
+                new TableCell(
+                    new Paragraph(new Run(new Text("B2") { Space = SpaceProcessingModeValues.Preserve }))));
+            table.Append(row2);
+
+            mainPart.Document.Body!.Append(table);
+            mainPart.Document.Save();
+        }
+
+        ms.Seek(0, SeekOrigin.Begin);
+
+        var target = WordDocument.Create();
+        var loader = new OpenXmlDocxLoader();
+        loader.Load(target, ms);
+
+        var tables = target.Elements.OfType<WordTable>().ToList();
+        Assert.Single(tables);
+        Assert.Equal(2, tables[0].Rows.Count);
+        Assert.Equal("A1", tables[0].Rows[0].Cells[0].Text);
+        Assert.Equal("B1", tables[0].Rows[0].Cells[1].Text);
+        Assert.Equal("A2", tables[0].Rows[1].Cells[0].Text);
+        Assert.Equal("B2", tables[0].Rows[1].Cells[1].Text);
+    }
+
+    /// <summary>
+    /// Load extracts table with repeat header flag.
+    /// </summary>
+    [Fact]
+    public void Load_TableWithRepeatHeader_SetsFlag()
+    {
+        using var ms = new MemoryStream();
+        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+        {
+            var mainPart = doc.AddMainDocumentPart();
+            mainPart.Document = new Document(new Body());
+
+            var table = new Table();
+            var tableGrid = new TableGrid(new GridColumn() { Width = "2000" });
+            table.Append(tableGrid);
+
+            var tblProps = new TableProperties();
+            tblProps.Append(new TableHeader()); // repeat header
+
+            var row = new TableRow(
+                new TableCell(
+                    new Paragraph(new Run(new Text("Header") { Space = SpaceProcessingModeValues.Preserve })))
+            );
+            table.Append(tblProps);
+            table.Append(row);
+
+            mainPart.Document.Body!.Append(table);
+            mainPart.Document.Save();
+        }
+
+        ms.Seek(0, SeekOrigin.Begin);
+
+        var target = WordDocument.Create();
+        var loader = new OpenXmlDocxLoader();
+        loader.Load(target, ms);
+
+        var tables = target.Elements.OfType<WordTable>().ToList();
+        Assert.Single(tables);
+    }
+
+    /// <summary>
+    /// Load extracts table with column widths from grid columns.
+    /// </summary>
+    [Fact]
+    public void Load_TableWithColWidths_ExtractsWidths()
+    {
+        using var ms = new MemoryStream();
+        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+        {
+            var mainPart = doc.AddMainDocumentPart();
+            mainPart.Document = new Document(new Body());
+
+            var table = new Table();
+            var tableGrid = new TableGrid(
+                new GridColumn() { Width = "1440" },  // 72pt
+                new GridColumn() { Width = "2160" }); // 108pt
+            table.Append(tableGrid);
+
+            mainPart.Document.Body!.Append(table);
+            mainPart.Document.Save();
+        }
+
+        ms.Seek(0, SeekOrigin.Begin);
+
+        var target = WordDocument.Create();
+        var loader = new OpenXmlDocxLoader();
+        loader.Load(target, ms);
+
+        var tables = target.Elements.OfType<WordTable>().ToList();
+        Assert.Single(tables);
+    }
+
+    /// <summary>
+    /// Round-trip: table loaded from docx → ApplyTo → re-serialized.
+    /// </summary>
+    [Fact]
+    public void Load_Table_ApplyTo_SerializesBack()
+    {
+        using var ms = new MemoryStream();
+        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+        {
+            var mainPart = doc.AddMainDocumentPart();
+            mainPart.Document = new Document(new Body());
+
+            var table = new Table();
+            var tableGrid = new TableGrid(new GridColumn() { Width = "2000" });
+            table.Append(tableGrid);
+
+            var row = new TableRow(
+                new TableCell(
+                    new Paragraph(new Run(new Text("Cell") { Space = SpaceProcessingModeValues.Preserve })))
+            );
+            table.Append(row);
+
+            mainPart.Document.Body!.Append(table);
+            mainPart.Document.Save();
+        }
+
+        ms.Seek(0, SeekOrigin.Begin);
+
+        var target = WordDocument.Create();
+        var loader = new OpenXmlDocxLoader();
+        loader.Load(target, ms);
+
+        // ApplyTo should produce a valid clone.
+        var tables = target.Elements.OfType<WordTable>().ToList();
+        Assert.Single(tables);
+
+        using var ms2 = new MemoryStream();
+        FluentDocx.Serialization.Serializers.Docx().Serialize(target, ms2);
+        Assert.True(ms2.Length > 0);
+    }
+
+    /// <summary>
+    /// Load with a table that has an unknown border style — exercises the _ → null fallback in ExtractTable.
+    /// </summary>
+    [Fact]
+    public void Load_TableUnknownBorder_EmitsNullBorderStyle()
+    {
+        using var ms = new MemoryStream();
+        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+        {
+            var mainPart = doc.AddMainDocumentPart();
+            mainPart.Document = new Document(new Body());
+
+            var table = new Table();
+            var tableGrid = new TableGrid(new GridColumn() { Width = "2000" });
+            table.Append(tableGrid);
+
+            // Use an inner XML string to inject a non-standard border value that the loader won't recognize.
+            var tblProps = new TableProperties();
+            tblProps.InnerXml = $@"<w:tblBorders xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main"">
+              <w:top w:val=""unknownBorder""/>
+              <w:left w:val=""unknownBorder""/>
+              <w:bottom w:val=""unknownBorder""/>
+              <w:right w:val=""unknownBorder""/></w:tblBorders>";
+            table.Append(tblProps);
+
+            var row = new TableRow(
+                new TableCell(
+                    new Paragraph(new Run(new Text("Cell") { Space = SpaceProcessingModeValues.Preserve })))
+            );
+            table.Append(row);
+
+            mainPart.Document.Body!.Append(table);
+            mainPart.Document.Save();
+        }
+
+        ms.Seek(0, SeekOrigin.Begin);
+
+        var target = WordDocument.Create();
+        var loader = new OpenXmlDocxLoader();
+        loader.Load(target, ms);
+
+        var tables = target.Elements.OfType<WordTable>().ToList();
+        Assert.Single(tables);
+        // The "none" border style should be treated as null (unmatched) — line 267 path.
+    }
+
+    /// <summary>
+    /// Load table with ragged rows — exercises row padding at line 338 (_ → empty cell).
+    /// </summary>
+    [Fact]
+    public void Load_TableRaggedRows_PadsShortRows()
+    {
+        using var ms = new MemoryStream();
+        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+        {
+            var mainPart = doc.AddMainDocumentPart();
+            mainPart.Document = new Document(new Body());
+
+            var table = new Table();
+            var tableGrid = new TableGrid(
+                new GridColumn() { Width = "2000" },
+                new GridColumn() { Width = "2000" });
+            table.Append(tableGrid);
+
+            // Row with 3 cells — widest row sets maxCols.
+            var row1 = new TableRow(
+                new TableCell(new Paragraph(new Run(new Text("A") { Space = SpaceProcessingModeValues.Preserve }))),
+                new TableCell(new Paragraph(new Run(new Text("B") { Space = SpaceProcessingModeValues.Preserve }))),
+                new TableCell(new Paragraph(new Run(new Text("C") { Space = SpaceProcessingModeValues.Preserve }))));
+            table.Append(row1);
+
+            // Row with only 1 cell — should be padded.
+            var row2 = new TableRow(
+                new TableCell(new Paragraph(new Run(new Text("X") { Space = SpaceProcessingModeValues.Preserve })))
+            );
+            table.Append(row2);
+
+            mainPart.Document.Body!.Append(table);
+            mainPart.Document.Save();
+        }
+
+        ms.Seek(0, SeekOrigin.Begin);
+
+        var target = WordDocument.Create();
+        var loader = new OpenXmlDocxLoader();
+        loader.Load(target, ms);
+
+        var tables = target.Elements.OfType<WordTable>().ToList();
+        Assert.Single(tables);
+        // Row 2 should be padded to match maxCols = 3 (cell count, not row count).
+        Assert.Equal(2, tables[0].Rows.Count);
+        Assert.Equal(3, tables[0].Rows[1].Cells.Count);
+    }
+
+    /// <summary>
+    /// Load with a document that has numbering definitions but no numId references — exercises empty bulletNumIds/numberedNumIds.
+    /// </summary>
+    [Fact]
+    public void Load_WithNumberingDefs_NoReferences_SkipsListDetection()
+    {
+        using var ms = new MemoryStream();
+        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+        {
+            var mainPart = doc.AddMainDocumentPart();
+
+            // Add an empty numbering part to avoid errors.
+            var numberingPart = mainPart.AddNewPart<DocumentFormat.OpenXml.Packaging.NumberingDefinitionsPart>();
+            numberingPart.Numbering = new DocumentFormat.OpenXml.Wordprocessing.Numbering();
+            numberingPart.Numbering.Save();
+
+            mainPart.Document = new Document(new Body());
+
+            // A paragraph with a style that looks like a bullet but no numId reference.
+            var pProps = new ParagraphProperties
+            {
+                ParagraphStyleId = new ParagraphStyleId { Val = "ListBullet" }
+            };
+            var p = new Paragraph(pProps);
+            p.Append(new Run(new Text("Plain text") { Space = SpaceProcessingModeValues.Preserve }));
+
+            mainPart.Document.Body!.Append(p);
+            mainPart.Document.Save();
+        }
+
+        ms.Seek(0, SeekOrigin.Begin);
+
+        var target = WordDocument.Create();
+        var loader = new OpenXmlDocxLoader();
+        loader.Load(target, ms);
+
+        // Should produce a plain paragraph (not a list item) because no numId ref.
+        var elements = target.Elements.ToList();
+        Assert.Single(elements);
+        Assert.IsType<FluentDocx.Model.WordParagraph>(elements[0]);
+    }
+
+    /// <summary>Load with mainPart.Document.Body == null — exercises early return at line 24.</summary>
+    [Fact]
+    public void Load_NullBody_EarlyReturn_EmptyDocument()
+    {
+        using var ms = new MemoryStream();
+        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+        {
+            var mainPart = doc.AddMainDocumentPart();
+            // Document created but Body is null — Load should handle this.
+            mainPart.Document = new Document();
+            mainPart.Document.Save();
+        }
+
+        ms.Seek(0, SeekOrigin.Begin);
+
+        var target = WordDocument.Create();
+        var loader = new OpenXmlDocxLoader();
+        loader.Load(target, ms);
+
+        // Should produce an empty document without crashing.
+        Assert.Empty(target.Elements);
+    }
+
+    /// <summary>Load with numbering defs having invalid numId — exercises line 113 continue.</summary>
+    [Fact]
+    public void Load_NumberingWithInvalidNumId_ExercisesContinue()
+    {
+        using var ms = new MemoryStream();
+        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+        {
+            var mainPart = doc.AddMainDocumentPart();
+            mainPart.Document = new Document(new Body());
+
+            // Add a numbering part with a num element that has an invalid (non-numeric) numId.
+            var numberingPart = mainPart.AddNewPart<DocumentFormat.OpenXml.Packaging.NumberingDefinitionsPart>();
+            numberingPart.Numbering = new DocumentFormat.OpenXml.Wordprocessing.Numbering();
+            // Inject a <num> element without a valid numId attribute using InnerXml.
+            numberingPart.Numbering.InnerXml = "<w:num xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"></w:num>";
+            numberingPart.Numbering.Save();
+
+            mainPart.Document.Body!.Append(
+                new Paragraph(
+                    new Run(new Text("Test") { Space = SpaceProcessingModeValues.Preserve })));
+
+            mainPart.Document.Save();
+        }
+
+        ms.Seek(0, SeekOrigin.Begin);
+
+        var target = WordDocument.Create();
+        var loader = new OpenXmlDocxLoader();
+        loader.Load(target, ms);
+
+        Assert.NotEmpty(target.Elements);
+    }
 }

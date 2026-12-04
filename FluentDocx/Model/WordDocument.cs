@@ -364,6 +364,13 @@ public sealed class WordDocument : IDisposable
     #region Images
 
     /// <summary>Adds an inline image from raw bytes.</summary>
+    public WordDocument AddImage(byte[] data, string format)
+    {
+        _elements.Add(new WordImage(data, format));
+        return this;
+    }
+
+    /// <summary>Adds an inline image from raw bytes with optional dimensions.</summary>
     public WordDocument AddImage(byte[] data, string format, double? widthPt = null, double? heightPt = null)
     {
         _elements.Add(new WordImage(data, format, widthPt, heightPt));

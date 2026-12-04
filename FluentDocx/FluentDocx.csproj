@@ -13,7 +13,6 @@
     <Description>A fluent, Office-free .NET library to create Word .docx files and export PDF, from an in-memory document model.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
-    <InternalsVisibleTo>FluentDocx.Tests</InternalsVisibleTo>
   </PropertyGroup>
 
   <ItemGroup>
@@ -21,6 +20,12 @@
          DocumentFormat.OpenXml (MIT) and QuestPDF (community license, free under $1M annual revenue). -->
     <PackageReference Include="DocumentFormat.OpenXml" Version="3.5.1" />
     <PackageReference Include="QuestPDF" Version="2026.9.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Test assembly exercises internal ApplyTo / element ctors (clean-boundary check).
+         The SDK's GenerateAssemblyInfo target reads InternalsVisibleTo ITEMS, not properties. -->
+    <InternalsVisibleTo Include="FluentDocx.Tests" />
   </ItemGroup>
 
 </Project>

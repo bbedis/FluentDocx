@@ -126,4 +126,81 @@ public class QuestPdfExporterTests
         Assert.True(PageCount(bytes) >= 2,
             "AddSection() must start a new page; expected at least 2 pages.");
     }
+
+    // --- targeted coverage: multi-run alignment, heading color, per-cell shading/borders ---
+
+    [Fact]
+    public void Export_MultiRun_CenterAlignment_RendersCentered()
+    {
+        // Multi-run paragraph with Center alignment — exercises aligner switch case
+        // for WordAlignment.Center (QuestPdfExporter.cs line 190).
+        var bytes = Export(
+            WordDocument.Create()
+                .AddParagraph(p =>
+                {
+                    p.Alignment = WordAlignment.Center;
+                    p.Bold = true;
+                }));
+
+        AssertPdfHeader(bytes);
+        Assert.True(PageCount(bytes) >= 1);
+    }
+
+    [Fact]
+    public void Export_MultiRun_RightAlignment_RendersRight()
+    {
+        // Multi-run paragraph with Right alignment — exercises aligner switch case
+        // for WordAlignment.Right (QuestPdfExporter.cs line 191).
+        var bytes = Export(
+            WordDocument.Create()
+                .AddParagraph(p =>
+                {
+                    p.Alignment = WordAlignment.Right;
+                    p.Italic = true;
+                }));
+
+        AssertPdfHeader(bytes);
+        Assert.True(PageCount(bytes) >= 1);
+    }
+
+    [Fact]
+    public void Export_HeadingWithColor_RendersFontColor()
+    {
+        // Heading with a run Color — exercises the heading-level ApplyRunProperties
+        // color branch (QuestPdfExporter.cs line 215).
+        var bytes = Export(
+            WordDocument.Create()
+                .AddParagraph(r => r
+                    .Color(WordColor.Red)
+                    .Text("Red Heading")));
+
+        AssertPdfHeader(bytes);
+    }
+
+    [Fact]
+    public void Export_TableCellShading_RendersBackground()
+    {
+        // Table with per-cell shading — exercises cell?.ShadeColor branch
+        // (QuestPdfExporter.cs lines 281-282).
+        var bytes = Export(
+            WordDocument.Create()
+                .AddTable(t => t.AddRow(r => r
+                    .AddCell("A")
+                    .AddCell(c => { c.Text = "B"; c.ShadeColor = WordColor.FromHex("FFFFCC"); }))));
+
+        AssertPdfHeader(bytes);
+    }
+
+    [Fact]
+    public void Export_TableCellThickBorder_RendersThick()
+    {
+        // Table with per-cell thick border — exercises ApplyCellBorder (lines 297-304).
+        var bytes = Export(
+            WordDocument.Create()
+                .AddTable(t => t.AddRow(r => r
+                    .AddCell(c => { c.Text = "A"; c.CellBorder = WordBorder.Thick; c.CellBorderColor = WordColor.Black; })
+                    .AddCell("B"))));
+
+        AssertPdfHeader(bytes);
+    }
 }

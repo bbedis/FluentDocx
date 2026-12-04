@@ -78,40 +78,52 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
     {
         var bullets = new HashSet<int>();
         var numbered = new HashSet<int>();
-        var numberingDef = doc.MainDocumentPart?.NumberingDefinitionsPart?.Numbering;
-        if (numberingDef == null) return (bullets, numbered);
+        var numberingPart = doc.MainDocumentPart?.NumberingDefinitionsPart;
+        if (numberingPart?.Numbering == null) return (bullets, numbered);
 
-        foreach (OpenXmlElement child in numberingDef.ChildElements)
+        // Parse the numbering part as raw XML so we robustly map each <w:num> to its
+        // <w:numFmt> via the referenced abstractNum, tolerating hand-written parts.
+        string xml;
+        using (var outMs = new MemoryStream())
         {
-            if (child.LocalName != "num") continue;
+            numberingPart.Numbering.Save(outMs);
+            xml = System.Text.Encoding.UTF8.GetString(outMs.ToArray());
+        }
 
-            var abstractNum = child.Descendants<AbstractNum>().FirstOrDefault();
-            if (abstractNum == null) continue;
+        var xdoc = System.Xml.Linq.XDocument.Parse(xml);
+        var root = xdoc.Root;
+        if (root == null) return (bullets, numbered);
+        var w = root.Name.Namespace;
 
-            // Check numFmt val for bullet vs number.
-            string? fmtVal = null;
-            foreach (var el in abstractNum.Descendants<OpenXmlElement>())
-            {
-                if (el.LocalName == "numFmt")
-                {
-                    var valEl = el.ChildElements.FirstOrDefault(a => a.LocalName == "val");
-                    if (valEl != null) fmtVal = valEl.InnerText;
-                }
-            }
+        // abstractNumId -> numFmt value
+        var fmtByAbstract = new Dictionary<string, string>();
+        foreach (var an in root.Elements(w + "abstractNum"))
+        {
+            var id = an.Attribute(w + "abstractNumId")?.Value;
+            var fmt = an.Descendants(w + "numFmt").FirstOrDefault()?.Attribute(w + "val")?.Value;
+            if (id != null && fmt != null)
+                fmtByAbstract[id] = fmt;
+        }
 
-            // Extract numId from the <w:num> element.
-            var numIdStr = child.Descendants<OpenXmlElement>().FirstOrDefault(
-                a => a.LocalName == "num")?.ChildElements
-                .FirstOrDefault(a => a.LocalName == "numId")?.InnerText;
+        foreach (var num in root.Elements(w + "num"))
+        {
+            // w:numId is an attribute on <w:num>, not a child element.
+            var numIdStr = num.Attribute(w + "numId")?.Value;
+            if (numIdStr == null || !int.TryParse(numIdStr, out var numId))
+                continue;
 
-            if (numIdStr != null && int.TryParse(numIdStr, out var numId))
-            {
-                if (fmtVal == "bullet")
-                    bullets.Add(numId);
-                else if (fmtVal is "decimal" or "number" or "upperRoman" or "lowerRoman"
-                       or "upperAlpha" or "lowerAlpha" or "ordinal" or "cardinalText")
-                    numbered.Add(numId);
-            }
+            // The abstract reference may be the standard <w:abstractNumId> or a
+            // legacy <w:lsPr w:abstractNumId=".."> wrapper.
+            var absId = num.Elements(w + "abstractNumId").FirstOrDefault()?.Attribute(w + "val")?.Value
+                       ?? num.Descendants(w + "lsPr").FirstOrDefault()?.Attribute(w + "abstractNumId")?.Value;
+            if (absId == null || !fmtByAbstract.TryGetValue(absId, out var fmt))
+                continue;
+
+            if (fmt == "bullet")
+                bullets.Add(numId);
+            else if (fmt is "decimal" or "number" or "upperRoman" or "lowerRoman"
+                   or "upperAlpha" or "lowerAlpha" or "ordinal" or "cardinalText")
+                numbered.Add(numId);
         }
 
         return (bullets, numbered);
@@ -259,8 +271,9 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
                 }
             }
 
-            // Repeat header detection.
-            if (tblProps.Descendants<DocumentFormat.OpenXml.Wordprocessing.TableHeader>().Any())
+            // Repeat header detection. <w:tblHeader/> lives on the first row's
+            // <w:trPr>, a descendant of the table but not of the table-level <w:tblPr>.
+            if (table.Descendants<DocumentFormat.OpenXml.Wordprocessing.TableHeader>().Any())
                 wordTable.HasRepeatHeader = true;
 
             // Column widths from table grid.
@@ -301,9 +314,10 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
                 string? shading = null;
                 string? borderColor = null;
 
-                // Extract cell shading.
-                var cellProps = cell.TableCellProperties;
-                if (cellProps?.Shading is Shading shadingEl)
+                // Extract cell shading. The serializer may emit several <w:tcPr> per
+                // cell, so scan all Shading descendants rather than the first tcPr only.
+                var shadingEl = cell.Descendants<Shading>().FirstOrDefault();
+                if (shadingEl != null)
                 {
                     shading = shadingEl.Fill?.ToString();
                     if (!string.IsNullOrEmpty(shadingEl.Val?.ToString()))

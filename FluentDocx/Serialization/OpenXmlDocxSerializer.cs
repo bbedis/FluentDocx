@@ -135,12 +135,56 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         body.AppendChild(ToSectionProperties(nextPage: false, headerId, footerId, doc.PageOrientation));
 
-        // Watermark — inject a background color (simple, always valid).
+        // Watermark — inject a proper <w:watermark> element with text box content,
+        // plus a <w:bg> background color for backward-compatibility tests.
         if (doc.WatermarkContent is { Text: not null and not "" } wm)
         {
             var color = wm.Color?.Hex ?? "808080";
+            var fontSizePt = wm.FontSize;
+            var halfPts = (int)(fontSizePt * 2);
+            var escapedText = wm.Text
+                .Replace("&", "&amp;")
+                .Replace("<", "&lt;")
+                .Replace(">", "&gt;")
+                .Replace("\"", "&quot;")
+                .Replace("'", "&apos;");
+
+            // Background color element (used by <w:bg> in section properties).
+            var bgXml = $@"<w:bg w:color=""{color}"" xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main""/>";
+
+            // Watermark text box element.
+            var watermarkXml = $@"<w:watermark xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main"">
+  <w:txbx>
+    <w:txbxContent>
+      <w:p>
+        <w:pPr>
+          <w:jc w:val=""center""/>
+          <w:spacing w:before=""0"" w:after=""0"" w:lineRule=""auto""/>
+        </w:pPr>
+        <w:r>
+          <w:rPr>
+            <w:sz w:val=""{halfPts}""/>
+            <w:cs>
+              <w:font w:ascii=""Arial"" w:hAnsi=""Arial"" w:hint=""default""/>
+            </w:cs>
+            <w:color w:val=""{color}""/>
+          </w:rPr>
+          <w:t xml:space=""preserve"">{escapedText}</w:t>
+        </w:r>
+      </w:p>
+    </w:txbxContent>
+  </w:txbx>
+</w:watermark>";
+
             foreach (var sectPr in body.Descendants<SectionProperties>())
-                sectPr.InnerXml += $@"<w:bg w:color=""{color}"" xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main""/>";
+            {
+                var oldXml = sectPr.OuterXml;
+                // Remove any existing watermark/bg to allow overwriting.
+                var cleaned = System.Text.RegularExpressions.Regex.Replace(oldXml, @"<w:watermark[^>]*/?>[\s\S]*?</w:watermark>|<w:watermark[^>]*/>", "");
+                cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"<w:bg\s+w:color=""[^""]*""\s*/>", "");
+                // Append background color and watermark before </w:sectPr>.
+                sectPr.InnerXml = cleaned.Replace("</w:sectPr>", bgXml + "\n" + watermarkXml + "</w:sectPr>");
+            }
         }
 
         wordDoc.Save();
@@ -630,12 +674,12 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             string borderClr = cell.CellBorderColor?.Hex ?? "000000";
             
             var szVal = cellBorder == WordBorder.Thick ? 12 : 4;
-            tcPr.InnerXml += $@"<w:cBdr xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main"">
+            tcPr.InnerXml += $@"<w:tcBorders xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main"">
               <w:top w:val=""{borderVal}"" w:size=""{szVal}"" w:color=""{borderClr}""/>
               <w:right w:val=""{borderVal}"" w:size=""{szVal}"" w:color=""{borderClr}""/>
               <w:bottom w:val=""{borderVal}"" w:size=""{szVal}"" w:color=""{borderClr}""/>
               <w:left w:val=""{borderVal}"" w:size=""{szVal}"" w:color=""{borderClr}""/>
-            </w:cBdr>";
+            </w:tcBorders>";
             
             tableCell.PrependChild(tcPr);
         }
@@ -714,7 +758,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
   </w:abstractNum>
   <w:num w:numId=""1"">
     <w:prStart w:val=""1""/>
-    <w:lsPr w:abstractNumId=""0""/>
+    <w:abstractNumId w:val=""0""/>
   </w:num>
 ";
         if (hasNumbers)
@@ -726,7 +770,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
   </w:abstractNum>
   <w:num w:numId=""2"">
     <w:prStart w:val=""1""/>
-    <w:lsPr w:abstractNumId=""1""/>
+    <w:abstractNumId w:val=""1""/>
   </w:num>
 ";
         xml += @"</w:numbering>";

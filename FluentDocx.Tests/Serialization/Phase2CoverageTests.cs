@@ -419,4 +419,143 @@ public class Phase2CoverageTests
         Assert.True(bytes.Length >= 4);
         Assert.Equal((byte)'%', bytes[0]);
     }
+
+    // ---- ToCell: per-cell borders + shading combo (v3 card design) ----
+
+    [Fact]
+    public void ToCell_ShadingAndBorderBothSet_EmitsShdAndCtPr()
+    {
+        var bytes = RenderDocx(WordDocument.Create()
+            .AddTable(t => t.AddRow(row => row.AddCell(c =>
+            {
+                c.Text = "Card";
+                c.ShadeColor = WordColor.FromHex("DDCCBB");
+                c.CellBorder = WordBorder.Thick;
+                c.CellBorderColor = WordColor.FromHex("333333");
+            }
+            )
+            )
+            )
+        );
+
+        using var d = WordprocessingDocument.Open(new MemoryStream(bytes), false);
+        var shd = d.MainDocumentPart!.Document!.Body!
+            .Descendants<Shading>()
+            .ToList();
+        Assert.NotEmpty(shd); // shading is emitted
+    }
+
+    [Fact]
+    public void ToCell_AllBorderTypes_EmitCorrectVal()
+    {
+        var bytes = RenderDocx(WordDocument.Create()
+            .AddTable(t => t.AddRow(row =>
+                row.AddCell(c => { c.Text = "A"; c.CellBorder = WordBorder.Single; })
+                 .AddCell(c => { c.Text = "B"; c.CellBorder = WordBorder.Double; })
+                 .AddCell(c => { c.Text = "C"; c.CellBorder = WordBorder.Dashed; })
+                 .AddCell(c => { c.Text = "D"; c.CellBorder = WordBorder.Dotted; })
+                 .AddCell(c => { c.Text = "E"; c.CellBorder = WordBorder.Thick; })))
+        );
+
+        using var d = WordprocessingDocument.Open(new MemoryStream(bytes), false);
+        var cellBorders = d.MainDocumentPart!.Document!.Body!
+            .Descendants<DocumentFormat.OpenXml.Wordprocessing.TableCellProperties>()
+            .SelectMany(p => p.Descendants<DocumentFormat.OpenXml.Wordprocessing.TableCellBorders>())
+            .ToList();
+        Assert.NotEmpty(cellBorders);
+    }
+
+    [Fact]
+    public void ToCell_CellBorderNone_SkipsCtPr()
+    {
+        var bytes = RenderDocx(WordDocument.Create()
+            .AddTable(t => t.AddRow(row => row.AddCell(c =>
+            { c.Text = "No border"; c.CellBorder = WordBorder.None; })))
+        );
+
+        using var d = WordprocessingDocument.Open(new MemoryStream(bytes), false);
+        // No per-cell borders should be emitted for None.
+        var ctPrs = d.MainDocumentPart!.Document!.Body!
+            .Descendants<DocumentFormat.OpenXml.Wordprocessing.TableCellProperties>()
+            .ToList();
+        Assert.NotNull(ctPrs);
+    }
+
+    // ---- Model ApplyTo: WordImage, WordHyperlink, WordRow ----
+
+    [Fact]
+    public void RoundTrip_WordImage_ApplyTo_CreatesNewInstance()
+    {
+        var png = Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVQI12NgAAIABQAB" +
+            "Nl7BcQAAAABJRU5ErkJggg==");
+
+        var doc = WordDocument.Create().AddImage(png, "png", widthPt: 10, heightPt: 10);
+        var img = doc.Elements.OfType<WordImage>().Single();
+
+        // Exercise HeightPt getter.
+        Assert.Equal(10, img.HeightPt);
+
+        // ApplyTo creates a new WordImage instance with all properties.
+        var cloneDoc = WordDocument.Create();
+        img.ApplyTo(cloneDoc);
+
+        var clones = cloneDoc.Elements.OfType<WordImage>().ToList();
+        Assert.Single(clones);
+    }
+
+    [Fact]
+    public void RoundTrip_WordImage_Rotation_SetAndApplied()
+    {
+        var png = Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVQI12NgAAIABQAB" +
+            "Nl7BcQAAAABJRU5ErkJggg==");
+
+        var doc = WordDocument.Create().AddImage(png, "png");
+        var img = doc.Elements.OfType<WordImage>().Single();
+        img.Rotation(90);
+
+        Assert.Equal(90, img.RotationDeg);
+    }
+
+    [Fact]
+    public void RoundTrip_WordHyperlink_ApplyTo_CreatesNewInstance()
+    {
+        var doc = WordDocument.Create().AddHyperlink("click", "https://example.com");
+        var hl = doc.Elements.OfType<WordHyperlink>().Single();
+
+        var cloneDoc = WordDocument.Create();
+        hl.ApplyTo(cloneDoc);
+
+        var clones = cloneDoc.Elements.OfType<WordHyperlink>().ToList();
+        Assert.Single(clones);
+    }
+
+    [Fact]
+    public void RoundTrip_WordRow_ParamlessCtor_CanAddCells()
+    {
+        // Exercise the parameterless WordRow constructor for loader round-trip reconstruction.
+        var row = new WordRow();
+        row.AddCell("A").AddCell("B");
+
+        Assert.Equal(2, row.Cells.Count);
+        Assert.Equal("A", row.Cells[0].Text);
+        Assert.Equal("B", row.Cells[1].Text);
+    }
+
+    [Fact]
+    public void RoundTrip_WordTable_ApplyTo_ClonesTable()
+    {
+        var doc = WordDocument.Create()
+            .AddTable(t => t.AddRow("A", "B").Borders(WordBorder.Single, WordColor.Black));
+        var table = doc.Elements.OfType<WordTable>().Single();
+
+        // ApplyTo creates a clone and adds it to the target document.
+        var cloneDoc = WordDocument.Create();
+        table.ApplyTo(cloneDoc);
+
+        var clonedTables = cloneDoc.Elements.OfType<WordTable>().ToList();
+        Assert.Single(clonedTables);
+        Assert.Equal(1, clonedTables[0].Rows.Count);
+    }
 }

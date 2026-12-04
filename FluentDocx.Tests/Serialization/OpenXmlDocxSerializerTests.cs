@@ -1,4 +1,3 @@
-using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
 using FluentDocx.Model;
@@ -272,5 +271,92 @@ public class OpenXmlDocxSerializerTests
                 Assert.Single(s.Descendants<HeaderReference>(), r => r.Id!.Value == headerId);
                 Assert.Single(s.Descendants<FooterReference>(), r => r.Id!.Value == footerId);
             });
+    }
+
+    // --- targeted coverage: Style FontName, Justify, non-builder paragraph properties ---
+
+    [Fact]
+    public void RoundTrip_StyleWithFontName_EmitsRunFonts()
+    {
+        var bytes = Render(
+            WordDocument.Create()
+                .Style("MyBoldGeorgia", s =>
+                {
+                    s.Bold = true;
+                    s.FontName = "Georgia";
+                })
+                .AddParagraph(p => { p.StyleName = "MyBoldGeorgia"; p.Text = "Styled"; }));
+
+        using var d = WordprocessingDocument.Open(new MemoryStream(bytes), false);
+        var stylesPart = d.MainDocumentPart!.StyleDefinitionsPart!;
+        var styleElement = stylesPart.Styles!.Descendants<DocumentFormat.OpenXml.Wordprocessing.Style>()
+            .First();
+
+        // Find the RunFonts inside this style's StyleRunProperties.
+        var styleRPr = styleElement.Descendants<DocumentFormat.OpenXml.Wordprocessing.StyleRunProperties>()
+            .FirstOrDefault();
+        Assert.NotNull(styleRPr);
+
+        var runFonts = styleRPr!.Descendants<DocumentFormat.OpenXml.Wordprocessing.RunFonts>()
+            .FirstOrDefault();
+        Assert.NotNull(runFonts);
+        Assert.Equal("Georgia", runFonts!.Ascii);
+    }
+
+    [Fact]
+    public void RoundTrip_ParagraphJustifyAlignment_EmitsBoth()
+    {
+        var bytes = Render(
+            WordDocument.Create()
+                .AddParagraph(p => { p.Text = "Justified text"; p.Alignment = WordAlignment.Justify; }));
+
+        using var d = WordprocessingDocument.Open(new MemoryStream(bytes), false);
+        var para = Assert.Single(d.MainDocumentPart!.Document!.Body!.Elements().OfType<Paragraph>());
+        var just = para.ParagraphProperties!.Justification!;
+        Assert.Equal(JustificationValues.Both, (JustificationValues)just.Val!);
+    }
+
+    [Fact]
+    public void RoundTrip_NonBuilderPathFontName_ProducesRunFonts()
+    {
+        // AddParagraph(Action<WordParagraph>) with FontName set — exercises the non-builder path
+        // where paragraph-level properties replace runs (lines 442-444).
+        var bytes = Render(
+            WordDocument.Create()
+                .AddParagraph(p =>
+                {
+                    p.FontName = "Arial";
+                    p.Bold = true;
+                    p.Italic = true;
+                }));
+
+        using var d = WordprocessingDocument.Open(new MemoryStream(bytes), false);
+        var para = Assert.Single(d.MainDocumentPart!.Document!.Body!.Elements().OfType<Paragraph>());
+        var rPr = para.Descendants<DocumentFormat.OpenXml.Wordprocessing.RunFonts>().FirstOrDefault();
+        Assert.NotNull(rPr);
+        Assert.Equal("Arial", rPr!.Ascii);
+
+        // Bold and Italic should also be present.
+        Assert.Single(para.Descendants<Bold>());
+        Assert.Single(para.Descendants<Italic>());
+    }
+
+    [Fact]
+    public void RoundTrip_HeaderFooterCenterAlign_EmitsRightBranch()
+    {
+        // Header with Right alignment — exercises the PageContentAlignment.Right case in
+        // RenderPageContent (line 291). AlignLeft is intentionally omitted (Word default).
+        var bytes = Render(
+            WordDocument.Create()
+                .AddParagraph("Corps")
+                .Header(h => h.AlignRight().Text("Right Header")));
+
+        using var d = WordprocessingDocument.Open(new MemoryStream(bytes), false);
+        var headerPara = d.MainDocumentPart!.HeaderParts.Single().Header!
+            .Descendants<Paragraph>().First();
+        Assert.NotNull(headerPara.ParagraphProperties);
+        Assert.NotNull(headerPara.ParagraphProperties.Justification);
+        Assert.Equal(JustificationValues.Right,
+            (JustificationValues)headerPara.ParagraphProperties!.Justification!.Val!);
     }
 }

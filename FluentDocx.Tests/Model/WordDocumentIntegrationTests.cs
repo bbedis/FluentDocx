@@ -561,6 +561,16 @@ public class WordDocumentIntegrationTests
 
     #endregion
 
+    /// <summary>
+    /// MergeAsync(params string[]) with empty array throws.
+    /// </summary>
+    [Fact]
+    public async Task MergeAsync_EmptyArray_Throws()
+    {
+        await Assert.ThrowsAnyAsync<ArgumentException>(async () =>
+            await WordDocument.MergeAsync(Array.Empty<string>()));
+    }
+
     private static byte[] Render(WordDocument doc)
     {
         var stream = new MemoryStream();

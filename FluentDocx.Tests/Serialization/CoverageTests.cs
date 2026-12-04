@@ -901,4 +901,50 @@ public class CoverageTests
         Assert.True(pdfBytes.Length >= 4);
         Assert.Equal((byte)'%', pdfBytes[0]);
     }
+
+    /// <summary>WordRunBuilder with formatting after Text — triggers trailing empty run (line 84-91).</summary>
+    [Fact]
+    public void Builder_TextBold_UsesPendingFormat()
+    {
+        var doc = WordDocument.Create()
+            .AddParagraph(r => r.Text("Hello").Bold());
+
+        // Verify the paragraph has runs with correct formatting.
+        var para = Assert.Single(doc.Elements.OfType<WordParagraph>());
+        Assert.NotEmpty(para.Runs);
+        // The last run should have Bold=true (pending state applied to trailing empty run).
+        Assert.True(para.Runs.Last().Bold);
+    }
+
+    /// <summary>WordRunBuilder with empty Text + formatting — triggers trailing empty run path (line 84-91).</summary>
+    [Fact]
+    public void Builder_EmptyTextBold_UsesPendingFormat()
+    {
+        var doc = WordDocument.Create()
+            .AddParagraph(r => r.Text(string.Empty).Bold());
+
+        // Verify the paragraph has runs.
+        var para = Assert.Single(doc.Elements.OfType<WordParagraph>());
+        Assert.NotEmpty(para.Runs);
+        Assert.True(para.Runs.Last().Bold);
+    }
+
+    /// <summary>Empty WordParagraph with EnsureRun — creates a run automatically.</summary>
+    [Fact]
+    public void Paragraph_EnsureRun_CreatesRun()
+    {
+        var para = new WordParagraph();
+        para.EnsureRun();
+        Assert.Single(para.Runs);
+    }
+
+    /// <summary>AddRun directly — exercises internal AddRun path.</summary>
+    [Fact]
+    public void Paragraph_AddRun_PreservesMultipleRuns()
+    {
+        var para = new WordParagraph();
+        para.EnsureRun();
+        para.AddRun(new WordRun("Second"));
+        Assert.Equal(2, para.Runs.Count);
+    }
 }
