@@ -10,8 +10,14 @@ namespace FluentDocx.Serialization;
 /// model to a PDF using QuestPDF's bundled Lato font (no OS font required, so the
 /// export is independent of the host platform).
 /// </summary>
-public sealed class QuestPdfExporter : IPdfExporter
+public sealed class QuestPdfExporter : IPdfExporter, Abstractions.IPdfExporter
 {
+    /// <inheritdoc cref="Abstractions.IPdfExporter.Export" />
+    void Abstractions.IPdfExporter.Export(object document, Stream target)
+    {
+        Export((WordDocument)document, target);
+    }
+
     /// <inheritdoc />
     public void Export(WordDocument doc, Stream target)
     {

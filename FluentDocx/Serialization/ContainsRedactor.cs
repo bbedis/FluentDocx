@@ -5,8 +5,14 @@ using FluentDocx.Model;
 /// <summary>
 /// Redacts paragraphs where text contains the selector substring.
 /// </summary>
-public sealed class ContainsRedactor : IDocxRedactor
+public sealed class ContainsRedactor : IDocxRedactor, Abstractions.IDocxRedactor
 {
+    /// <inheritdoc cref="Abstractions.IDocxRedactor.Redact" />
+    void Abstractions.IDocxRedactor.Redact(System.IO.Stream source, System.IO.Stream target)
+    {
+        throw new System.NotImplementedException("Use Redact(WordDocument, Func<string, bool>) for document-level redaction.");
+    }
+
     /// <inheritdoc />
     public void Redact(WordDocument document, Func<string, bool> selector)
     {

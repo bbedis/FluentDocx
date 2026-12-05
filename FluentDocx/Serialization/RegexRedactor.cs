@@ -8,7 +8,7 @@ namespace FluentDocx.Serialization;
 /// The selector function is evaluated against each element's text, and the regex
 /// pattern (compiled at construction) is used to replace matches with empty strings.
 /// </summary>
-public sealed class RegexRedactor : IDocxRedactor
+public sealed class RegexRedactor : IDocxRedactor, Abstractions.IDocxRedactor
 {
     private readonly Regex _pattern;
 
@@ -17,6 +17,12 @@ public sealed class RegexRedactor : IDocxRedactor
     {
         ArgumentNullException.ThrowIfNull(pattern);
         _pattern = new Regex(pattern, RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    }
+
+    /// <inheritdoc cref="Abstractions.IDocxRedactor.Redact" />
+    void Abstractions.IDocxRedactor.Redact(System.IO.Stream source, System.IO.Stream target)
+    {
+        throw new System.NotImplementedException("Use Redact(WordDocument, Func<string, bool>) for document-level redaction.");
     }
 
     /// <inheritdoc />

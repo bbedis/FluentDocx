@@ -1,3 +1,5 @@
+using FluentDocx.Abstractions;
+
 namespace FluentDocx.Serialization;
 
 /// <summary>
@@ -7,17 +9,17 @@ namespace FluentDocx.Serialization;
 /// </summary>
 public static class Serializers
 {
-    /// <summary>The default <see cref="IDocxSerializer"/> (Open XML SDK).</summary>
-    public static Func<IDocxSerializer> Docx { get; set; } = () => CreateDocx();
+    /// <summary>The default <see cref="Abstractions.IDocxSerializer"/> (Open XML SDK).</summary>
+    public static Func<Abstractions.IDocxSerializer> Docx { get; set; } = () => CreateDocx();
 
-    /// <summary>The default <see cref="IPdfExporter"/> (QuestPDF).</summary>
-    public static Func<IPdfExporter> Pdf { get; set; } = () => CreatePdf();
+    /// <summary>The default <see cref="Abstractions.IPdfExporter"/> (QuestPDF).</summary>
+    public static Func<Abstractions.IPdfExporter> Pdf { get; set; } = () => CreatePdf();
 
-    /// <summary>The default <see cref="IDocxLoader"/> (reads .docx streams via Open XML SDK).</summary>
-    public static Func<IDocxLoader> DocxLoader { get; set; } = () => new OpenXmlDocxLoader();
+    /// <summary>The default <see cref="Abstractions.IDocxLoader"/> (reads .docx streams via Open XML SDK).</summary>
+    public static Func<Abstractions.IDocxLoader> DocxLoader { get; set; } = () => new OpenXmlDocxLoader();
 
-    /// <summary>The default <see cref="IDocxRedactor"/> (exact-match redaction).</summary>
-    public static Func<IDocxRedactor> Redactor { get; set; } = () => new ExactMatchRedactor();
+    /// <summary>The default <see cref="Abstractions.IDocxRedactor"/> (exact-match redaction).</summary>
+    public static Func<Abstractions.IDocxRedactor> Redactor { get; set; } = () => new ExactMatchRedactor();
 
     private static IDocxSerializer CreateDocx() => new OpenXmlDocxSerializer();
     private static IPdfExporter    CreatePdf()   => new QuestPdfExporter();
