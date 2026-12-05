@@ -258,6 +258,34 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer, Abstractions.IDocxS
                 ApplyNumberingProperties(para, _numberingNumId!, listItem.IsNumbered);
             _body.AppendChild(para);
         }
+
+        public void Visit(WordField field, IContainer? _)
+        {
+            _body.AppendChild(new Run(new FieldChar { FieldCharType = FieldCharValues.Begin }));
+            _body.AppendChild(new Run(new FieldCode { Text = GetFieldCode(field) }));
+            _body.AppendChild(new Run(new FieldChar { FieldCharType = FieldCharValues.Separate }));
+            _body.AppendChild(new Run(new Text(field.DisplayResult ?? string.Empty) { Space = SpaceProcessingModeValues.Preserve }));
+            _body.AppendChild(new Run(new FieldChar { FieldCharType = FieldCharValues.End }));
+        }
+
+        private static string GetFieldCode(WordField field)
+        {
+            return field.Kind switch
+            {
+                WordFieldKind.Page => "PAGE",
+                WordFieldKind.NumPages => "NUMPAGES",
+                WordFieldKind.Date => "DATE \\@ \"yyyy-MM-dd\"",
+                WordFieldKind.Time => "TIME \\@ \"HH:mm\"",
+                WordFieldKind.Author => "AUTHOR",
+                WordFieldKind.Template => "TEMPLATE",
+                WordFieldKind.SaveDate => "SAVEDATE \\@ \"yyyy-MM-dd\"",
+                WordFieldKind.PrintDate => "PRINTDATE \\@ \"yyyy-MM-dd\"",
+                WordFieldKind.CreateDate => "CREATEDATE \\@ \"yyyy-MM-dd\"",
+                WordFieldKind.Hyperlink => $"HYPERLINK \"{field.DisplayResult ?? string.Empty}\"",
+                WordFieldKind.Toc => "TOC \\o \"1-3\" \\h \\z \\u",
+                _ => field.Kind.ToString().ToUpperInvariant()
+            } + (string.IsNullOrEmpty(field.Switches) ? string.Empty : $" {field.Switches}");
+        }
     }
 
     #region Core serialization (paragraph, table, section)

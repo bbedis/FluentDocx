@@ -124,6 +124,29 @@ public sealed class QuestPdfExporter : IPdfExporter, Abstractions.IPdfExporter
 
         public void Visit(WordListItem listItem, IContainer? container)
             => container!.Text($"{(listItem.IsNumbered ? "1. " : "• ")}{(listItem.Text ?? string.Empty)}");
+
+        public void Visit(WordField field, IContainer? container)
+            => RenderField(container!, field);
+    }
+
+    #endregion
+
+    #region Field rendering
+
+    private static void RenderField(IContainer container, WordField field)
+    {
+        var text = field.Kind switch
+        {
+            WordFieldKind.Page => "[PAGE]",
+            WordFieldKind.NumPages => "[NUMPAGES]",
+            WordFieldKind.Date => System.DateTime.UtcNow.ToString("yyyy-MM-dd"),
+            WordFieldKind.Time => System.DateTime.UtcNow.ToString("HH:mm"),
+            WordFieldKind.Author => "[AUTHOR]",
+            WordFieldKind.Template => "[TEMPLATE]",
+            WordFieldKind.Hyperlink => field.DisplayResult ?? "[HYPERLINK]",
+            _ => $"[{field.Kind}]"
+        };
+        container.Text(text);
     }
 
     #endregion
