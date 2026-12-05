@@ -127,6 +127,9 @@ public sealed class QuestPdfExporter : IPdfExporter, Abstractions.IPdfExporter
 
         public void Visit(WordField field, IContainer? container)
             => RenderField(container!, field);
+
+        public void Visit(WordBookmark bookmark, IContainer? container)
+            => container!.Text(bookmark.Text ?? string.Empty);
     }
 
     #endregion

@@ -15,4 +15,5 @@ internal interface IElementVisitor
     void Visit(WordHyperlink hyperlink, IContainer? container);
     void Visit(WordListItem listItem, IContainer? container);
     void Visit(WordField field, IContainer? container);
+    void Visit(WordBookmark bookmark, IContainer? container);
 }

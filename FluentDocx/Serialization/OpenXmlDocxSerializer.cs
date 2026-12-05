@@ -213,6 +213,9 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer, Abstractions.IDocxS
         private readonly string? _footerId;
         private readonly WordPageOrientation _orientation;
 
+        // Monotonic counter so every bookmark region in the document gets a unique w:id.
+        private int _bookmarkIdCounter;
+
         public BodyVisitor(
             MainDocumentPart main,
             Body body,
@@ -271,6 +274,19 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer, Abstractions.IDocxS
             para.AppendChild(new Run(new FieldChar { FieldCharType = FieldCharValues.Separate }));
             para.AppendChild(new Run(new Text(field.DisplayResult ?? string.Empty) { Space = SpaceProcessingModeValues.Preserve }));
             para.AppendChild(new Run(new FieldChar { FieldCharType = FieldCharValues.End }));
+            _body.AppendChild(para);
+        }
+
+        public void Visit(WordBookmark bookmark, IContainer? _)
+        {
+            // ISO/IEC 29500-1 §17.13.3: a bookmark is an inline region delimited by
+            // w:bookmarkStart / w:bookmarkEnd sharing a unique w:id, wrapping the
+            // bookmarked runs. No separate part is involved.
+            var id = _bookmarkIdCounter++.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var para = new Paragraph();
+            para.AppendChild(new BookmarkStart { Id = id, Name = bookmark.Name });
+            para.AppendChild(new Run(new Text(bookmark.Text ?? string.Empty) { Space = SpaceProcessingModeValues.Preserve }));
+            para.AppendChild(new BookmarkEnd { Id = id });
             _body.AppendChild(para);
         }
 
