@@ -29,6 +29,17 @@ public sealed class WordDocument : IDisposable
     internal void AddElement(WordElement element) => _elements.Add(element);
 
     /// <summary>
+    /// Adds a collection of elements to the document. Used by high-level builders (e.g., CvStudio)
+    /// to append their rendered output in bulk.
+    /// </summary>
+    public void AddElements(IEnumerable<WordElement> elements)
+    {
+        ArgumentNullException.ThrowIfNull(elements);
+        foreach (var element in elements)
+            _elements.Add(element);
+    }
+
+    /// <summary>
     /// The document-global header content, or <see langword="null"/> if none was set.
     /// Internal content model consumed by the serializers; configured through
     /// <see cref="Header(Action{WordPageContentBuilder})"/>.

@@ -341,7 +341,7 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
             {
                 ShadeColor = c.shading != null ? WordColor.FromHex(c.shading) : null
             }));
-            wordTable.RowsInternal.Add(wordRow);
+            wordTable.Rows.Add(wordRow);
         }
 
         target.AddElement(wordTable);

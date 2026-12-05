@@ -20,6 +20,7 @@ public sealed class QuestPdfExporter : IPdfExporter
 
         if (QuestPDF.Settings.License is null)
             QuestPDF.Settings.License = LicenseType.Community;
+        QuestPDF.Settings.EnableDetailedLayoutErrors = true;
 
         // Gracefully fall back when a requested font isn't available — QuestPDF 2026.9+
         // throws by default on missing font families and missing glyphs, but we only
@@ -240,7 +241,7 @@ public sealed class QuestPdfExporter : IPdfExporter
 
         // If columns would be too wide for the page, fall back to relative sizing.
         double totalWidth = hasWidths ? table.ColumnWidthValues.Sum() : maxColumns * 300;
-        bool useRelative = totalWidth > 500; // ~page width minus generous margins
+        bool useRelative = totalWidth > 540; // A4 page width minus 28pt margins on each side = 539pt
 
         tbl.ColumnsDefinition(cols =>
         {
@@ -285,7 +286,27 @@ public sealed class QuestPdfExporter : IPdfExporter
                 if (cell?.CellBorder is WordBorder cb && cb != WordBorder.None)
                     cellContainer = ApplyCellBorder(cellContainer, cb, cell.CellBorderColor);
 
-                cellContainer.Text(cell?.Text ?? string.Empty);
+                // Render nested elements if present, otherwise fall back to text.
+                if (cell?.Elements.Count > 0)
+                {
+                    if (cell.Elements.Count == 1)
+                    {
+                        RenderNestedInCell(cellContainer, cell.Elements[0]);
+                    }
+                    else
+                    {
+                        // Multiple nested elements: use a column to stack them.
+                        cellContainer.Column(col =>
+                        {
+                            foreach (var nested in cell.Elements)
+                                RenderNestedInCell(col.Item()!, nested);
+                        });
+                    }
+                }
+                else
+                {
+                    cellContainer.Text(cell?.Text ?? string.Empty);
+                }
             }
 
             rowIndex++;
@@ -309,6 +330,56 @@ public sealed class QuestPdfExporter : IPdfExporter
         if (cell is null || cell.ShadeColor is null) return null;
         var c = cell.ShadeColor;
         return Color.FromRGB(c.R, c.G, c.B);
+    }
+
+    private static void RenderNestedInCell(IContainer container, WordElement element)
+    {
+        switch (element)
+        {
+            case WordParagraph p:
+                if (p.Runs.Count == 1)
+                {
+                    var run = p.Runs[0];
+                    var style = ApplyRunProperties(new TextStyle(), run, p.HeadingLevel);
+                    IContainer cell = container;
+                    if (p.Alignment == WordAlignment.Center)
+                        cell = cell.AlignCenter();
+                    else if (p.Alignment == WordAlignment.Right)
+                        cell = cell.AlignRight();
+                    cell.DefaultTextStyle(style).Text(run.Text);
+                }
+                else
+                {
+                    // Multi-run: render each run in a column item.
+                    IContainer aligner = container;
+                    if (p.Alignment == WordAlignment.Center)
+                        aligner = aligner.AlignCenter();
+                    else if (p.Alignment == WordAlignment.Right)
+                        aligner = aligner.AlignRight();
+                    aligner.Element(el => el.Column(col =>
+                    {
+                        foreach (var run in p.Runs)
+                        {
+                            var style = ApplyRunProperties(new TextStyle(), run, p.HeadingLevel);
+                            col.Item().DefaultTextStyle(style).Text(run.Text);
+                        }
+                    }));
+                }
+                break;
+            case WordImage img:
+                var stream = new System.IO.MemoryStream(img.Data);
+                if (img.RotationDeg != 0)
+                    container.Rotate((float)img.RotationDeg).Image(stream);
+                else
+                    container.Image(stream);
+                break;
+            case WordTable t:
+                container.Table(tbl => RenderTableBody(tbl, t));
+                break;
+            case WordHyperlink h:
+                container.Hyperlink(h.Url).Text(h.Text);
+                break;
+        }
     }
 
     #endregion

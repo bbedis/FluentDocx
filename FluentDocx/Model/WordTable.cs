@@ -19,11 +19,8 @@ public sealed class WordTable : WordElement
         target.AddElement(t);
     }
 
-    /// <summary>The rows in this table, in order.</summary>
-    public IReadOnlyList<WordRow> Rows => _rows.AsReadOnly();
-
-    /// <summary>Internal row list for loader reconstruction (round-trip).</summary>
-    internal List<WordRow> RowsInternal => _rows;
+    /// <summary>The rows in this table, in order. Mutable — external code can Add/Remove rows.</summary>
+    public IList<WordRow> Rows => _rows;
 
     private readonly List<WordRow> _rows;
 
@@ -43,6 +40,13 @@ public sealed class WordTable : WordElement
     public WordTable()
     {
         _rows = new List<WordRow>();
+    }
+
+    /// <summary>Appends the given pre-built row and returns the table for chaining.</summary>
+    public void AddRow(WordRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        _rows.Add(row);
     }
 
     /// <summary>

@@ -7,21 +7,22 @@ namespace FluentDocx.Model;
 public sealed class WordRow
 {
     /// <summary>The cells in this row, in order.</summary>
-    public IReadOnlyList<WordCell> Cells { get; }
+    public IList<WordCell> Cells { get; }
 
     private readonly List<WordCell> _cells;
 
-    internal WordRow(IEnumerable<WordCell> cells)
+    /// <summary>Creates a row from the given cells and returns it for chaining.</summary>
+    public WordRow(IEnumerable<WordCell> cells)
     {
         _cells = cells.ToList();
-        Cells = _cells.AsReadOnly();
+        Cells = _cells;
     }
 
-    /// <summary>Parameterless ctor for loader round-trip reconstruction.</summary>
-    internal WordRow()
+    /// <summary>Parameterless constructor for loader round-trip reconstruction.</summary>
+    public WordRow()
     {
         _cells = new List<WordCell>();
-        Cells = _cells.AsReadOnly();
+        Cells = _cells;
     }
 
     /// <summary>Appends a cell with the given text and returns the row for chaining.</summary>

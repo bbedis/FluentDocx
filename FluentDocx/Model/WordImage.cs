@@ -35,14 +35,52 @@ public sealed class WordImage : WordElement
         return this;
     }
 
-    internal WordImage(byte[] data, string format, double? widthPt = null, double? heightPt = null, double rotationDeg = 0)
+    #region Constructors
+
+    /// <summary>Creates an image from a file path. Reads the file bytes and infers format from extension.</summary>
+    public WordImage(string path)
+    {
+        if (path is null) throw new ArgumentNullException(nameof(path));
+        Data = File.ReadAllBytes(path);
+        Format = Path.GetExtension(path).TrimStart('.').ToLowerInvariant() switch
+        {
+            "png"  => "png",
+            "jpg" or "jpeg" => "jpeg",
+            "gif"  => "gif",
+            "bmp"  => "bmp",
+            "webp" => "webp",
+            _      => "png",
+        };
+    }
+
+    /// <summary>Creates an image from a file path with uniform width/height in points.</summary>
+    public WordImage(string path, double sizePt) : this(path)
+    {
+        WidthPt = HeightPt = sizePt;
+    }
+
+    /// <summary>Creates an image from raw bytes without dimensions. Returns self for chaining.</summary>
+    public WordImage(byte[] data, string format)
     {
         if (data == null) throw new ArgumentNullException(nameof(data));
         if (data.Length == 0) throw new ArgumentException("Image data cannot be empty.", nameof(data));
-        Data  = data;
+        Data = data;
         Format = format ?? throw new ArgumentException("Format must be provided.", nameof(format));
-        WidthPt  = widthPt;
-        HeightPt = heightPt;
-        RotationDeg = rotationDeg;
     }
+
+    /// <summary>Creates an image from raw bytes with optional dimensions.</summary>
+    public WordImage(byte[] data, string format, double? widthPt, double? heightPt)
+    {
+        if (data == null) throw new ArgumentNullException(nameof(data));
+        if (data.Length == 0) throw new ArgumentException("Image data cannot be empty.", nameof(data));
+        Data = data;
+        Format = format ?? throw new ArgumentException("Format must be provided.", nameof(format));
+        WidthPt = widthPt;
+        HeightPt = heightPt;
+    }
+
+    internal WordImage(byte[] data, string format, double? widthPt, double? heightPt, double rotationDeg)
+        : this(data, format, widthPt, heightPt) => RotationDeg = rotationDeg;
+
+    #endregion
 }

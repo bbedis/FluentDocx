@@ -636,15 +636,27 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
     private static TableCell ToCell(WordCell cell, int maxColumns)
     {
-        var paragraph = new Paragraph();
-        
-        // Apply paragraph-level text color for shading-based cells.
-        bool needsParaColor = cell.ShadeColor is not null && cell.CellColor is not null;
-        paragraph.AppendChild(ToRun(cell.Text, cell.Bold, italic: false, fontSize: null, 
-            fontName: null, color: needsParaColor ? cell.CellColor : null));
-
         var tableCell = new TableCell();
-        tableCell.AppendChild(paragraph);
+
+        // Render nested elements if present (paragraphs, images, sub-tables, etc.)
+        if (cell.Elements.Count > 0)
+        {
+            foreach (var element in cell.Elements)
+            {
+                var content = ElementToCellContent(element);
+                if (content != null)
+                    tableCell.AppendChild(content);
+            }
+        }
+        else
+        {
+            // Legacy single-text mode.
+            var paragraph = new Paragraph();
+            bool needsParaColor = cell.ShadeColor is not null && cell.Color is not null;
+            paragraph.AppendChild(ToRun(cell.Text, cell.Bold, italic: false, fontSize: null,
+                fontName: null, color: needsParaColor ? cell.Color : null));
+            tableCell.AppendChild(paragraph);
+        }
 
         // Shading must be on the cell's tcPr, not on the paragraph.
         if (cell.ShadeColor is WordColor shadeColor)
@@ -685,6 +697,47 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         }
 
         return tableCell;
+    }
+
+    /// <summary>Converts a nested element into content suitable for a table cell.</summary>
+    private static OpenXmlElement? ElementToCellContent(WordElement element)
+    {
+        return element switch
+        {
+            WordParagraph p => ToCellParagraph(p),
+            WordImage img => ToCellImage(img),
+            WordTable t => ToTable(t),
+            WordHyperlink h => ToCellParagraph(new WordParagraph(h.Text) { StyleName = "Hyperlink" }),
+            _ => null
+        };
+    }
+
+    private static Paragraph ToCellParagraph(WordParagraph p)
+    {
+        var paragraph = new Paragraph();
+        foreach (var run in p.Runs)
+        {
+            var ooxmlRun = ToRun(run.Text, run.Bold, run.Italic, run.FontSize, run.FontName, run.Color);
+            paragraph.AppendChild(ooxmlRun);
+        }
+        // Apply paragraph spacing
+        if (p.SpacingBefore.HasValue || p.SpacingAfter.HasValue)
+        {
+            var pPr = new DocumentFormat.OpenXml.Wordprocessing.ParagraphProperties();
+            var spacing = new DocumentFormat.OpenXml.Wordprocessing.SpacingBetweenLines();
+            if (p.SpacingBefore.HasValue) spacing.BeforeLines = new Int32Value((int)(p.SpacingBefore.Value * 72));
+            if (p.SpacingAfter.HasValue) spacing.AfterLines = new Int32Value((int)(p.SpacingAfter.Value * 72));
+            pPr.AppendChild(spacing);
+            paragraph.PrependChild(pPr);
+        }
+        return paragraph;
+    }
+
+    private static Paragraph ToCellImage(WordImage img)
+    {
+        // Images in cells are handled via the document relationship system.
+        // For now, create a placeholder paragraph.
+        return new Paragraph(new Run(new Text("[Image]")));
     }
 
     #endregion
