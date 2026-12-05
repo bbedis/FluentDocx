@@ -1,5 +1,6 @@
 <Solution>
   <Project Path="FluentDocx.Abstractions/FluentDocx.Abstractions.csproj" />
+  <Project Path="FluentDocx.Commands/FluentDocx.Commands.csproj" />
   <Project Path="FluentDocx.CvStudio/FluentDocx.CvStudio.csproj" />
   <Project Path="FluentDocx.CvStudio.Tests/FluentDocx.CvStudio.Tests.csproj" />
   <Project Path="FluentDocx.Samples/FluentDocx.Samples.csproj" />
