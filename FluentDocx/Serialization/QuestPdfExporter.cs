@@ -147,6 +147,14 @@ public sealed class QuestPdfExporter : IPdfExporter, Abstractions.IPdfExporter
             var number = endnote.ReferenceNumber > 0 ? endnote.ReferenceNumber : ++_endnoteCounter;
             container!.Text($"{number}. {endnote.Text ?? string.Empty}");
         }
+
+        public void Visit(WordComment comment, IContainer? container)
+        {
+            // PDF has no margin annotation area, so the comment renders inline with
+            // its attribution — enough to keep the information, if not the chrome.
+            var author = string.IsNullOrWhiteSpace(comment.Author) ? null : $" — {comment.Author}";
+            container!.Text($"[comment{author}] {comment.Text ?? string.Empty}");
+        }
     }
 
     #endregion

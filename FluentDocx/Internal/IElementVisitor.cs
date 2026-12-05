@@ -18,4 +18,5 @@ internal interface IElementVisitor
     void Visit(WordBookmark bookmark, IContainer? container);
     void Visit(WordFootnote footnote, IContainer? container);
     void Visit(WordEndnote endnote, IContainer? container);
+    void Visit(WordComment comment, IContainer? container);
 }

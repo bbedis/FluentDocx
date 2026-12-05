@@ -462,6 +462,32 @@ public sealed class WordDocument : IDisposable
         return this;
     }
 
+    /// <summary>
+    /// Adds a comment anchored at this position in the document. Ids are assigned
+    /// sequentially unless one is set explicitly.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="text"/> is <see langword="null"/>.</exception>
+    public WordDocument AddComment(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        _elements.Add(new WordComment(text));
+        return this;
+    }
+
+    /// <summary>
+    /// Adds a comment configured by <paramref name="configure"/> — author, initials
+    /// and date among the settable properties.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="configure"/> is <see langword="null"/>.</exception>
+    public WordDocument AddComment(Action<WordComment> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        var comment = new WordComment();
+        configure(comment);
+        _elements.Add(comment);
+        return this;
+    }
+
     #endregion
 
     #region Styles and properties (accessors)

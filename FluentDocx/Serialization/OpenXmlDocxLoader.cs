@@ -42,6 +42,9 @@ public sealed class OpenXmlDocxLoader : IDocxLoader, Abstractions.IDocxLoader
         // in the body can be turned back into a model element.
         var notes = ExtractNoteTexts(doc);
 
+        // Same for comments, which live in their own part.
+        var comments = ExtractComments(doc);
+
         foreach (Paragraph paragraph in mainPart.Document.Body.Elements<Paragraph>())
         {
             try
@@ -51,7 +54,7 @@ public sealed class OpenXmlDocxLoader : IDocxLoader, Abstractions.IDocxLoader
                 else if (IsListParagraph(paragraph, numberedNumIds))
                     ExtractListParagraph(target, paragraph, isNumbered: true);
                 else
-                    ExtractParagraph(target, paragraph, notes);
+                    ExtractParagraph(target, paragraph, notes, comments);
             }
             catch { /* Best-effort: skip failing elements. */ }
         }
@@ -238,7 +241,69 @@ public sealed class OpenXmlDocxLoader : IDocxLoader, Abstractions.IDocxLoader
 
     #endregion
 
-    private static void ExtractParagraph(WordDocument target, Paragraph paragraph, NoteTexts notes)
+    #region Comments
+
+    /// <summary>
+    /// The parts of a comment that the comments part carries, decoupled from the
+    /// model element so each reference can build its own instance.
+    /// </summary>
+    /// <param name="Text">Comment body.</param>
+    /// <param name="Author">Attributed author.</param>
+    /// <param name="Initials">Author initials.</param>
+    /// <param name="Date">Creation date.</param>
+    private sealed record CommentData(string Text, string Author, string? Initials, DateTime? Date);
+
+    /// <summary>
+    /// Reads the comments part into an id → comment map. Comment ids are strings in
+    /// OOXML but <see cref="int"/> in the model, so non-numeric ids are skipped.
+    /// </summary>
+    private static IReadOnlyDictionary<int, CommentData> ExtractComments(WordprocessingDocument doc)
+    {
+        var comments = new Dictionary<int, CommentData>();
+
+        foreach (var comment in doc.MainDocumentPart?.WordprocessingCommentsPart?.Comments?.Elements<Comment>() ?? [])
+        {
+            if (!int.TryParse(comment.Id?.Value, System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture, out var id))
+                continue;
+
+            comments[id] = new CommentData(
+                comment.InnerText,
+                comment.Author?.Value ?? string.Empty,
+                comment.Initials?.Value,
+                comment.Date?.Value);
+        }
+
+        return comments;
+    }
+
+    /// <summary>
+    /// Appends a model comment for every <c>w:commentReference</c> in
+    /// <paramref name="paragraph"/> whose id resolves in the comments part. A fresh
+    /// element is built per reference so two references never share one instance.
+    /// </summary>
+    private static void ExtractCommentReferences(WordDocument target, Paragraph paragraph, IReadOnlyDictionary<int, CommentData> comments)
+    {
+        if (comments.Count == 0)
+            return;
+
+        foreach (var run in paragraph.Elements<Run>())
+            foreach (var reference in run.Elements<CommentReference>())
+                if (int.TryParse(reference.Id?.Value, System.Globalization.NumberStyles.Integer,
+                        System.Globalization.CultureInfo.InvariantCulture, out var id) &&
+                    comments.TryGetValue(id, out var data))
+                    target.AddElement(new WordComment(data.Text)
+                    {
+                        Author = data.Author,
+                        Initials = data.Initials,
+                        Date = data.Date,
+                        CommentId = id,
+                    });
+    }
+
+    #endregion
+
+    private static void ExtractParagraph(WordDocument target, Paragraph paragraph, NoteTexts notes, IReadOnlyDictionary<int, CommentData> comments)
     {
         var pPr = paragraph.ParagraphProperties;
 
@@ -318,6 +383,7 @@ public sealed class OpenXmlDocxLoader : IDocxLoader, Abstractions.IDocxLoader
 
         target.AddElement(wordParagraph);
         ExtractNoteReferences(target, paragraph, notes);
+        ExtractCommentReferences(target, paragraph, comments);
     }
 
     #endregion

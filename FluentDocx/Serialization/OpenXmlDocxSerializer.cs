@@ -220,6 +220,9 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer, Abstractions.IDocxS
         // that lifecycle is delegated rather than inlined here.
         private readonly NotesPartWriter _notes = new();
 
+        // Comments live in a third auxiliary part with their own id space.
+        private readonly CommentPartWriter _comments = new();
+
         public BodyVisitor(
             MainDocumentPart main,
             Body body,
@@ -310,6 +313,15 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer, Abstractions.IDocxS
             var id = _notes.NextEndnoteId(endnote.ReferenceNumber);
             _notes.Endnotes(_main).AppendChild(NotesElementFactory.CreateEndnote(id, endnote.Text));
             _body.AppendChild(NotesElementFactory.CreateEndnoteReferenceParagraph(id));
+        }
+
+        public void Visit(WordComment comment, IContainer? _)
+        {
+            // §17.13.1: the comment body lives in the comments part; the body carries
+            // an anchored range (start / end / reference) sharing the same w:id.
+            var id = _comments.NextCommentId(comment.CommentId);
+            _comments.Comments(_main).AppendChild(CommentElementFactory.CreateComment(id, comment));
+            _body.AppendChild(CommentElementFactory.CreateCommentRangeParagraph(id));
         }
 
         private static string GetFieldCode(WordField field)
