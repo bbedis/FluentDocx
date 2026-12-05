@@ -216,6 +216,10 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer, Abstractions.IDocxS
         // Monotonic counter so every bookmark region in the document gets a unique w:id.
         private int _bookmarkIdCounter;
 
+        // Notes (footnotes/endnotes) need their own package parts and id space, so
+        // that lifecycle is delegated rather than inlined here.
+        private readonly NotesPartWriter _notes = new();
+
         public BodyVisitor(
             MainDocumentPart main,
             Body body,
@@ -288,6 +292,24 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer, Abstractions.IDocxS
             para.AppendChild(new Run(new Text(bookmark.Text ?? string.Empty) { Space = SpaceProcessingModeValues.Preserve }));
             para.AppendChild(new BookmarkEnd { Id = id });
             _body.AppendChild(para);
+        }
+
+        public void Visit(WordFootnote footnote, IContainer? _)
+        {
+            // ISO/IEC 29500-1 §17.4.2: the reference mark lives inline in the body as
+            // a superscripted w:footnoteReference; the note text lives in the footnotes
+            // part, keyed by the same id.
+            var id = _notes.NextFootnoteId(footnote.ReferenceNumber);
+            _notes.Footnotes(_main).AppendChild(NotesElementFactory.CreateFootnote(id, footnote.Text));
+            _body.AppendChild(NotesElementFactory.CreateFootnoteReferenceParagraph(id));
+        }
+
+        public void Visit(WordEndnote endnote, IContainer? _)
+        {
+            // §17.11.2 — identical shape, stored in the endnotes part.
+            var id = _notes.NextEndnoteId(endnote.ReferenceNumber);
+            _notes.Endnotes(_main).AppendChild(NotesElementFactory.CreateEndnote(id, endnote.Text));
+            _body.AppendChild(NotesElementFactory.CreateEndnoteReferenceParagraph(id));
         }
 
         private static string GetFieldCode(WordField field)

@@ -14,7 +14,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="**\*.cs" />
+    <!-- Default items are off, so the glob below must exclude the build output
+         itself: **\*.cs would otherwise pull in obj/**/*.AssemblyInfo.cs and
+         collide with the SDK-generated attributes on a multi-target build. -->
+    <Compile Include="**\*.cs" Exclude="obj\**\*.cs;bin\**\*.cs" />
   </ItemGroup>
 
 </Project>

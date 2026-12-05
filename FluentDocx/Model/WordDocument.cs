@@ -436,6 +436,34 @@ public sealed class WordDocument : IDisposable
 
     #endregion
 
+    #region Footnotes and endnotes
+
+    /// <summary>
+    /// Adds a footnote: a superscript reference mark inline in the body whose text is
+    /// rendered at the bottom of the page. Numbers are assigned sequentially.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="text"/> is <see langword="null"/>.</exception>
+    public WordDocument AddFootnote(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        _elements.Add(new WordFootnote(text));
+        return this;
+    }
+
+    /// <summary>
+    /// Adds an endnote: like a footnote, but its text is rendered at the end of the
+    /// document. Numbers are assigned sequentially.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="text"/> is <see langword="null"/>.</exception>
+    public WordDocument AddEndnote(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        _elements.Add(new WordEndnote(text));
+        return this;
+    }
+
+    #endregion
+
     #region Styles and properties (accessors)
 
     /// <summary>The registered styles, exposed for serializers.</summary>

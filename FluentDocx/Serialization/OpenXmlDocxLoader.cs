@@ -38,6 +38,10 @@ public sealed class OpenXmlDocxLoader : IDocxLoader, Abstractions.IDocxLoader
         // Extract numbering definitions to detect bullet/numbered paragraphs.
         var (bulletNumIds, numberedNumIds) = ExtractNumberingInfo(doc);
 
+        // Resolve note text once per load so a w:footnoteReference / w:endnoteReference
+        // in the body can be turned back into a model element.
+        var notes = ExtractNoteTexts(doc);
+
         foreach (Paragraph paragraph in mainPart.Document.Body.Elements<Paragraph>())
         {
             try
@@ -47,7 +51,7 @@ public sealed class OpenXmlDocxLoader : IDocxLoader, Abstractions.IDocxLoader
                 else if (IsListParagraph(paragraph, numberedNumIds))
                     ExtractListParagraph(target, paragraph, isNumbered: true);
                 else
-                    ExtractParagraph(target, paragraph);
+                    ExtractParagraph(target, paragraph, notes);
             }
             catch { /* Best-effort: skip failing elements. */ }
         }
@@ -166,7 +170,75 @@ public sealed class OpenXmlDocxLoader : IDocxLoader, Abstractions.IDocxLoader
         target.AddElement(new WordListItem(textBuilder.ToString(), isNumbered));
     }
 
-    private static void ExtractParagraph(WordDocument target, Paragraph paragraph)
+    #region Notes (footnotes / endnotes)
+
+    /// <summary>
+    /// Note text keyed by reference id, resolved once per load.
+    /// </summary>
+    /// <param name="Footnotes">Footnote id → text.</param>
+    /// <param name="Endnotes">Endnote id → text.</param>
+    private sealed record NoteTexts(
+        IReadOnlyDictionary<int, string> Footnotes,
+        IReadOnlyDictionary<int, string> Endnotes)
+    {
+        /// <summary>An empty pair, used when the document has no notes parts.</summary>
+        public static NoteTexts Empty { get; } =
+            new(new Dictionary<int, string>(), new Dictionary<int, string>());
+    }
+
+    /// <summary>
+    /// Reads the footnotes and endnotes parts into id → text maps, skipping the two
+    /// entries Word reserves for its separators (which carry a <c>w:type</c>).
+    /// </summary>
+    /// <remarks>
+    /// Note ids are modelled as <see cref="int"/> in the document model, so ids outside
+    /// that range are skipped rather than truncated.
+    /// </remarks>
+    private static NoteTexts ExtractNoteTexts(WordprocessingDocument doc)
+    {
+        var footnotes = new Dictionary<int, string>();
+        var endnotes = new Dictionary<int, string>();
+
+        foreach (var footnote in doc.MainDocumentPart?.FootnotesPart?.Footnotes?.Elements<Footnote>() ?? [])
+            if (footnote.Type is null && ToNoteId(footnote.Id) is int footnoteId)
+                footnotes[footnoteId] = footnote.InnerText;
+
+        foreach (var endnote in doc.MainDocumentPart?.EndnotesPart?.Endnotes?.Elements<Endnote>() ?? [])
+            if (endnote.Type is null && ToNoteId(endnote.Id) is int endnoteId)
+                endnotes[endnoteId] = endnote.InnerText;
+
+        return footnotes.Count == 0 && endnotes.Count == 0
+            ? NoteTexts.Empty
+            : new NoteTexts(footnotes, endnotes);
+    }
+
+    /// <summary>Narrows an OOXML note id (<see cref="long"/>?) to the model's <see cref="int"/>.</summary>
+    private static int? ToNoteId(IntegerValue? id)
+        => id?.Value is long value and >= int.MinValue and <= int.MaxValue ? (int)value : null;
+
+    /// <summary>
+    /// Appends a model element for every note referenced by <paramref name="paragraph"/>,
+    /// preserving the original reference number so a re-save keeps the same ids.
+    /// </summary>
+    private static void ExtractNoteReferences(WordDocument target, Paragraph paragraph, NoteTexts notes)
+    {
+        foreach (var run in paragraph.Elements<Run>())
+        {
+            foreach (var reference in run.Elements<FootnoteReference>())
+                if (ToNoteId(reference.Id) is int footnoteId &&
+                    notes.Footnotes.TryGetValue(footnoteId, out var footnoteText))
+                    target.AddElement(new WordFootnote(footnoteText) { ReferenceNumber = footnoteId });
+
+            foreach (var reference in run.Elements<EndnoteReference>())
+                if (ToNoteId(reference.Id) is int endnoteId &&
+                    notes.Endnotes.TryGetValue(endnoteId, out var endnoteText))
+                    target.AddElement(new WordEndnote(endnoteText) { ReferenceNumber = endnoteId });
+        }
+    }
+
+    #endregion
+
+    private static void ExtractParagraph(WordDocument target, Paragraph paragraph, NoteTexts notes)
     {
         var pPr = paragraph.ParagraphProperties;
 
@@ -245,6 +317,7 @@ public sealed class OpenXmlDocxLoader : IDocxLoader, Abstractions.IDocxLoader
         wordParagraph.SpacingAfter = spacingAfter;
 
         target.AddElement(wordParagraph);
+        ExtractNoteReferences(target, paragraph, notes);
     }
 
     #endregion

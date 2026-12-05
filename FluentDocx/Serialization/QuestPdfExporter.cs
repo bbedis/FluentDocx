@@ -99,6 +99,10 @@ public sealed class QuestPdfExporter : IPdfExporter, Abstractions.IPdfExporter
     /// </summary>
     private sealed class BodyVisitor : IElementVisitor
     {
+        // Auto-numbering for notes without an explicit ReferenceNumber.
+        private int _footnoteCounter;
+        private int _endnoteCounter;
+
         public void Visit(WordParagraph paragraph, IContainer? container)
             => RenderParagraph(container!, paragraph);
 
@@ -130,6 +134,19 @@ public sealed class QuestPdfExporter : IPdfExporter, Abstractions.IPdfExporter
 
         public void Visit(WordBookmark bookmark, IContainer? container)
             => container!.Text(bookmark.Text ?? string.Empty);
+
+        public void Visit(WordFootnote footnote, IContainer? container)
+        {
+            // PDF has no page-bottom note area — render the marker and text inline.
+            var number = footnote.ReferenceNumber > 0 ? footnote.ReferenceNumber : ++_footnoteCounter;
+            container!.Text($"{number}. {footnote.Text ?? string.Empty}");
+        }
+
+        public void Visit(WordEndnote endnote, IContainer? container)
+        {
+            var number = endnote.ReferenceNumber > 0 ? endnote.ReferenceNumber : ++_endnoteCounter;
+            container!.Text($"{number}. {endnote.Text ?? string.Empty}");
+        }
     }
 
     #endregion
