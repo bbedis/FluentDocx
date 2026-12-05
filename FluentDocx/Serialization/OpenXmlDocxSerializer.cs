@@ -439,12 +439,6 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer, Abstractions.IDocxS
     {
         var sectionProperties = new SectionProperties();
 
-        // Page size — default: 8.5x11in Portrait. Landscape: swap W/H.
-        var orientationAttr = orientation == WordPageOrientation.Landscape
-            ? " w:w=\"15840\" w:h=\"12240\""
-            : " w:w=\"12240\" w:h=\"15840\"";
-        sectionProperties.InnerXml += $"<w:pageSize{orientationAttr} />";
-
         // Schema order (CT_SectPr): headerReference, footerReference, then type (SectionType).
         // OpenXml 3.x: reference ids and types are plain strings (the 2.x enums are gone).
         if (headerId is not null)
@@ -469,6 +463,17 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer, Abstractions.IDocxS
         {
             sectionProperties.AppendChild(new SectionType { Val = SectionMarkValues.NextPage });
         }
+
+        // Page size — default: 8.5x11in Portrait. Landscape: swap W/H and say so,
+        // because w:orient is what Word reads. w:pgSz follows the references and
+        // the section type in CT_SectPr, so it is appended last.
+        var landscape = orientation == WordPageOrientation.Landscape;
+        sectionProperties.AppendChild(new PageSize
+        {
+            Width = landscape ? (uint)15840 : (uint)12240,
+            Height = landscape ? (uint)12240 : (uint)15840,
+            Orient = landscape ? PageOrientationValues.Landscape : null,
+        });
 
         return sectionProperties;
     }
@@ -651,13 +656,15 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer, Abstractions.IDocxS
 
         // --- Build table ---
         var ooxmlTable = new Table();
-        // Use widthGrid if available, else the default tableGrid.
-        ooxmlTable.AppendChild(widthGrid ?? tableGrid);
 
+        // CT_Tbl order is tblPr, then tblGrid, then the rows. The grid used to be
+        // appended first, which is a schema violation.
         var tblProps = new DocumentFormat.OpenXml.Wordprocessing.TableProperties();
         tblProps.AppendChild(tblBorders);
-        // widthGrid already appended above as the table's grid — no need to re-add.
         ooxmlTable.AppendChild(tblProps);
+
+        // Use widthGrid if available, else the default tableGrid.
+        ooxmlTable.AppendChild(widthGrid ?? tableGrid);
 
         // --- Rows ---
         var hasHeader = table.HasRepeatHeader;
