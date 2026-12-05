@@ -15,4 +15,9 @@
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- Test assembly constructs DocValidationResult (internal ctor) for unit tests. -->
+    <InternalsVisibleTo Include="FluentDocx.Tests" />
+  </ItemGroup>
+
 </Project>

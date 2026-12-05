@@ -27,7 +27,7 @@ public sealed class DocResult<T>
     public static DocResult<T> Success(T value) => new(value, null);
 
     /// <summary>Creates a failed result.</summary>
-    public static DocResult<T> Failure(string error) => default!;
+    public static DocResult<T> Failure(string error) => new(default!, error);
 
     /// <summary>Implicit conversion from a success value.</summary>
     public static implicit operator DocResult<T>(T value) => Success(value);

@@ -261,11 +261,17 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer, Abstractions.IDocxS
 
         public void Visit(WordField field, IContainer? _)
         {
-            _body.AppendChild(new Run(new FieldChar { FieldCharType = FieldCharValues.Begin }));
-            _body.AppendChild(new Run(new FieldCode { Text = GetFieldCode(field) }));
-            _body.AppendChild(new Run(new FieldChar { FieldCharType = FieldCharValues.Separate }));
-            _body.AppendChild(new Run(new Text(field.DisplayResult ?? string.Empty) { Space = SpaceProcessingModeValues.Preserve }));
-            _body.AppendChild(new Run(new FieldChar { FieldCharType = FieldCharValues.End }));
+            // A field is run content (ISO/IEC 29500-1 §17.16.54) — runs must live
+            // inside a paragraph, never directly under the body. Emit the canonical
+            // begin / code / separate / result / end sequence in one paragraph,
+            // matching what the header/footer path (AppendField) produces.
+            var para = new Paragraph();
+            para.AppendChild(new Run(new FieldChar { FieldCharType = FieldCharValues.Begin }));
+            para.AppendChild(new Run(new FieldCode { Text = GetFieldCode(field) }));
+            para.AppendChild(new Run(new FieldChar { FieldCharType = FieldCharValues.Separate }));
+            para.AppendChild(new Run(new Text(field.DisplayResult ?? string.Empty) { Space = SpaceProcessingModeValues.Preserve }));
+            para.AppendChild(new Run(new FieldChar { FieldCharType = FieldCharValues.End }));
+            _body.AppendChild(para);
         }
 
         private static string GetFieldCode(WordField field)

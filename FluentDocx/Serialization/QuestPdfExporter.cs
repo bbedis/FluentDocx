@@ -354,13 +354,6 @@ public sealed class QuestPdfExporter : IPdfExporter, Abstractions.IPdfExporter
             .BorderRight(thickness);
     }
 
-    private static Color? CellBackground(WordCell? cell)
-    {
-        if (cell is null || cell.ShadeColor is null) return null;
-        var c = cell.ShadeColor;
-        return Color.FromRGB(c.R, c.G, c.B);
-    }
-
     private static void RenderNestedInCell(IContainer container, WordElement element)
     {
         switch (element)
