@@ -318,6 +318,39 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             _body.AppendChild(CommentElementFactory.CreateCommentRangeParagraph(id));
         }
 
+        public void Visit(WordContentControl control, IRenderTarget? _)
+        {
+            // §17.5: w:sdt is a block-level sibling of w:p, carrying w:sdtPr (its
+            // properties) followed by w:sdtContent (its content).
+            var properties = new SdtProperties();
+            properties.AppendChild(new Tag { Val = control.Tag });
+            if (control.Alias is not null)
+                properties.AppendChild(new SdtAlias { Val = control.Alias });
+
+            var content = new SdtContentBlock();
+            content.AppendChild(new Paragraph(new Run(new Text(control.Text)
+                { Space = SpaceProcessingModeValues.Preserve })));
+
+            _body.AppendChild(new SdtBlock { SdtProperties = properties, SdtContentBlock = content });
+        }
+
+        public void Visit(WordTableOfContents toc, IRenderTarget? _)
+        {
+            // The same begin / code / separate / result / end sequence a WordField emits,
+            // with a TOC instruction. Word replaces the result when it updates the field.
+            var para = new Paragraph();
+            para.AppendChild(new Run(new FieldChar { FieldCharType = FieldCharValues.Begin }));
+            para.AppendChild(new Run(new FieldCode { Text = $"TOC \\o \"1-{toc.MaxLevel}\" \\h \\z \\u" }));
+            para.AppendChild(new Run(new FieldChar { FieldCharType = FieldCharValues.Separate }));
+            para.AppendChild(new Run(new Text(toc.Placeholder ?? DefaultTableOfContentsPlaceholder)
+                { Space = SpaceProcessingModeValues.Preserve }));
+            para.AppendChild(new Run(new FieldChar { FieldCharType = FieldCharValues.End }));
+            _body.AppendChild(para);
+        }
+
+        private const string DefaultTableOfContentsPlaceholder =
+            "Table of contents — update this field in Word to build the entries.";
+
         private static string GetFieldCode(WordField field)
         {
             return field.Kind switch

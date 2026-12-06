@@ -47,6 +47,8 @@ Two things FluentDocx is *not*:
 | **Fields** | `WordField` with a 27-member `WordFieldKind`; emitted as a canonical begin/code/separate/result/end run sequence |
 | **Bookmarks** | `WordBookmark`, serialized as `bookmarkStart` / `bookmarkEnd` sharing an id |
 | **Notes & comments** | `WordFootnote`, `WordEndnote`, `WordComment`, each with its own OOXML part |
+| **Content controls** | `WordContentControl` — a `w:sdt` with a tag, an optional alias and text |
+| **Table of contents** | `WordTableOfContents` — a `TOC` field with a configurable heading-level range; Word builds the entries |
 | **Template replacement** | `Replace("{{key}}", value)` — scalar token replacement across fragmented runs |
 | **Batch merge** | `Merge<T>(records, fill, …)` and `MergeAsync<T>` |
 | **Multi-document merge** | `WordDocument.Merge(paths…)`, `MergeAsync` |
@@ -55,9 +57,11 @@ Two things FluentDocx is *not*:
 | **Save** | `Save()`, `SaveAs(path)`, `SavePdf(path)` and async variants, routed by extension |
 | **Output** | `.docx` and `.pdf` |
 
-**Test state:** 559 tests pass (536 core + 23 CvStudio), 0 failures. Line coverage 99.61% (`FluentDocx`), 89.40% branch. Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2, nothing else. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
+**Test state:** 573 tests pass (550 core + 23 CvStudio), 0 failures. Line coverage 99.61% (`FluentDocx`), 89.41% branch. Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2, nothing else. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
 
 **Layout** (v7 §A.2, §B.2): `Model/` holds the elements and `DocumentModel`, the content owner; `Serialization/` holds the writers, the loader, the redactors and `DocumentOutput`, which routes a path to a writer; `Template/` holds `TokenReplacer` and `BatchRenderer`. `WordDocument` is the fluent builder over all of them and owns no state of its own beyond the model it accumulates into.
+
+**DOM completion (v7 §C.1) landed two of its three items.** `WordContentControl` and `WordTableOfContents` are new element types, reachable through `AddElements([...])` and emitted by both serializers. The third — legacy form fields (`w:ffData`) — was **not** built: content controls are the ECMA-376 standard for fillable regions, and a second, deprecated path to the same capability would double the DOM surface for one job. Revisit if a consumer needs the compatibility path. Note also that `WordContentControl` models the *plain-text* control only; the typed variants (checkbox, drop-down, picture, date) each need their own property element and are additive when a consumer asks.
 
 ### 3.2 CV Studio — `FluentDocx.CvStudio`
 

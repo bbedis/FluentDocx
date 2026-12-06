@@ -164,6 +164,21 @@ public sealed class QuestPdfExporter : IPdfExporter
             var author = string.IsNullOrWhiteSpace(comment.Author) ? null : $" — {comment.Author}";
             Container(target).Text($"[comment{author}] {comment.Text ?? string.Empty}");
         }
+
+        public void Visit(WordContentControl control, IRenderTarget? target)
+        {
+            // PDF has no fillable-region chrome either; the tag and alias are kept as
+            // an inline marker so the content is still identifiable.
+            var label = string.IsNullOrWhiteSpace(control.Alias) ? control.Tag : $"{control.Tag} — {control.Alias}";
+            Container(target).Text($"[{label}] {control.Text}");
+        }
+
+        public void Visit(WordTableOfContents toc, IRenderTarget? target)
+        {
+            // The entries are a Word field result; without a page-layout engine there is
+            // nothing to compute here, so the placeholder is what the reader gets.
+            Container(target).Text(toc.Placeholder ?? "Table of contents.");
+        }
     }
 
     #endregion

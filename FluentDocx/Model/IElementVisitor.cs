@@ -22,4 +22,6 @@ internal interface IElementVisitor
     void Visit(WordFootnote footnote, IRenderTarget? target);
     void Visit(WordEndnote endnote, IRenderTarget? target);
     void Visit(WordComment comment, IRenderTarget? target);
+    void Visit(WordContentControl contentControl, IRenderTarget? target);
+    void Visit(WordTableOfContents toc, IRenderTarget? target);
 }
