@@ -1,7 +1,6 @@
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
-using FluentDocx.Internal;
 using FluentDocx.Model;
 using QuestPDF.Infrastructure;
 
