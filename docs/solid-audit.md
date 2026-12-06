@@ -10,12 +10,12 @@ both are deleted. Every figure below was measured on the current tree, not carri
 
 ## Verification baseline
 
-Measured 2026-12-06, after Phases A, B.1, B.2 and B.3 of the v7 plan (`docs/superpowers/plans/2026-12-06-fluentdocx-v7-plan.md`).
+Measured 2026-12-06, after all of Phase B of the v7 plan (`docs/superpowers/plans/2026-12-06-fluentdocx-v7-plan.md`).
 
 | Check | Result |
 |---|---|
 | `dotnet build` | 0 errors, net8/9/10 |
-| `dotnet test` | **556 passing** — 533 `FluentDocx.Tests` + 23 `FluentDocx.CvStudio.Tests`, 0 failures |
+| `dotnet test` | **559 passing** — 536 `FluentDocx.Tests` + 23 `FluentDocx.CvStudio.Tests`, 0 failures |
 | Coverage, `FluentDocx` | **99.60% line**, 89.40% branch |
 | Coverage, `FluentDocx.CvStudio` | **33.22% line**, 23.71% branch — ⚠ below the ≥95% gate; pre-existing, see §Open |
 | Solution | **5 projects** — `FluentDocx`, `.Tests`, `.CvStudio`, `.CvStudio.Tests`, `.Samples` |
@@ -173,3 +173,11 @@ neither consequence of that remains:
 Phase B is complete. What it bought: the engine has no process-global state, no class owns more
 than one responsibility, and `Model/` references no serialization library — so it can be dropped
 into another application without dragging either along.
+
+**B.4 proved it.** `FluentDocx.Samples` now exercises the whole public surface — every
+`WordDocument` method, every public element type, all four `EngineOptions` strategies and the four
+serialization interfaces — while referencing `FluentDocx` and nothing else, with no
+`InternalsVisibleTo`. `FluentDocx.Tests/PublicBoundaryTests.cs` covers what Samples cannot: it
+reflects over the exported surface and asserts that no public member exposes a QuestPDF, Open XML,
+PdfPig or SkiaSharp type, and that `InternalsVisibleTo` names `FluentDocx.Tests` and no one else.
+Samples only proves the members it happens to call; the reflection test covers the rest.

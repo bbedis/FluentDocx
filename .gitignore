@@ -10,6 +10,7 @@ obj/
 ## Sample output artifacts
 *.docx
 *.pdf
+samples-output/
 
 ## Test output / coverage reports
 **/TestResults/

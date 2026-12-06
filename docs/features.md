@@ -55,7 +55,7 @@ Two things FluentDocx is *not*:
 | **Save** | `Save()`, `SaveAs(path)`, `SavePdf(path)` and async variants, routed by extension |
 | **Output** | `.docx` and `.pdf` |
 
-**Test state:** 556 tests pass (533 core + 23 CvStudio), 0 failures. Line coverage 99.60% (`FluentDocx`), 89.40% branch. Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2, nothing else. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
+**Test state:** 559 tests pass (536 core + 23 CvStudio), 0 failures. Line coverage 99.61% (`FluentDocx`), 89.40% branch. Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2, nothing else. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
 
 **Layout** (v7 §A.2, §B.2): `Model/` holds the elements and `DocumentModel`, the content owner; `Serialization/` holds the writers, the loader, the redactors and `DocumentOutput`, which routes a path to a writer; `Template/` holds `TokenReplacer` and `BatchRenderer`. `WordDocument` is the fluent builder over all of them and owns no state of its own beyond the model it accumulates into.
 
@@ -79,7 +79,7 @@ A genuinely separate product with its own domain model: `CvTemplateEngine.Render
 | `FluentDocx.Tests` | **Live.** 501 tests |
 | `FluentDocx.CvStudio` | **Live.** Separate product |
 | `FluentDocx.CvStudio.Tests` | **Live.** 23 tests |
-| `FluentDocx.Samples` | **Live.** Proves the public API works from another assembly without `InternalsVisibleTo` |
+| `FluentDocx.Samples` | **Live.** Exercises the whole public surface from another assembly, with no `InternalsVisibleTo` — the portability proof. Artifacts land in `samples-output/` |
 
 Deleted, each verified dead before removal:
 
