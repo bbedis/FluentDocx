@@ -144,10 +144,11 @@ Ordered by what the library is *for*. Full detail in `docs/superpowers/plans/`.
 2. **Template engine** — ✅ done. Loops and conditionals (§D.2), content controls round-tripping through `Load` (§D.3) and schema extraction (§D.4).
 3. **DOM completion** — ✅ mostly done (§C.1): table of contents and content controls landed; legacy form fields were declined — see the note under §3.1.
 4. **Document operations** — ✅ mostly done. Split, compare and tracked changes are built; merge moved into `Operations/`. Redaction's strategies stay in `Serialization/` — see the note under §3.1.
-5. **Conversion** — DOCX → HTML, DOCX → Markdown (no new dependency), then PDF → DOCX via `PdfPig`.
-6. **Signatures** — via `System.Security.Cryptography.Pkcs`.
-7. **DOCX → image** — last. Via `SkiaSharp`.
-8. **Quality** — integration tests, benchmarks.
+5. **CV template fidelity** — next (§D2), inserted before signatures at the product owner's request. Per-side borders and a rule primitive, a CvStudio layout for the supplied "Benjamin Leroy" template, and bundling a font. Absolute positioning is recorded as declined (§D2.4): the second supplied template is 40 absolutely-positioned shapes with text boxes, which this engine cannot express.
+6. **Conversion** — DOCX → HTML, DOCX → Markdown (no new dependency), then PDF → DOCX via `PdfPig`.
+7. **Signatures** — via `System.Security.Cryptography.Pkcs`.
+8. **DOCX → image** — last. Via `SkiaSharp`.
+9. **Quality** — integration tests, benchmarks.
 
 ### Explicitly out of scope
 
@@ -158,5 +159,6 @@ Ordered by what the library is *for*. Full detail in `docs/superpowers/plans/`.
 | OLE objects, ActiveX, VBA projects | High-risk binary manipulation; nothing in the repo needs them |
 | SmartArt | Not model-editable even in Aspose.Words |
 | AI features (grammar, summarize, translate) | Cloud-based in every implementation; requires a provider API key |
+| Absolute positioning, text boxes, vector shapes | Not a layout engine. The supplied "Alexandre Richard" template is 40 absolutely-positioned shapes with text boxes — see §D2.4 of the v7 plan |
 
 Absence here is a decision, not an oversight.

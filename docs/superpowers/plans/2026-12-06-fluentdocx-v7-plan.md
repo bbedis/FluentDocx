@@ -271,6 +271,133 @@ Inspect a template and report the tokens, loops and conditionals it contains, so
 
 ---
 
+## Phase D2 — CV template fidelity
+
+*Inserted 2026-12-06, between D and E, at the product owner's request. It is numbered D2
+rather than E so that the existing E–H references in `docs/solid-audit.md` and
+`docs/features.md` stay valid.*
+
+Two `.docx` files were supplied as targets. They are **not alike**, and the difference
+decides how much of each is reachable — so this phase is split accordingly rather than
+treating "build my CV" as one task.
+
+### The two targets, as parsed
+
+| | `Design sans titre.docx` — "Benjamin Leroy" | `CV A4 Minimaliste Professionnel Ressources Humaines Noir et Blanc` — `.docx` + `.pdf`, "Alexandre Richard" |
+|---|---|---|
+| Body structure | 1 name paragraph, **1 table** (2 columns, 5 rows, one `gridSpan="2"` cell), then 22 flow paragraphs | **1 paragraph holding 1 anchored DrawingML group with 40 absolutely-positioned shapes**, each carrying its own text box. **Zero tables** |
+| Font | Calibri | Raleway, **two weights** (the PDF embeds two subsets) |
+| Sizes | 26 / 15 / 11 / 10 pt | 30 / 25 / 13 / 10 / 9 pt |
+| Colour | none specified — default black | `262626`, one colour throughout |
+| Dividers | table borders: top/bottom `single`, left/right `nil` | none |
+| Letter tracking | **space-separated letters** in one bold run — `'B E N J A M I N  LEROY'` | none applied — no `w:spacing w:val`, no `Tc`, no `Tz` |
+| Distinctive feature | full-width sections between two-column rows | a **timeline**: dots and connecting lines drawn as vector paths |
+
+Both are authored by the product owner and carry the same keyword token, so both are
+exports from the same design tool. Neither is a hand-authored OOXML document, which is
+why one is structured and the other is not.
+
+**A correction worth recording.** An earlier reading of this work held that letter-spacing
+was the prerequisite for both. It is not: the Benjamin Leroy template achieves its tracking
+by storing space-separated letters in a single run, and the Alexandre Richard template
+applies no character spacing at all. What the former needs is the technique CvStudio
+*already* uses (`ReferenceTemplateLayout` joins the title's characters with spaces); what
+the latter needs is a typeface.
+
+### What is already in place
+
+Verified against the code, not assumed:
+
+- `WordTable.ColumnWidths`, `WordTable.Borders`, `WordTable.RepeatHeader` — table geometry.
+- `WordCell.Elements` — a cell holds nested paragraphs, images and tables.
+- `WordCell.ColSpan` — emitted as `w:gridSpan`, which the Benjamin Leroy template uses.
+- `WordParagraph.ReplaceText` and the `Template/` layer — enough to drive a CV from data.
+- CvStudio already produces space-separated-letter tracking for its title.
+
+### D2.1 Per-side borders, and a rule primitive
+
+**Purpose.** A section divider is a line, not a box. `WordTable.Borders(style, color)` sets
+all four sides to the same value (`OpenXmlDocxSerializer.cs:683-686`), so it cannot draw
+one; there is no paragraph border (`w:pBdr`) either. Every template that divides sections
+with a rule is blocked on this.
+
+**Scope.** Give a caller control over which side of a table gets a border, and add a
+first-class horizontal rule that both serializers can emit.
+
+**Decisions.**
+- Borders become per-side rather than one call for all four. The existing all-sides call
+  keeps working — it is the common case — and a per-side overload is added beside it.
+- A rule is a model element, not a table with a border. Faking one with a zero-height
+  bordered cell is what a caller would otherwise have to do, and it renders differently in
+  `.docx` and `.pdf`.
+- The rule's weight and colour are properties of the rule, not of a theme lookup.
+
+**Verified:** a document carrying a rule emits `w:pBdr` in `.docx`, passes the ECMA-376
+validator, and renders a line in `.pdf`; a table with only a bottom border emits
+`w:bottom` and `nil` on the other three sides.
+
+### D2.2 A CV layout for the Benjamin Leroy template
+
+**Purpose.** Reproduce the supplied template: a tracked name, a two-column PROFIL / CONTACT
+row, full-width FORMATION and EXPÉRIENCES sections separated by rules, and a two-column
+COMPÉTENCES & LANGUES / INTÉRÊTS footer.
+
+**Decisions.**
+- This is a **layout**, so it belongs in `FluentDocx.CvStudio`, which stays a consumer of
+  the engine. It must not reach into engine internals.
+- Section labels are **data**, not strings hardcoded in the renderer. The current renderer
+  hardcodes English ("ABOUT ME", "EDUCATION", "CONTACT"), which is why a French CV cannot
+  be produced at all today.
+- A section header is emitted **once per section**, not once per entry. The current renderer
+  emits it inside a `foreach`, so three education entries produce three "EDUCATION" headings.
+- The date sits on the **entry line**, right-aligned, not on a paragraph of its own.
+- The layout is reachable through `CvLayoutPreset`, which §C.3 reduced to a single value.
+  Adding one back is additive and it arrives with its renderer — that is exactly the case
+  §C.3 was written for.
+
+**Verified:** rendering the supplied data through the new preset produces a `.docx` whose
+XML carries the two-column table, the rules and one header per section, and a `.pdf` that
+is a valid PDF. A test asserts the header count equals the section count, not the entry count.
+
+### D2.3 Bundling a font
+
+**Purpose.** `.pdf` output can only render fonts QuestPDF bundles — Lato. `.docx` output
+merely names a font and lets the reader resolve it, so Calibri is free there. That
+asymmetry is why CvStudio's existing themes, which name "Inter" and "Garamond", produce
+generic PDFs no matter what is asked for.
+
+**Decisions.**
+- `CLAUDE.md` permits this: *"Bundling a font (QuestPDF ships Lato) as a package resource
+  is allowed."* No amendment to the dependency table is needed.
+- Raleway is SIL Open Font License 1.1, which permits redistribution. Bundle it, or bundle
+  a geometric sans close to it — the choice is a package-size decision, not a legal one.
+- A theme names a font the package actually ships. A theme naming an unbundled font should
+  say so rather than fall back silently.
+
+**Verified:** a CV rendered with a bundled font produces a `.pdf` whose embedded font
+subset is that font, and a theme naming an unbundled font raises rather than silently
+substituting.
+
+### D2.4 Absolute positioning — recorded, not scheduled
+
+**Purpose.** The Alexandre Richard template is 40 absolutely-positioned shapes with text
+boxes. Nothing in FluentDocx's model can place anything at a coordinate: the document is a
+flat list of flowable elements.
+
+**Decision: do not build this.** It is not a missing preset but a different category of
+feature — anchored DrawingML groups at EMU coordinates, text boxes, and vector paths for
+the timeline. Adding it would put a page-layout concern into an engine whose stated
+position (§1, §G.3) is that it is not a layout engine.
+
+**What is offered instead:** D2.2's layout applied to this template's *content* — a
+two-column arrangement with timeline markers approximated from characters and bordered
+cells. That reads as the same design; it is not the same file.
+
+**Verified:** nothing — this is a recorded decision, and the plan states it rather than
+leaving the template's unreachability silent.
+
+---
+
 ## Phase E — Signatures
 
 Uses `System.Security.Cryptography.Pkcs` 11.0.0 (MIT, Microsoft first-party). `SignedCms` signs and verifies CMS/PKCS#7 messages; `CmsSigner` and `SignerInfo` configure the signer; RFC 3161 timestamping is available.
@@ -338,6 +465,7 @@ Recorded so absence is a decision rather than an oversight. v6 defined zero scop
 | OMML math, custom XML parts | No consumer |
 | AI features (grammar, summarize, translate) | Cloud-based in every implementation; requires a provider API key |
 | XAdES / OOXML-strict signatures | Substantially harder than CMS/PKCS#7; Phase E implements the latter |
+| Absolute positioning, text boxes, vector shapes | Not a layout engine (§G.3). The Alexandre Richard template needs all three; see §D2.4, which records the decision and what is offered instead |
 
 ---
 
