@@ -46,7 +46,7 @@ Every claim verified against the source on 2026-11-30 after v3.2 release (tables
 | # | Issue | Principle | Status |
 |---|-------|-----------|--------|
 | A | `OpenXmlDocxSerializer.Serialize` monolith (~118 lines in Serialize method) — package creation, styles, numbering, image dedup, metadata, visitor dispatch all in one flow | SRP | ⬜ Deferred (private methods are cohesive; refactor would be structural, not SOLID-critical) |
-| B | `IElementVisitor` depends on QuestPDF's `IContainer` — couples visitor interface to external library type | DIP | ⬜ Deferred (adds ceremony: new container abstraction for potential third exporter) |
+| B | `IElementVisitor` depends on QuestPDF's `IContainer` — couples visitor interface to external library type | DIP | ⬜ Deferred (adds ceremony: new container abstraction for potential third exporter). *Refers to the internal `FluentDocx.Model.IElementVisitor`; the interface is `internal`, so no QuestPDF type reaches a consumer's public API* |
 | C | `WordDocument.Dispose()` is a no-op — misleading for consumers expecting real cleanup from IDisposable | LSP | ⬜ Documented in comments; v1 synchronous, no resources to free |
 | D | `FontSize` on WordRun/WordParagraph/WordStyle unguarded against negative / NaN / infinity | Encapsulation | ⬜ All existing call sites use positive finite values; low risk |
 | E | `Style(name)` accepts empty/whitespace names | Encapsulation | ⬜ Low risk (runtime collision, not crash) |
@@ -72,14 +72,15 @@ Previously used `switch(element)` handling only 2 of 6 types. Now polymorphic: e
 ### OCP — Open/Closed Principle
 
 **Both serializers ✅ fully wired with Visitor pattern**
-- `IElementVisitor` interface with six `Visit` overloads (all accept `IContainer?`)
-- All six subclasses override `Accept(visitor, container)` → `visitor.Visit(this, container)`
+- `IElementVisitor` (`FluentDocx/Internal/`, `internal`) with **eleven** `Visit` overloads (all accept `IContainer?`) — updated 2026-12-05 from six, as `WordField`, `WordBookmark`, `WordFootnote`, `WordEndnote` and `WordComment` landed
+- All eleven subclasses override `Accept(visitor, container)` → `visitor.Visit(this, container)`
 - DOCX: `element.Accept(visitor, null)` — loop never changes for new types
 - PDF: `element.Accept(visitor, column.Item())` — same
+- A second, public `FluentDocx.Abstractions.IElementVisitor` (type-erased, zero implementers) existed alongside this one and has been **deleted** — see the correction in the v6 plan's Task 0.1
 
 **CloneForMerge ✅ now polymorphic**
 - Replaced switch with `element.ApplyTo(clone)` dispatch
-- All six element types implement `ApplyTo(WordDocument target)`
+- All eleven element types implement `ApplyTo(WordDocument target)`
 - New element types are additive-only (implement ApplyOn the new class)
 
 **Remaining: `Serializers.Docx/Pdf` settable properties**

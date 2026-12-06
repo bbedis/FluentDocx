@@ -19,10 +19,21 @@ Microsoft Office dependency, plus PDF export. Multi-targets .NET 8/9/10.
 
 ## Hard constraints (do not violate)
 
-- **Independent**: no paid NuGet package, no external system binary (no LibreOffice/`soffice`, no Word/COM).
-- **Allowed deps only**: `DocumentFormat.OpenXml` (MIT) + `QuestPDF` (community license, free under $1M annual revenue). Nothing else.
-- **Clean boundary**: the public API must never leak Open XML SDK or QuestPDF types. The in-memory document model is the public surface.
-- "Zero binary" means no *install-time* system binary. Bundling a font (QuestPDF ships Lato) as a package resource is allowed.
+- **Independent**: no paid NuGet package, no external system binary (no LibreOffice/`soffice`, no Word/COM). This is unchanged and is *not* relaxed by the table below.
+- **Allowed deps** — amended 2026-12-06. The previous rule was "OpenXml + QuestPDF, nothing else", which made digital signatures, PDF→DOCX and DOCX→Image unbuildable. Each addition below is tied to the feature that requires it and is free under a permissive license. **Nothing else may be added without amending this table.**
+
+  | Package | License | Version verified | Enables |
+  |---|---|---|---|
+  | `DocumentFormat.OpenXml` | MIT | 3.5.1 | `.docx` read/write |
+  | `QuestPDF` | community (free under $1M annual revenue) | 2026.9.2 | `.pdf` export |
+  | `System.Security.Cryptography.Pkcs` | MIT (Microsoft, first-party) | 11.0.0 | digital signatures — `SignedCms` signs and verifies CMS/PKCS#7 |
+  | `PdfPig` | Apache-2.0 | 0.1.16 | PDF → `.docx` — text, per-glyph geometry, images |
+  | `SkiaSharp` | MIT | 4.159.0 | `.docx` → image rasterization |
+  | `BenchmarkDotNet` | MIT | — | benchmarks; **test-only**, never referenced by a shipped assembly |
+
+- **Clean boundary**: the public API must never leak Open XML SDK, QuestPDF, PdfPig or SkiaSharp types. The in-memory document model is the public surface. Extended 2026-12-06 to cover the new dependencies — a converter's input types must not appear in signatures either.
+- "Zero binary" means no *install-time* system binary. Bundling a font (QuestPDF ships Lato) as a package resource is allowed. **`SkiaSharp` is an accepted exception**: it ships platform-native assets (`SkiaSharp.NativeAssets.macOS`, `.Win32`, `.Linux`, …) *inside* NuGet packages rather than requiring a separately installed binary. This is the same approach Aspose.Words takes — its NuGet package pulls `SkiaSharp` ≥ 4.152.1. The trade-off is accepted knowingly: the output becomes platform-specific and the package larger.
+- **Dependency placement is a plan decision, not a constraint.** The table above governs what is *permitted*; which assembly each package lands in is decided by the plan. Note the tension: Phase A collapses the solution to 5 projects, and putting `PdfPig`/`SkiaSharp`/`Pkcs` into `FluentDocx` would enlarge the single shipped package. Whether conversion features live in the core library or beside it is unresolved.
 
 ## Architecture
 
@@ -75,7 +86,7 @@ Tables contain `WordRow`s; rows contain `WordCell`s. All support polymorphic `Ap
 - Test all: `dotnet test`
 - Single test: `dotnet test --filter "FullyQualifiedName~NameOfTest"`
 - Run sample: `dotnet run --project FluentDocx.Samples`
-- Guard deps: `dotnet list package --project FluentDocx/FluentDocx.csproj` must show only OpenXml + QuestPDF
+- Guard deps: `dotnet list package --project FluentDocx/FluentDocx.csproj` must show only packages from the **Allowed deps** table above. As of 2026-12-06 the core library still carries only `DocumentFormat.OpenXml` + `QuestPDF`; the three new packages are permitted but not yet added.
 
 ## Sample project coverage note
 

@@ -1,131 +1,142 @@
 # FluentDocx — Feature Specification
 
-## 1. Vision & Scope
+**Corrected 2026-12-06.** The previous version of this document mixed two things it should never have mixed: what the library *is*, and what someone hoped it would become. It listed a `FluentDocx.Template` assembly and marked it "✅ Done" — the project was never created. It described `ParseMode.Strict`/`Lenient` and a `DocFormatException`; neither exists anywhere in the repo. It claimed `TreatWarningsAsErrors=true` for the solution; that setting appears only in `FluentDocx.CvStudio`. It listed "themes" as a core feature; no file in the core library mentions themes at all.
 
-**FluentDocx** is a **100% independent C# document engineering library** targeting **.NET 8/9/10** with **C# latest stable**, written without wrapping Microsoft Office or Word interop. It provides:
-
-1. **Word `.docx` Engine (`FluentDocx`):** ECMA-376 / ISO/IEC 29500 (WordprocessingML) support with a fluent API for sections, paragraphs, runs, tables, lists, headers/footers, styles, themes, and images — plus PDF export via QuestPDF.
-2. **CV/Resume Generator (`FluentDocx.CvStudio`):** High-level builder & styling system for modern CV/resume templates (sidebars, headers, avatars, skill/language widgets, timelines, themes).
-3. **Template Engine (`FluentDocx.Template`):** Placeholder-based mail-merge with loops, conditionals, and content controls for dynamic document generation.
+This version separates **verified reality** (§3) from **planned work** (§6). Nothing in §3 is aspirational; every item there was checked against the code on 2026-12-06.
 
 ---
 
-## 2. Runtime & Engineering Standards
+## 1. Vision & scope
 
-* **Target & Compiler Settings:**
-  * Target `net8.0`, `net9.0`, `net10.0` (LTS) with **latest stable C#**.
-  * Enable `<Nullable>enable</Nullable>`, `<ImplicitUsings>enable</ImplicitUsings>`, `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>`.
+**FluentDocx is a `.docx` engineering library.** Creating and manipulating Word documents is the product. PDF export is a *feature of it*, not its purpose — the library does not attempt to reproduce Microsoft Word's page-layout engine, and no dependency choice could make it.
 
-* **Dependencies:**
-  * `DocumentFormat.OpenXml` (MIT) — for `.docx` reading/writing.
-  * `QuestPDF` (community license) — for PDF export.
-  * No other external dependencies.
+Target: **.NET 8 / 9 / 10**, latest stable C#, no Microsoft Office, no Word interop, no install-time system binary.
 
-* **Stream-First & Async Design:**
-  * Accept and return `Stream`s; expose `*Async(CancellationToken ct = default)` on I/O boundaries.
-  * Avoid loading large files into memory when streaming suffices.
+Two things FluentDocx is *not*:
 
-* **Safety & Recovery:**
-  * Support `ParseMode.Strict` and `ParseMode.Lenient` for loading broken `.docx` files.
-  * Use structured exceptions (`DocFormatException`, `DocSecurityException`) where appropriate.
+- **Not an Aspose.Words equivalent.** DOM-level feature coverage is reachable; **output fidelity is not**. Aspose ships its own page-layout engine (its NuGet package pulls `SkiaSharp` to do this). FluentDocx renders PDF through QuestPDF, a different engine with different characteristics. The gap is structural and is stated rather than hidden.
+- **Not a layout engine.** See above. Effort goes into the document object model and document operations, not into page geometry.
 
 ---
 
-## 3. Solution & Assembly Architecture
+## 2. Design principles
 
-| Assembly | Purpose | Key Public Types |
-| --- | --- | --- |
-| **`FluentDocx`** | Core Word `.docx` engine + PDF export. Fluent API for document construction. | `WordDocument`, `WordParagraph`, `WordTable`, `WordCell`, `WordRow`, `WordImage`, `WordStyle`, `WordRun`, `WordRunBuilder` |
-| **`FluentDocx.CvStudio`** | CV/resume generator with fluent builder, themes, layouts, and proficiency indicators. | `FluentCvBuilder`, `CvDataModel`, `CvTheme`, `CvLayoutPreset`, `CvTemplateEngine` |
-| **`FluentDocx.Template`** | Template/mail-merge engine with placeholders, loops, and conditionals. | `DocxTemplateEngine`, `TemplateSchema` |
-| **`FluentDocx.Tests`** | Unit/integration tests for core library. | — |
-| **`FluentDocx.CvStudio.Tests`** | Unit/integration tests for CV Studio. | — |
-| **`FluentDocx.Samples`** | Sample applications demonstrating usage. | — |
+- **The in-memory document model is the source of truth.** Serializers consume it; they do not define it.
+- **Run-based model.** A paragraph is a sequence of runs, each carrying text plus formatting. This is what lets template replacement work across runs fragmented into multiple `<w:r>` elements.
+- **Stream-first I/O.** Operations accept and return `Stream`s where a stream is meaningful.
+- **Clean boundary.** The public API never leaks Open XML SDK, QuestPDF, PdfPig or SkiaSharp types. The document model is the public surface.
+- **One assembly per genuine product.** An assembly boundary is earned by an independently versioned public contract that a different codebase compiles against — not by a plan's file list. This principle is why the layout is being collapsed (§4).
 
 ---
 
-## 4. Core Library (`FluentDocx`) — Feature Specification
+## 3. What exists today (verified 2026-12-06)
 
-### 4.1 OOXML Package & Document Object Model
+### 3.1 Core library — `FluentDocx`
 
-* **Package & Relationship Management:** Read/write `[Content_Types].xml`, `_rels/.rels`, part `.rels`, core/extended/custom properties, styles (`styles.xml`), themes (`theme1.xml`), numbering (`numbering.xml`), comments, footnotes/endnotes, headers/footers, and media parts while preserving untouched parts.
-* **Sections, Paragraphs & Runs:** Configure page size, margins, orientation (`Portrait`/`Landscape`), multi-column sections, first-page/odd/even headers and footers, dynamic fields (`PAGE`, `NUMPAGES`, `DATE`), paragraph spacing/alignment/indentation, and run formatting (font, size, bold, italic, underline, strike, color, highlight, letter spacing).
-* **Tables & Lists:** Build and edit tables with merged cells (`gridSpan`, `vMerge`), cell shading, borders, padding, repeating header rows, and fixed/auto column widths; manage multi-level bulleted and numbered lists.
-* **Images:** Inline images from file path or raw bytes with configurable width/height in points.
-* **Watermarks:** Document-wide text watermark with configurable color, font size, and rotation.
+| Area | Supported |
+|---|---|
+| **Structure** | paragraphs, headings (levels 1–9), section breaks, page orientation, watermarks |
+| **Tables** | borders, cell shading, column spans, repeat-header rows, per-cell configuration, explicit column widths |
+| **Text & formatting** | bold, italic, size, font name, color, alignment, spacing — per paragraph, per run, per cell, per style |
+| **Lists** | bulleted and numbered |
+| **Headers / footers** | document-global, with `PAGE` / `NUMPAGES` fields |
+| **Images** | from path or bytes, optional width/height |
+| **Hyperlinks** | text + URL |
+| **Styles** | named styles applied per paragraph |
+| **Properties** | author, title and related document metadata |
+| **Fields** | `WordField` with a 27-member `WordFieldKind`; emitted as a canonical begin/code/separate/result/end run sequence |
+| **Bookmarks** | `WordBookmark`, serialized as `bookmarkStart` / `bookmarkEnd` sharing an id |
+| **Notes & comments** | `WordFootnote`, `WordEndnote`, `WordComment`, each with its own OOXML part |
+| **Template replacement** | `Replace("{{key}}", value)` — scalar token replacement across fragmented runs |
+| **Batch merge** | `Merge<T>(records, fill, …)` and `MergeAsync<T>` |
+| **Multi-document merge** | `WordDocument.Merge(paths…)`, `MergeAsync` |
+| **Redaction** | `Redact(selector)` — removes text matching a predicate |
+| **Load** | `Load(path)`, `Load(stream)`, `LoadAsync(path)` |
+| **Save** | `Save()`, `SaveAs(path)`, `SavePdf(path)` and async variants, routed by extension |
+| **Output** | `.docx` and `.pdf` |
 
-### 4.2 Template & Mail-Merge Engine
+**Test state:** 544 tests pass (521 core + 23 CvStudio), 0 failures. Line coverage 99.6% (`FluentDocx`), 100% (`FluentDocx.Abstractions`). Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2, nothing else.
 
-* **Tags, Loops, Conditionals & Content Controls:** Bind scalar values (`{{Name}}`), repeating collections (`{{#Experiences}}...{{/Experiences}}`), conditional blocks (`{{#if ShowSummary}}...{{/if}}`), and Word Content Controls (`w:sdt`) across body, tables, headers, and footers.
-* **Rich Content Injection:** Inject dynamic images, structured items into templates, and inspect templates to extract a `TemplateSchema`.
+### 3.2 CV Studio — `FluentDocx.CvStudio`
 
-### 4.3 PDF Export
+A genuinely separate product with its own domain model: `CvTemplateEngine.RenderAsDocument` (4 overloads), `FluentCvBuilder`, `CvDataModel`, `CvTheme`, `CvLayoutPreset`, `CvSpacing`, `CvAvatarFit`, proficiency indicators (bar / dot / pill), and layout blocks for summary, experience, education, skills, languages, projects, certifications and avatar.
 
-* **DOCX → PDF:** Render sections, sidebars, tables, typography, and images into PDF pages via QuestPDF.
-* **Font mapping/substitution** for cross-platform container compatibility.
+**Seven** built-in themes — `Navy`, `Charcoal`, `SageTeal`, `CoralTerracotta`, `ExecutiveBlue`, `Minimalist`, `ReferenceTemplate` — plus `CvThemes.Custom(...)`.
+
+*Known defect:* `ResolveRenderer` maps only `CvLayoutPreset.ReferenceTemplate` to a renderer. The other five presets fall through to an error message that instructs the user to call `FluentCvBuilder.AddRenderer()` — **a method that does not exist**.
 
 ---
 
-## 5. CV Studio (`FluentDocx.CvStudio`) — Feature Specification
+## 4. Assembly layout
 
-Designed specifically for resume/CV templates:
+### 4.1 Today — 9 projects, 4 of which are dead or broken
 
-### 5.1 Layout Archetypes
+| Project | State |
+|---|---|
+| `FluentDocx` | **Live.** The product |
+| `FluentDocx.Tests` | **Live.** 521 tests |
+| `FluentDocx.CvStudio` | **Live.** Separate product |
+| `FluentDocx.CvStudio.Tests` | **Live.** 23 tests |
+| `FluentDocx.Samples` | **Live.** Proves the public API works from another assembly without `InternalsVisibleTo` |
+| `FluentDocx.Abstractions` | **Mostly dead.** 20 public interfaces, 16 with zero implementers; its five exception types are never thrown |
+| `FluentDocx.Internal` | **Dead.** 8 helpers, all `internal`, no `InternalsVisibleTo` — unreachable by the one project that references it |
+| `FluentDocx.Commands` | **Dead and broken.** No consumer, no test; `CommandFactory.Create` throws for its own registered defaults |
+| `FluentDocx.Events` | **Dead and broken.** No consumer, no test; `Publish<T>()` throws for every event type |
 
-* **Reference Template ("Modern Professional"):** Two-column asymmetric split (35% left sidebar + 65% main column), black icon circles with white symbols, thin divider lines, clean white background.
-* **Executive:** Centered name banner, left sidebar, right main column.
-* **Sidebar Left:** Name/contact in left sidebar, content on right.
-* **Sidebar Right:** Name/contact top-left banner, skills/languages in right column.
-* **Compact:** Slim sidebar, single-line experience items, smaller font.
-* **Classic:** Traditional two-column academic layout, no sidebar shading.
+### 4.2 Target — 5 projects, plus a conversion assembly when earned
 
-### 5.2 Visual & Structural CV Components
-
-* **Header & Profile Blocks:** Name (large, bold, uppercase), role/headline, elevator pitch/summary, and contact rows.
-* **Avatar / Portrait Support:** Embed user photos with configurable size and fit modes (Cover, Contain, Fill).
-* **Skill & Language Indicators:** Proficiency bars (table-based proportional fill), dot ratings (5-cell row), and pill tags (shaded background labels).
-* **Experience, Education & Timeline Blocks:** Role/degree titles, organization/institution, location, date ranges, bullet achievements, and optional vertical timeline markers.
-
-### 5.3 Theme & Palette System
-
-Six built-in themes with full color/font definitions:
-
-| Theme | Primary | Secondary | SidebarBg | HeadingFont | BodyFont |
-|-------|---------|-----------|-----------|-------------|----------|
-| `Navy()` | `#1B365D` | `#2E5F8A` | `#F0F2F5` | Garamond | Calibri |
-| `Charcoal()` | `#2D2D2D` | `#555555` | `#FAFAFA` | Merriweather | Lato |
-| `SageTeal()` | `#2B6B6E` | `#5DAE9F` | `#F4F8F7` | Playfair Display | Open Sans |
-| `CoralTerracotta()` | `#C75B39` | `#E8956A` | `#FFF5F0` | Lora | Roboto |
-| `ExecutiveBlue()` | `#0D47A1` | `#4285F4` | `#E8F0FE` | Georgia | Arial |
-| `Minimalist()` | `#000000` | `#CCCCCC` | `#FFFFFF` | Courier New | Times New Roman |
-| `ReferenceTemplate()` | `#000000` | `#AAAAAA` | `#FFFFFF` | Inter | Inter |
-
-Custom themes via `CvThemes.Custom(...)`.
-
-### 5.4 Fluent Builder API
-
-```csharp
-// One-liner render
-var doc = CvTemplateEngine.RenderAsDocument(data);
-
-// Fluent builder for customization
-var doc = FluentCvBuilder.For(data)
-    .Layout(CvLayoutPreset.ReferenceTemplate)
-    .Theme(CvThemes.Navy())
-    .Density(CvSpacing.Standard)
-    .WithAvatar("photo.jpg", CvAvatarFit.Cover)
-    .Build();
+```
+FluentDocx            ← the .docx engine and its PDF export feature
+├── FluentDocx.Tests
+├── FluentDocx.CvStudio
+│   └── FluentDocx.CvStudio.Tests
+└── FluentDocx.Samples
 ```
 
-### 5.5 Data Model
+`Abstractions`, `Internal`, `Commands` and `Events` are deleted. Shared utilities live as `internal` types in the folder matching their namespace, inside the assembly that uses them. A helper becomes a project only when a second codebase must compile against it.
 
-`CvDataModel` POCO with strongly typed properties for all CV sections: profile (name, title, summary, avatar), contacts, experiences, education, skill categories with proficiency ratings, languages, projects, and certifications.
+`FluentDocx.Conversion` is **not** part of the collapse — it is added later, only when a conversion feature actually needs `PdfPig` or `SkiaSharp`, so that consumers who only write `.docx` never download platform-native rasterizer assets.
 
 ---
 
-## 6. Phased Implementation Roadmap
+## 5. Dependencies
 
-1. **Phase 1 — Core Library:** `FluentDocx` (OOXML package reader/writer, paragraphs, tables, images, styles, headers/footers, PDF export via QuestPDF). ✅ Done
-2. **Phase 2 — Template Engine:** `FluentDocx.Template` (placeholders, loops, conditionals, content controls). ✅ Done
-3. **Phase 3 — CV Studio:** `FluentDocx.CvStudio` (reference template layout, themes, fluent builder, proficiency indicators, timeline markers, avatar support). 🔄 In Progress
-4. **Phase 4 — Advanced Features:** `.docx` merge/split, tracked changes, find/replace, document comparison.
+Amended 2026-12-06 in `CLAUDE.md`. The previous rule — "OpenXml + QuestPDF, nothing else" — made digital signatures, PDF→DOCX and DOCX→Image unbuildable. Each addition is tied to the feature that requires it.
+
+| Package | License | Enables | Status |
+|---|---|---|---|
+| `DocumentFormat.OpenXml` | MIT | `.docx` read/write | **in use**, 3.5.1 |
+| `QuestPDF` | community (free under $1M revenue) | `.pdf` export | **in use**, 2026.9.2 |
+| `System.Security.Cryptography.Pkcs` | MIT, Microsoft first-party | digital signatures — `SignedCms` signs and verifies CMS/PKCS#7 | permitted, not yet added |
+| `PdfPig` | Apache-2.0 | PDF → `.docx` | permitted, not yet added |
+| `SkiaSharp` | MIT | `.docx` → image | permitted, **last priority** |
+| `BenchmarkDotNet` | MIT | benchmarks | permitted, test-only |
+
+`SkiaSharp` ships platform-native assets inside its NuGet packages rather than requiring an installed binary. That is an accepted, documented deviation — Aspose.Words takes the same approach.
+
+---
+
+## 6. Planned work
+
+Ordered by what the library is *for*. Full detail in `docs/superpowers/plans/`.
+
+1. **Collapse the solution** — delete the four dead assemblies, restructure `FluentDocx` into `Model/`, `Serialization/` and `Operations/`.
+2. **Template engine** — the largest functional gap. Loops, conditionals and content controls over the run-based model, so `{{#each}}` / `{{#if}}` style constructs resolve across fragmented runs. *This does not exist today; `Replace` handles scalar tokens only.*
+3. **DOM completion** — form fields, table of contents, content controls.
+4. **Document operations** — split, compare, tracked changes. Merge and redaction already exist and move into `Operations/`.
+5. **Conversion** — DOCX → HTML, DOCX → Markdown (no new dependency), then PDF → DOCX via `PdfPig`.
+6. **Signatures** — via `System.Security.Cryptography.Pkcs`.
+7. **DOCX → image** — last. Via `SkiaSharp`.
+8. **Quality** — integration tests, benchmarks.
+
+### Explicitly out of scope
+
+| Capability | Why |
+|---|---|
+| Word-grade page-layout fidelity | Requires a layout engine. Not a dependency problem — a different product |
+| DOC / ODT / RTF / EPUB round-tripping | Each needs a format parser outside the permitted set |
+| OLE objects, ActiveX, VBA projects | High-risk binary manipulation; nothing in the repo needs them |
+| SmartArt | Not model-editable even in Aspose.Words |
+| AI features (grammar, summarize, translate) | Cloud-based in every implementation; requires a provider API key |
+
+Absence here is a decision, not an oversight.
