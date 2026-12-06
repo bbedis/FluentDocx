@@ -1,3 +1,4 @@
+using FluentDocx.Operations;
 using FluentDocx.Serialization;
 using FluentDocx.Template;
 
@@ -183,19 +184,7 @@ public sealed class WordDocument : IDisposable
     /// <paramref name="options"/>. The first file is loaded; subsequent files are appended.
     /// </summary>
     public static WordDocument Merge(EngineOptions options, params string[] paths)
-    {
-        ArgumentNullException.ThrowIfNull(paths);
-        if (paths.Length == 0)
-            throw new ArgumentException("At least one path is required.", nameof(paths));
-
-        var result = Load(paths[0], options);
-        for (var i = 1; i < paths.Length; i++)
-        {
-            using var other = Load(paths[i], options);
-            result.Append(other);
-        }
-        return result;
-    }
+        => DocumentMerge.Merge(options, paths);
 
     /// <summary>
     /// Loads multiple .docx files and merges them into a single document
@@ -209,27 +198,8 @@ public sealed class WordDocument : IDisposable
     /// Loads multiple .docx files and merges them into a single document
     /// asynchronously using <paramref name="options"/>.
     /// </summary>
-    public static async Task<WordDocument> MergeAsync(EngineOptions options, params string[] paths)
-    {
-        ArgumentNullException.ThrowIfNull(paths);
-        if (paths.Length == 0)
-            throw new ArgumentException("At least one path is required.", nameof(paths));
-
-        var tasks = Array.ConvertAll(paths, p => File.ReadAllBytesAsync(p));
-        var bytes = await Task.WhenAll(tasks);
-
-        WordDocument result;
-        using (var ms = new MemoryStream(bytes[0]))
-            result = Load(ms, options);
-
-        for (var i = 1; i < paths.Length; i++)
-        {
-            using var otherMs = new MemoryStream(bytes[i]);
-            using var other = Load(otherMs, options);
-            result.Append(other);
-        }
-        return result;
-    }
+    public static Task<WordDocument> MergeAsync(EngineOptions options, params string[] paths)
+        => DocumentMerge.MergeAsync(options, paths);
 
     #endregion
 
