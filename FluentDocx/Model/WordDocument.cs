@@ -538,6 +538,36 @@ public sealed class WordDocument : IDisposable
     }
 
     /// <summary>
+    /// Fills this document from <paramref name="data"/>: expands <c>{{#each}}</c> and
+    /// <c>{{#if}}</c> blocks and resolves <c>{{Token}}</c> values by property name.
+    /// Returns <c>this</c> for chaining.
+    /// </summary>
+    /// <remarks>
+    /// A token whose name nothing in <paramref name="data"/> declares is left in place, so
+    /// an unbound name stays visible rather than disappearing silently.
+    /// </remarks>
+    public WordDocument ApplyTemplate(object data)
+    {
+        var expanded = TemplateEngine.Expand(this, _model.Elements, data);
+        _model.SetElements(expanded);
+        return this;
+    }
+
+    /// <summary>
+    /// A copy of <paramref name="elements"/>. The template layer clones a block body once
+    /// per repetition and needs somewhere to put the copies; routing the clone through here
+    /// keeps that layer from naming a model type.
+    /// </summary>
+    internal IReadOnlyList<WordElement> CloneElements(IReadOnlyList<WordElement> elements)
+    {
+        ArgumentNullException.ThrowIfNull(elements);
+        var scratch = new DocumentModel();
+        foreach (var element in elements)
+            element.ApplyTo(scratch);
+        return scratch.Elements;
+    }
+
+    /// <summary>
     /// Renders a batch of documents from template data. Each record produces one file in
     /// <paramref name="outputPath"/> with the given <paramref name="extension"/> (.docx or .pdf).
     /// </summary>

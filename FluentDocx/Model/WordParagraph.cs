@@ -21,9 +21,28 @@ public sealed class WordParagraph : WordElement
     internal override void Accept(IElementVisitor visitor, IRenderTarget? target) => visitor.Visit(this, target);
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// Every run is copied, with its own formatting. This used to build the clone from
+    /// <see cref="Text"/> — the first run — which silently dropped every later run of a
+    /// multi-run paragraph, and with it the tokens and formatting a merge or a template
+    /// block was meant to carry across.
+    /// </remarks>
     internal override void ApplyTo(DocumentModel target)
     {
-        var p = new WordParagraph(Text);
+        var p = new WordParagraph();
+        foreach (var run in _runs)
+        {
+            p.AddRun(new WordRun(run.Text)
+            {
+                Bold = run.Bold,
+                Italic = run.Italic,
+                FontSize = run.FontSize,
+                FontName = run.FontName,
+                Color = run.Color,
+                HyperlinkUrl = run.HyperlinkUrl,
+            });
+        }
+
         p.Bold = Bold;
         p.Italic = Italic;
         p.HeadingLevel = HeadingLevel;
@@ -47,6 +66,15 @@ public sealed class WordParagraph : WordElement
             if (_runs.Count > 0) _runs[0].Text = _text;
         }
     }
+
+    /// <summary>
+    /// The paragraph's whole text, every run joined. Unlike <see cref="Text"/> this reads
+    /// the same regardless of how the text is fragmented across runs — which is what a
+    /// caller matching on text needs.
+    /// </summary>
+    public string FullText => _runs.Count > 0
+        ? string.Concat(_runs.Select(r => r.Text))
+        : _text;
 
     private string _text = string.Empty;
 

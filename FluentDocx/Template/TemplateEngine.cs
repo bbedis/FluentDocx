@@ -1,0 +1,215 @@
+using System.Collections;
+using System.Globalization;
+using System.Text.RegularExpressions;
+using FluentDocx.Model;
+
+namespace FluentDocx.Template;
+
+/// <summary>
+/// Expands <c>{{#each}}</c> and <c>{{#if}}</c> blocks and resolves <c>{{Token}}</c> values
+/// from a data object.
+/// </summary>
+/// <remarks>
+/// <para>
+/// A block is paragraph-level: <c>{{#each Rows}}</c> and <c>{{/each}}</c> each sit on a
+/// paragraph of their own, and those marker paragraphs are consumed. The body between them
+/// is repeated or dropped. Nesting is resolved by recursion, so an <c>{{#if}}</c> inside an
+/// <c>{{#each}}</c> is evaluated once per item, against that item.
+/// </para>
+/// <para>
+/// A token binds by property name through <see cref="TemplateScope"/>, innermost first. A
+/// token whose name nothing declares is <em>left in place</em> rather than blanked, so an
+/// unbound name stays visible in the output instead of disappearing silently.
+/// </para>
+/// <para>
+/// An opener with no matching closer is likewise left alone. Dropping it would hide a typo
+/// in the template behind a document that looks filled.
+/// </para>
+/// </remarks>
+internal static class TemplateEngine
+{
+    private static readonly Regex EachOpen = new(
+        @"{{\s*#each\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*}}", RegexOptions.Compiled);
+
+    private static readonly Regex EachClose = new(@"{{\s*/each\s*}}", RegexOptions.Compiled);
+
+    private static readonly Regex IfOpen = new(
+        @"{{\s*#if\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*}}", RegexOptions.Compiled);
+
+    private static readonly Regex IfClose = new(@"{{\s*/if\s*}}", RegexOptions.Compiled);
+
+    private static readonly Regex Token = new(
+        @"{{\s*(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*}}", RegexOptions.Compiled);
+
+    private enum BlockKind
+    {
+        Each,
+        If,
+    }
+
+    private readonly record struct Block(BlockKind Kind, string Name);
+
+    /// <summary>
+    /// Expands the blocks in <paramref name="elements"/> and resolves their tokens against
+    /// <paramref name="data"/>. Cloning goes back through <paramref name="document"/>, so
+    /// this layer never names a model type.
+    /// </summary>
+    public static IReadOnlyList<WordElement> Expand(
+        WordDocument document, IReadOnlyList<WordElement> elements, object data)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(elements);
+        ArgumentNullException.ThrowIfNull(data);
+
+        return ExpandBlocks(document, elements, new TemplateScope(data));
+    }
+
+    private static List<WordElement> ExpandBlocks(
+        WordDocument document, IReadOnlyList<WordElement> elements, TemplateScope scope)
+    {
+        var result = new List<WordElement>();
+
+        for (var i = 0; i < elements.Count; i++)
+        {
+            if (elements[i] is not WordParagraph paragraph)
+            {
+                result.Add(elements[i]);
+                continue;
+            }
+
+            var block = OpenBlock(paragraph.FullText);
+
+            if (block is null)
+            {
+                result.Add(ResolveTokens(paragraph, scope));
+                continue;
+            }
+
+            var close = FindClose(elements, i + 1, block.Value.Kind);
+            if (close < 0)
+            {
+                result.Add(ResolveTokens(paragraph, scope));
+                continue;
+            }
+
+            var body = elements.Skip(i + 1).Take(close - i - 1).ToList();
+
+            if (block.Value.Kind == BlockKind.Each)
+            {
+                // A fresh clone per repetition. Expanding the same paragraphs in place would
+                // fill the first one and leave the token gone for the rest, so every
+                // repetition would carry the first item's value.
+                foreach (var item in Items(scope, block.Value.Name))
+                    result.AddRange(ExpandBlocks(
+                        document, document.CloneElements(body), scope.Push(item)));
+            }
+            else if (IsTruthy(scope, block.Value.Name))
+            {
+                result.AddRange(ExpandBlocks(document, document.CloneElements(body), scope));
+            }
+
+            // The closing marker is consumed; the loop's own increment steps past it.
+            i = close;
+        }
+
+        return result;
+    }
+
+    /// <summary>The block this paragraph opens, or <see langword="null"/> if it opens none.</summary>
+    private static Block? OpenBlock(string text)
+    {
+        var each = EachOpen.Match(text);
+        var conditional = IfOpen.Match(text);
+
+        if (each.Success && (!conditional.Success || each.Index <= conditional.Index))
+            return new Block(BlockKind.Each, each.Groups["name"].Value);
+
+        return conditional.Success
+            ? new Block(BlockKind.If, conditional.Groups["name"].Value)
+            : null;
+    }
+
+    /// <summary>
+    /// The index of the paragraph closing the block opened before <paramref name="start"/>,
+    /// or <see langword="-1"/> if there is none. Nested openers of the same kind are counted,
+    /// so the match is the outermost one.
+    /// </summary>
+    private static int FindClose(IReadOnlyList<WordElement> elements, int start, BlockKind kind)
+    {
+        var depth = 0;
+
+        for (var i = start; i < elements.Count; i++)
+        {
+            if (elements[i] is not WordParagraph paragraph)
+                continue;
+
+            var text = paragraph.FullText;
+            var opens = Count(kind == BlockKind.Each ? EachOpen : IfOpen, text);
+            var closes = Count(kind == BlockKind.Each ? EachClose : IfClose, text);
+
+            depth += opens;
+            if (closes > 0)
+            {
+                depth -= closes;
+                if (depth <= 0)
+                    return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static int Count(Regex pattern, string text) => pattern.Matches(text).Count;
+
+    /// <summary>The items <c>{{#each}}</c> should repeat over. Empty when the name is unbound or is not a collection.</summary>
+    private static List<object> Items(TemplateScope scope, string name)
+    {
+        if (!scope.TryGet(name, out var value) || value is null or string)
+            return [];
+
+        return value is IEnumerable enumerable
+            ? enumerable.Cast<object>().ToList()
+            : [];
+    }
+
+    /// <summary>
+    /// Whether <c>{{#if}}</c> keeps its block. <see langword="null"/>, <see langword="false"/>
+    /// and the empty string are falsy; anything else is truthy.
+    /// </summary>
+    private static bool IsTruthy(TemplateScope scope, string name)
+    {
+        if (!scope.TryGet(name, out var value))
+            return false;
+
+        return value switch
+        {
+            null => false,
+            bool flag => flag,
+            string text => text.Length > 0,
+            _ => true,
+        };
+    }
+
+    /// <summary>
+    /// Resolves every bound token in <paramref name="paragraph"/>. Unbound names are left
+    /// alone, so the output shows what did not fill.
+    /// </summary>
+    private static WordElement ResolveTokens(WordParagraph paragraph, TemplateScope scope)
+    {
+        foreach (Match match in Token.Matches(paragraph.FullText))
+        {
+            var name = match.Groups["name"].Value;
+            if (scope.TryGet(name, out var value))
+                paragraph.ReplaceText(match.Value, Format(value));
+        }
+
+        return paragraph;
+    }
+
+    private static string Format(object? value) => value switch
+    {
+        null => string.Empty,
+        IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+        _ => value.ToString() ?? string.Empty,
+    };
+}

@@ -50,6 +50,7 @@ Two things FluentDocx is *not*:
 | **Content controls** | `WordContentControl` — a `w:sdt` with a tag, an optional alias and text |
 | **Table of contents** | `WordTableOfContents` — a `TOC` field with a configurable heading-level range; Word builds the entries |
 | **Template replacement** | `Replace("{{key}}", value)` — scalar token replacement across fragmented runs |
+| **Template blocks** | `ApplyTemplate(data)` — `{{#each}}` / `{{#if}}` over a data object, nested, with tokens bound by property name |
 | **Batch merge** | `Merge<T>(records, fill, …)` and `MergeAsync<T>` |
 | **Multi-document merge** | `WordDocument.Merge(paths…)`, `MergeAsync` |
 | **Split** | `SplitBySection()` — one document per section break; content only, no styles or page content |
@@ -60,9 +61,11 @@ Two things FluentDocx is *not*:
 | **Save** | `Save()`, `SaveAs(path)`, `SavePdf(path)` and async variants, routed by extension |
 | **Output** | `.docx` and `.pdf` |
 
-**Test state:** 604 tests pass (581 core + 23 CvStudio), 0 failures. Line coverage 99.60% (`FluentDocx`), 89.64% branch. Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2, nothing else. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
+**Test state:** 635 tests pass (612 core + 23 CvStudio), 0 failures. Line coverage 99.58% (`FluentDocx`), 89.77% branch. Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2, nothing else. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
 
 **Layout** (v7 §A.2, §B.2): `Model/` holds the elements and `DocumentModel`, the content owner; `Serialization/` holds the writers, the loader, the redactors and `DocumentOutput`, which routes a path to a writer; `Template/` holds `TokenReplacer` and `BatchRenderer`. `WordDocument` is the fluent builder over all of them and owns no state of its own beyond the model it accumulates into.
+
+**Template blocks (v7 §D.2).** `ApplyTemplate(data)` binds by public property name, case-insensitive, innermost scope first — so `{{Label}}` inside `{{#each Rows}}` resolves against the item and falls back to the document's data. A block is **paragraph-level**: its opener and closer each sit on a paragraph of their own, and those marker paragraphs are consumed. A block whose opener and closer share one paragraph is *left as written* rather than half-expanded — the same rule as an unbound token, which stays visible instead of vanishing. Inline blocks are a later slice.
 
 **DOM completion (v7 §C.1) landed two of its three items.** `WordContentControl` and `WordTableOfContents` are new element types, reachable through `AddElements([...])` and emitted by both serializers. The third — legacy form fields (`w:ffData`) — was **not** built: content controls are the ECMA-376 standard for fillable regions, and a second, deprecated path to the same capability would double the DOM surface for one job. Revisit if a consumer needs the compatibility path. Note also that `WordContentControl` models the *plain-text* control only; the typed variants (checkbox, drop-down, picture, date) each need their own property element and are additive when a consumer asks.
 
@@ -109,7 +112,7 @@ FluentDocx            ← the .docx engine and its PDF export feature
 
 `Abstractions`, `Internal`, `Commands` and `Events` are deleted. Shared utilities live as `internal` types in the folder matching their namespace, inside the assembly that uses them. A helper becomes a project only when a second codebase must compile against it.
 
-Inside `FluentDocx`, the folders are `Model/`, `Serialization/`, `Template/` and (from v7 §C.2) `Operations/`. `WordDocument` no longer holds the template engine or the I/O routing — those are `Template/TokenReplacer`, `Template/BatchRenderer` and `Serialization/DocumentOutput`.
+Inside `FluentDocx`, the folders are `Model/`, `Serialization/`, `Template/` and (from v7 §C.2) `Operations/`. `WordDocument` no longer holds the template engine or the I/O routing — those are `Template/` (`TokenReplacer`, `TemplateEngine`, `TemplateScope`, `BatchRenderer`) and `Serialization/DocumentOutput`.
 
 `FluentDocx.Conversion` is **not** part of the collapse — it is added later, only when a conversion feature actually needs `PdfPig` or `SkiaSharp`, so that consumers who only write `.docx` never download platform-native rasterizer assets.
 
@@ -137,8 +140,8 @@ Amended 2026-12-06 in `CLAUDE.md`. The previous rule — "OpenXml + QuestPDF, no
 Ordered by what the library is *for*. Full detail in `docs/superpowers/plans/`.
 
 1. **Collapse the solution** — ✅ done. The four dead assemblies are deleted and `FluentDocx` is restructured into `Model/`, `Serialization/` and `Template/`; `Operations/` arrives with the document-operations step.
-2. **Template engine** — the largest functional gap. Loops, conditionals and content controls over the run-based model, so `{{#each}}` / `{{#if}}` style constructs resolve across fragmented runs. *This does not exist today; `Replace` handles scalar tokens only.*
-3. **DOM completion** — form fields, table of contents, content controls.
+2. **Template engine** — ✅ loops and conditionals done (§D.2). Content controls in a template (§D.3) and schema extraction (§D.4) remain.
+3. **DOM completion** — ✅ mostly done (§C.1): table of contents and content controls landed; legacy form fields were declined — see the note under §3.1.
 4. **Document operations** — ✅ mostly done. Split, compare and tracked changes are built; merge moved into `Operations/`. Redaction's strategies stay in `Serialization/` — see the note under §3.1.
 5. **Conversion** — DOCX → HTML, DOCX → Markdown (no new dependency), then PDF → DOCX via `PdfPig`.
 6. **Signatures** — via `System.Security.Cryptography.Pkcs`.

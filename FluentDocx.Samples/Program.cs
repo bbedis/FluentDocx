@@ -264,6 +264,31 @@ template.Replace("Name", null);   // a null value removes the token
 template.Save();
 
 // ---------------------------------------------------------------------------
+//  16b. ApplyTemplate — data binding, loops and conditionals
+// ---------------------------------------------------------------------------
+doc.AddHeading("ApplyTemplate", 2);
+
+// A block is paragraph-level: its opener and closer each sit on a paragraph of their own,
+// and those marker paragraphs are consumed. A block whose opener and closer share one
+// paragraph is left as written rather than half-expanded.
+using var blockTemplate = WordDocument.Create(Out("blocks.docx"));
+blockTemplate.AddParagraph("Report: {{Title}}");
+blockTemplate.AddParagraph("{{#each Rows}}");
+blockTemplate.AddParagraph("- {{Label}}");
+blockTemplate.AddParagraph("{{/each}}");
+blockTemplate.AddParagraph("{{#if Flag}}");
+blockTemplate.AddParagraph("Flagged.");
+blockTemplate.AddParagraph("{{/if}}");
+
+blockTemplate.ApplyTemplate(new
+{
+    Title = "Quarterly",
+    Flag = true,
+    Rows = new[] { new { Label = "first" }, new { Label = "second" } },
+});
+blockTemplate.Save();
+
+// ---------------------------------------------------------------------------
 //  17. Batch rendering — one file per record
 // ---------------------------------------------------------------------------
 doc.AddHeading("Batch rendering", 2);
