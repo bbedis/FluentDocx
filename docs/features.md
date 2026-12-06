@@ -52,6 +52,8 @@ Two things FluentDocx is *not*:
 | **Template replacement** | `Replace("{{key}}", value)` — scalar token replacement across fragmented runs |
 | **Batch merge** | `Merge<T>(records, fill, …)` and `MergeAsync<T>` |
 | **Multi-document merge** | `WordDocument.Merge(paths…)`, `MergeAsync` |
+| **Split** | `SplitBySection()` — one document per section break; content only, no styles or page content |
+| **Compare** | `CompareWith(other)` — a positional report of what was added, removed or changed |
 | **Redaction** | `Redact(selector)` — removes text matching a predicate |
 | **Load** | `Load(path)`, `Load(stream)`, `LoadAsync(path)` |
 | **Save** | `Save()`, `SaveAs(path)`, `SavePdf(path)` and async variants, routed by extension |

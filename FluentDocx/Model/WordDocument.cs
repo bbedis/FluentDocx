@@ -29,6 +29,9 @@ public sealed class WordDocument : IDisposable
     /// <summary>The content this document accumulates. Internal — see <see cref="DocumentModel"/>.</summary>
     internal DocumentModel Model => _model;
 
+    /// <summary>The strategies this document was created with. Internal.</summary>
+    internal EngineOptions Options => _options;
+
     /// <summary>The elements in document order.</summary>
     public IReadOnlyList<WordElement> Elements => _model.Elements;
 
@@ -575,6 +578,19 @@ public sealed class WordDocument : IDisposable
         _options.Redactor().Redact(this, selector);
         return this;
     }
+
+    /// <summary>
+    /// Divides this document into one document per section. The section breaks themselves
+    /// are not carried across; only content is, so styles and page content stay with this
+    /// document.
+    /// </summary>
+    public IReadOnlyList<WordDocument> SplitBySection() => DocumentSplitter.SplitBySection(this);
+
+    /// <summary>
+    /// Reports how this document differs from <paramref name="other"/>. The result is a
+    /// report, not a document — see <see cref="DocumentComparison"/>.
+    /// </summary>
+    public DocumentComparison CompareWith(WordDocument other) => DocumentCompare.Compare(this, other);
 
     /// <summary>
     /// A new document carrying a copy of this one's content and the same strategies.
