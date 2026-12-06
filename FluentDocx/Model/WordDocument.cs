@@ -19,8 +19,8 @@ public sealed class WordDocument : IDisposable
     private readonly WordProperties _properties = new();
 
     /// <summary>The serializers used by this document instance.</summary>
-    private readonly Func<Abstractions.IDocxSerializer> _docxFactory;
-    private readonly Func<Abstractions.IPdfExporter> _pdfFactory;
+    private readonly Func<IDocxSerializer> _docxFactory;
+    private readonly Func<IPdfExporter> _pdfFactory;
 
     /// <summary>The elements in document order. Exposed for tests and serializers.</summary>
     public IReadOnlyList<WordElement> Elements => _elements.AsReadOnly();
@@ -154,7 +154,7 @@ public sealed class WordDocument : IDisposable
         return Load(new MemoryStream(bytes));
     }
 
-    private static WordDocument LoadInternal(Abstractions.IDocxLoader loader, Stream source)
+    private static WordDocument LoadInternal(IDocxLoader loader, Stream source)
     {
         var doc = new WordDocument();
         loader.Load(doc, source);
@@ -221,7 +221,7 @@ public sealed class WordDocument : IDisposable
     /// Internal constructor for test injection. Uses <see cref="Serializers.Docx"/> /
     /// <see cref="Serializers.Pdf"/> by default.
     /// </summary>
-    internal WordDocument(Func<Abstractions.IDocxSerializer>? docx = null, Func<Abstractions.IPdfExporter>? pdf = null)
+    internal WordDocument(Func<IDocxSerializer>? docx = null, Func<IPdfExporter>? pdf = null)
     {
         _docxFactory = docx ?? Serializers.Docx;
         _pdfFactory  = pdf  ?? Serializers.Pdf;
@@ -719,7 +719,7 @@ public sealed class WordDocument : IDisposable
     public WordDocument Redact(Func<string, bool> selector)
     {
         ArgumentNullException.ThrowIfNull(selector);
-        var redactor = (Serialization.IDocxRedactor)Serializers.Redactor();
+        var redactor = Serializers.Redactor();
         redactor.Redact(this, selector);
         return this;
     }

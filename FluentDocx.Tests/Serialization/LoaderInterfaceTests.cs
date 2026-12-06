@@ -12,12 +12,12 @@ public class LoaderInterfaceTests
     }
 
     [Fact]
-    public void AbstractionsLoader_Load_PopulatesTarget()
+    public void TypedLoader_Load_PopulatesTarget()
     {
         var doc = WordDocument.Create().AddParagraph("hello").AddHeading("H", 1);
         var bytes = Render(doc);
 
-        Abstractions.IDocxLoader loader = new OpenXmlDocxLoader();
+        IDocxLoader loader = new OpenXmlDocxLoader();
         var target = WordDocument.Create();
         loader.Load(target, new MemoryStream(bytes));
 
@@ -25,16 +25,17 @@ public class LoaderInterfaceTests
     }
 
     [Fact]
-    public void AbstractionsLoader_ExtractProperties_ReturnsProperties()
+    public void TypedLoader_ExtractProperties_ReturnsProperties()
     {
         var doc = WordDocument.Create();
         doc.Properties(p => p.Author = "Ada");
         var bytes = Render(doc);
 
-        Abstractions.IDocxLoader loader = new OpenXmlDocxLoader();
+        IDocxLoader loader = new OpenXmlDocxLoader();
         var props = loader.ExtractProperties(new MemoryStream(bytes));
 
-        Assert.IsAssignableFrom<WordProperties>(props);
+        Assert.NotNull(props);
+        Assert.Equal("Ada", props.Author);
     }
 
     [Fact]

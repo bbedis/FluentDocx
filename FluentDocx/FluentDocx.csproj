@@ -23,12 +23,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\FluentDocx.Abstractions\FluentDocx.Abstractions.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
     <!-- Test assembly exercises internal ApplyTo / element ctors (clean-boundary check).
-         The SDK's GenerateAssemblyInfo target reads InternalsVisibleTo ITEMS, not properties. -->
+         The SDK's GenerateAssemblyInfo target reads InternalsVisibleTo ITEMS, not properties.
+         Granted to FluentDocx.Tests and ONLY to FluentDocx.Tests: FluentDocx.Samples must
+         never need it, because Samples is what proves the public API works from outside. -->
     <InternalsVisibleTo Include="FluentDocx.Tests" />
   </ItemGroup>
 

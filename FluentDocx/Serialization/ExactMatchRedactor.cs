@@ -5,16 +5,8 @@ using FluentDocx.Model;
 /// <summary>
 /// Redacts paragraphs where text matches the selector exactly.
 /// </summary>
-public sealed class ExactMatchRedactor : IDocxRedactor, Abstractions.IDocxRedactor
+public sealed class ExactMatchRedactor : IDocxRedactor
 {
-    /// <inheritdoc cref="Abstractions.IDocxRedactor.Redact" />
-    void Abstractions.IDocxRedactor.Redact(System.IO.Stream source, System.IO.Stream target)
-    {
-        // Stream-based redaction delegates to document-level redaction.
-        // The caller is responsible for loading, redacting, and serializing.
-        throw new System.NotImplementedException("Use Redact(WordDocument, Func<string, bool>) for document-level redaction.");
-    }
-
     /// <inheritdoc />
     public void Redact(WordDocument document, Func<string, bool> selector)
     {

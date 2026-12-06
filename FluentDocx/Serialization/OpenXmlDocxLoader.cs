@@ -10,20 +10,8 @@ namespace FluentDocx.Serialization;
 /// Parses paragraphs, headings, tables, images, hyperlinks, lists, and document properties.
 /// Wraps each element extraction in try/catch to produce best-effort partial loads.
 /// </summary>
-public sealed class OpenXmlDocxLoader : IDocxLoader, Abstractions.IDocxLoader
+public sealed class OpenXmlDocxLoader : IDocxLoader
 {
-    /// <inheritdoc cref="Abstractions.IDocxLoader.Load" />
-    void Abstractions.IDocxLoader.Load(object target, Stream source)
-    {
-        Load((WordDocument)target, source);
-    }
-
-    /// <inheritdoc cref="Abstractions.IDocxLoader.ExtractProperties" />
-    object Abstractions.IDocxLoader.ExtractProperties(Stream source)
-    {
-        return ExtractProperties(source);
-    }
-
     /// <inheritdoc />
     public void Load(WordDocument target, Stream source)
     {

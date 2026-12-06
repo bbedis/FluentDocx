@@ -13,14 +13,8 @@ namespace FluentDocx.Serialization;
 /// <c>.docx</c> package. Text escaping (XML metacharacters, non-ASCII, newlines)
 /// is handled by the SDK — we never hand-escape.
 /// </summary>
-public sealed class OpenXmlDocxSerializer : IDocxSerializer, Abstractions.IDocxSerializer
+public sealed class OpenXmlDocxSerializer : IDocxSerializer
 {
-    /// <inheritdoc cref="Abstractions.IDocxSerializer.Serialize" />
-    void Abstractions.IDocxSerializer.Serialize(object document, Stream target)
-    {
-        Serialize((WordDocument)document, target);
-    }
-
     /// <inheritdoc />
     public void Serialize(WordDocument doc, Stream target)
     {
