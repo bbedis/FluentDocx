@@ -7,8 +7,17 @@ namespace FluentDocx.Model;
 internal sealed class WordRun
 {
     public string Text { get; set; } = string.Empty;
-    public bool Bold { get; set; }
-    public bool Italic { get; set; }
+
+    /// <summary>
+    /// Whether this span is bold. <see langword="null"/> means the run did not say — the
+    /// paragraph's <see cref="WordParagraph.Bold"/> then applies. It used to be a plain
+    /// <see cref="bool"/>, which made "unset" indistinguishable from "not bold" and forced
+    /// the serializers to guess which of the two a paragraph meant.
+    /// </summary>
+    public bool? Bold { get; set; }
+
+    /// <summary>Whether this span is italic. <see langword="null"/> means the run did not say.</summary>
+    public bool? Italic { get; set; }
     public double? FontSize { get; set; }
     public string? FontName { get; set; }
     public WordColor? Color { get; set; }

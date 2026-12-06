@@ -206,14 +206,15 @@ public sealed class WordParagraph : WordElement
     }
 
     /// <summary>Constructs a paragraph from text.</summary>
+    /// <remarks>
+    /// The run is created <em>unformatted</em> — it does not claim "not bold". Setting
+    /// <see cref="Bold"/> and friends afterwards has to reach the run, and a run that had
+    /// already said <c>false</c> would shadow the paragraph's answer.
+    /// </remarks>
     public WordParagraph(string text)
     {
         _text = text ?? string.Empty;
-        var run = new WordRun(_text)
-        {
-            Bold = false, Italic = false, FontSize = null, FontName = null, Color = null
-        };
-        _runs.Add(run);
+        _runs.Add(new WordRun(_text));
     }
 
     /// <summary>Constructs a paragraph pre-built from a WordRunBuilder's runs.</summary>

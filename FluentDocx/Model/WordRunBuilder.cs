@@ -7,8 +7,8 @@ namespace FluentDocx.Model;
 /// </summary>
 public sealed class WordRunBuilder
 {
-    private bool _bold;
-    private bool _italic;
+    private bool? _bold;
+    private bool? _italic;
     private double? _fontSize;
     private string? _fontName;
     private WordColor? _color;
@@ -34,8 +34,8 @@ public sealed class WordRunBuilder
         Runs.Add(run);
 
         // Reset per-run state for the next Text() call.
-        _bold = false;
-        _italic = false;
+        _bold = null;
+        _italic = null;
         _fontSize = null;
         _fontName = null;
         _color = null;
@@ -67,14 +67,14 @@ public sealed class WordRunBuilder
     internal WordParagraph BuildInto(WordParagraph target)
     {
         // Flush any pending formatting state (set after last Text()) into the last run with content.
-        if (Runs.Count > 0 && (_bold || _italic || _fontSize.HasValue || _fontName != null || _color != null || _hyperlinkUrl != null))
+        if (Runs.Count > 0 && (_bold.HasValue || _italic.HasValue || _fontSize.HasValue || _fontName != null || _color != null || _hyperlinkUrl != null))
         {
             // Find the last run with non-empty text to attach pending state.
             var lastContentRun = Runs.Where(r => !string.IsNullOrEmpty(r.Text)).LastOrDefault();
             if (lastContentRun is not null)
             {
-                lastContentRun.Bold  |= _bold;
-                lastContentRun.Italic|= _italic;
+                if (_bold.HasValue)   lastContentRun.Bold   = _bold;
+                if (_italic.HasValue) lastContentRun.Italic = _italic;
                 if (_fontSize.HasValue) lastContentRun.FontSize = _fontSize.Value;
                 if (_fontName != null) lastContentRun.FontName = _fontName;
                 if (_color != null)   lastContentRun.Color     = _color;

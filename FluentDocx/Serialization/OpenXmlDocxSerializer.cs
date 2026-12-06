@@ -581,40 +581,32 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         paragraph.AppendChild(pPr);
 
         // Walk runs — at least one always exists (degenerate single-run).
-        // Distinguish builder-path (Runs populated by WordRunBuilder) from text-path (default empty run).
-        bool isBuilderPath = p.Runs.Any(r => !string.IsNullOrEmpty(r.Text));
-
+        //
+        // The paragraph is the baseline for its runs and a run refines whatever it states.
+        // This used to branch on `p.Runs.Any(r => !string.IsNullOrEmpty(r.Text))`, which is
+        // true for any paragraph constructed with text — so a paragraph built as
+        // `new WordParagraph("…") { Bold = true, FontSize = 28 }` took the run-level path and
+        // lost all of its formatting. WordRun.Bold/Italic are nullable now, so "the run did
+        // not say" is a distinct value and no guessing is needed.
         foreach (var run in p.Runs)
         {
             var rPr = new RunProperties();
-            if (!isBuilderPath)
-            {
-                // Paragraph-level formatting — apply to each run (usually just one).
-                if (p.Bold)  rPr.AppendChild(new Bold());
-                if (p.Italic) rPr.AppendChild(new Italic());
-                if (p.FontSize is double fontSize)
-                    rPr.AppendChild(new FontSize { Val = RunPropertyMapper.FontSizeHalfPoints(fontSize) });
-                if (!string.IsNullOrEmpty(p.FontName))
-                    rPr.AppendChild(RunPropertyMapper.BuildRunFonts(p.FontName!));
-                // Paragraph-level text color overrides run-level.
-                if (p.Color is WordColor paraClr)
-                    rPr.AppendChild(new DocumentFormat.OpenXml.Wordprocessing.Color { Val = paraClr.Hex });
-            }
-            else
-            {
-                // Run-level formatting (set by WordRunBuilder).
-                if (run.Bold)  rPr.AppendChild(new Bold());
-                if (run.Italic) rPr.AppendChild(new Italic());
-                if (run.FontSize is double fontSize)
-                    rPr.AppendChild(new FontSize { Val = RunPropertyMapper.FontSizeHalfPoints(fontSize) });
-                if (!string.IsNullOrEmpty(run.FontName))
-                    rPr.AppendChild(RunPropertyMapper.BuildRunFonts(run.FontName!));
-                // Paragraph-level text color takes precedence over run-level.
-                if (p.Color is WordColor paraClr)
-                    rPr.AppendChild(new DocumentFormat.OpenXml.Wordprocessing.Color { Val = paraClr.Hex });
-                else if (run.Color is WordColor color)
-                    rPr.AppendChild(new DocumentFormat.OpenXml.Wordprocessing.Color { Val = color.Hex });
-            }
+
+            if ((run.Bold ?? p.Bold) is true)
+                rPr.AppendChild(new Bold());
+
+            if ((run.Italic ?? p.Italic) is true)
+                rPr.AppendChild(new Italic());
+
+            if ((run.FontSize ?? p.FontSize) is double fontSize)
+                rPr.AppendChild(new FontSize { Val = RunPropertyMapper.FontSizeHalfPoints(fontSize) });
+
+            var fontName = string.IsNullOrEmpty(run.FontName) ? p.FontName : run.FontName;
+            if (!string.IsNullOrEmpty(fontName))
+                rPr.AppendChild(RunPropertyMapper.BuildRunFonts(fontName!));
+
+            if ((run.Color ?? p.Color) is WordColor color)
+                rPr.AppendChild(new DocumentFormat.OpenXml.Wordprocessing.Color { Val = color.Hex });
 
             var runElement = new Run();
             if (rPr.ChildElements.Count > 0) runElement.AppendChild(rPr);
@@ -873,7 +865,14 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         var paragraph = new Paragraph();
         foreach (var run in p.Runs)
         {
-            var ooxmlRun = ToRun(run.Text, run.Bold, run.Italic, run.FontSize, run.FontName, run.Color);
+            // Same rule as the body: the paragraph is the baseline, a run refines it.
+            var ooxmlRun = ToRun(
+                run.Text,
+                run.Bold ?? p.Bold,
+                run.Italic ?? p.Italic,
+                run.FontSize ?? p.FontSize,
+                string.IsNullOrEmpty(run.FontName) ? p.FontName : run.FontName,
+                run.Color ?? p.Color);
             paragraph.AppendChild(ooxmlRun);
         }
         // Apply paragraph spacing

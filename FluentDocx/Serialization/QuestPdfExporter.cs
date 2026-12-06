@@ -258,16 +258,16 @@ public sealed class QuestPdfExporter : IPdfExporter
             {
                 case WordAlignment.Center:
                     withSpacing.AlignCenter()
-                        .DefaultTextStyle(style => ApplyRunProperties(style, run, p.HeadingLevel))
+                        .DefaultTextStyle(style => ApplyRunProperties(style, run, p))
                         .Text(run.Text ?? string.Empty);
                     break;
                 case WordAlignment.Right:
                     withSpacing.AlignRight()
-                        .DefaultTextStyle(style => ApplyRunProperties(style, run, p.HeadingLevel))
+                        .DefaultTextStyle(style => ApplyRunProperties(style, run, p))
                         .Text(run.Text ?? string.Empty);
                     break;
                 default:
-                    withSpacing.DefaultTextStyle(style => ApplyRunProperties(style, run, p.HeadingLevel))
+                    withSpacing.DefaultTextStyle(style => ApplyRunProperties(style, run, p))
                         .Text(run.Text ?? string.Empty);
                     break;
             }
@@ -286,36 +286,43 @@ public sealed class QuestPdfExporter : IPdfExporter
             aligner!.Element(el => el.Column(col =>
             {
                 foreach (var run in runs)
-                    col.Item().DefaultTextStyle(style => ApplyRunProperties(style, run, null))
+                    col.Item().DefaultTextStyle(style => ApplyRunProperties(style, run, p))
                         .Text(run.Text ?? string.Empty);
             }));
         }
     }
 
-    private static TextStyle ApplyRunProperties(TextStyle style, WordRun run, int? headingLevel)
+    /// <summary>
+    /// Resolves the formatting for one run: the paragraph is the baseline and the run refines
+    /// whatever it states.
+    /// </summary>
+    /// <remarks>
+    /// This used to read only the run, never the paragraph — so a paragraph built as
+    /// <c>new WordParagraph("…") { FontSize = 28 }</c> exported at the page default regardless
+    /// of what was set. <c>WordRun.Bold</c>/<c>Italic</c> are nullable now, so "the run did not
+    /// say" is a distinct value and the paragraph can supply the answer.
+    /// </remarks>
+    private static TextStyle ApplyRunProperties(TextStyle style, WordRun run, WordParagraph paragraph)
     {
-        if (headingLevel is int level)
-        {
-            var baseStyle = style.Bold().FontSize(HeadingFontSize(level));
+        // A heading's weight and size come first; the paragraph and the run refine them.
+        if (paragraph.HeadingLevel is int level)
+            style = style.Bold().FontSize(HeadingFontSize(level));
 
-            if (run.Bold)   baseStyle = baseStyle.Bold();
-            if (run.Italic) baseStyle = baseStyle.Italic();
-            if (run.FontSize is double fontSizePt) baseStyle = baseStyle.FontSize((float)fontSizePt);
-            // Color: use the run's actual RGB color instead of hardcoded blue.
-            if (run.Color is WordColor colorVal)
-                baseStyle = baseStyle.FontColor(Color.FromRGB(colorVal.R, colorVal.G, colorVal.B));
-            if (!string.IsNullOrEmpty(run.FontName))
-                baseStyle = baseStyle.FontFamily(run.FontName);
+        if ((run.Bold ?? paragraph.Bold) is true)
+            style = style.Bold();
 
-            return baseStyle;
-        }
+        if ((run.Italic ?? paragraph.Italic) is true)
+            style = style.Italic();
 
-        if (run.Bold)   style = style.Bold();
-        if (run.Italic) style = style.Italic();
-        if (run.FontSize is double runSzPt) style = style.FontSize((float)runSzPt);
-        // Color: use the run's actual RGB color.
-        if (run.Color is WordColor runClr)
-            style = style.FontColor(Color.FromRGB(runClr.R, runClr.G, runClr.B));
+        if ((run.FontSize ?? paragraph.FontSize) is double sizePt)
+            style = style.FontSize((float)sizePt);
+
+        var fontName = string.IsNullOrEmpty(run.FontName) ? paragraph.FontName : run.FontName;
+        if (!string.IsNullOrEmpty(fontName))
+            style = style.FontFamily(fontName);
+
+        if ((run.Color ?? paragraph.Color) is WordColor color)
+            style = style.FontColor(Color.FromRGB(color.R, color.G, color.B));
 
         return style;
     }
@@ -423,7 +430,7 @@ public sealed class QuestPdfExporter : IPdfExporter
                 if (p.Runs.Count == 1)
                 {
                     var run = p.Runs[0];
-                    var style = ApplyRunProperties(new TextStyle(), run, p.HeadingLevel);
+                    var style = ApplyRunProperties(new TextStyle(), run, p);
                     IContainer cell = container;
                     if (p.Alignment == WordAlignment.Center)
                         cell = cell.AlignCenter();
@@ -443,7 +450,7 @@ public sealed class QuestPdfExporter : IPdfExporter
                     {
                         foreach (var run in p.Runs)
                         {
-                            var style = ApplyRunProperties(new TextStyle(), run, p.HeadingLevel);
+                            var style = ApplyRunProperties(new TextStyle(), run, p);
                             col.Item().DefaultTextStyle(style).Text(run.Text);
                         }
                     }));
