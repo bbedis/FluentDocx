@@ -498,7 +498,7 @@ public class Phase2CoverageTests
 
         // ApplyTo creates a new WordImage instance with all properties.
         var cloneDoc = WordDocument.Create();
-        img.ApplyTo(cloneDoc);
+        img.ApplyTo(cloneDoc.Model);
 
         var clones = cloneDoc.Elements.OfType<WordImage>().ToList();
         Assert.Single(clones);
@@ -525,7 +525,7 @@ public class Phase2CoverageTests
         var hl = doc.Elements.OfType<WordHyperlink>().Single();
 
         var cloneDoc = WordDocument.Create();
-        hl.ApplyTo(cloneDoc);
+        hl.ApplyTo(cloneDoc.Model);
 
         var clones = cloneDoc.Elements.OfType<WordHyperlink>().ToList();
         Assert.Single(clones);
@@ -552,7 +552,7 @@ public class Phase2CoverageTests
 
         // ApplyTo creates a clone and adds it to the target document.
         var cloneDoc = WordDocument.Create();
-        table.ApplyTo(cloneDoc);
+        table.ApplyTo(cloneDoc.Model);
 
         var clonedTables = cloneDoc.Elements.OfType<WordTable>().ToList();
         Assert.Single(clonedTables);

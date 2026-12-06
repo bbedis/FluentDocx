@@ -21,7 +21,7 @@ public sealed class WordParagraph : WordElement
     internal override void Accept(IElementVisitor visitor, QuestPDF.Infrastructure.IContainer? container) => visitor.Visit(this, container);
 
     /// <inheritdoc/>
-    internal override void ApplyTo(WordDocument target)
+    internal override void ApplyTo(DocumentModel target)
     {
         var p = new WordParagraph(Text);
         p.Bold = Bold;
@@ -34,7 +34,7 @@ public sealed class WordParagraph : WordElement
         p.SpacingAfter = SpacingAfter;
         p.StyleName = StyleName;
         p.Color = Color;
-        target.AddElement(p);
+        target.Add(p);
     }
 
     /// <summary>The paragraph text (back-compat for single-run paragraphs). Never null.</summary>
@@ -83,10 +83,39 @@ public sealed class WordParagraph : WordElement
     /// <summary>Text color for this paragraph (applied to all runs). null = default/black.</summary>
     public WordColor? Color { get; set; }
 
-    internal List<WordRun> _runs = new();
+    private readonly List<WordRun> _runs = new();
 
     /// <summary>The runs for this paragraph. Populated by WordRunBuilder or single-run from flat properties.</summary>
     internal IReadOnlyList<WordRun> Runs => _runs.AsReadOnly();
+
+    /// <summary>
+    /// The live run list. The template layer rewrites run text in place, so it needs the
+    /// list itself rather than a read-only view of it.
+    /// </summary>
+    internal List<WordRun> RunSpans => _runs;
+
+    /// <summary>
+    /// Collapses the flat formatting properties into a single run, for a paragraph built
+    /// through <c>AddParagraph(p =&gt; { p.Text = "…"; p.Bold = true; })</c>. A paragraph
+    /// whose runs already came from a builder is left as it is.
+    /// </summary>
+    internal void CollapseFlatFormatting()
+    {
+        var hasFlatFormatting =
+            Bold || Italic || FontSize.HasValue ||
+            !string.IsNullOrEmpty(FontName) || !string.IsNullOrEmpty(Text);
+        if (!hasFlatFormatting)
+            return;
+
+        _runs.Clear();
+        _runs.Add(new WordRun(Text)
+        {
+            Bold = Bold,
+            Italic = Italic,
+            FontSize = FontSize,
+            FontName = FontName,
+        });
+    }
 
     /// <summary>Constructs a paragraph from text.</summary>
     public WordParagraph(string text)

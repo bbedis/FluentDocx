@@ -12,8 +12,8 @@ public abstract class WordElement
     /// <summary>Accepts a visitor for polymorphic dispatch.</summary>
     internal abstract void Accept(IElementVisitor visitor, IContainer? container);
 
-    /// <summary>Applies (clones) this element to <paramref name="target"/> via polymorphism.
-    /// Eliminates <c>switch(element)</c> in WordDocument — adding a new type only
-    /// requires a new <c>ApplyTo</c>, never modifying the switch loop.</summary>
-    internal abstract void ApplyTo(WordDocument target);
+    /// <summary>Applies (clones) this element into <paramref name="target"/> via polymorphism.
+    /// Eliminates <c>switch(element)</c> when merging or cloning — adding a new type only
+    /// requires a new <c>ApplyTo</c>, never modifying the loop that calls it.</summary>
+    internal abstract void ApplyTo(DocumentModel target);
 }

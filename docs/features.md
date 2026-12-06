@@ -55,7 +55,9 @@ Two things FluentDocx is *not*:
 | **Save** | `Save()`, `SaveAs(path)`, `SavePdf(path)` and async variants, routed by extension |
 | **Output** | `.docx` and `.pdf` |
 
-**Test state:** 524 tests pass (501 core + 23 CvStudio), 0 failures. Line coverage 99.69% (`FluentDocx`), 90.33% branch. Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2, nothing else. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
+**Test state:** 556 tests pass (533 core + 23 CvStudio), 0 failures. Line coverage 99.60% (`FluentDocx`), 89.40% branch. Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2, nothing else. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
+
+**Layout** (v7 §A.2, §B.2): `Model/` holds the elements and `DocumentModel`, the content owner; `Serialization/` holds the writers, the loader, the redactors and `DocumentOutput`, which routes a path to a writer; `Template/` holds `TokenReplacer` and `BatchRenderer`. `WordDocument` is the fluent builder over all of them and owns no state of its own beyond the model it accumulates into.
 
 ### 3.2 CV Studio — `FluentDocx.CvStudio`
 
@@ -100,6 +102,8 @@ FluentDocx            ← the .docx engine and its PDF export feature
 
 `Abstractions`, `Internal`, `Commands` and `Events` are deleted. Shared utilities live as `internal` types in the folder matching their namespace, inside the assembly that uses them. A helper becomes a project only when a second codebase must compile against it.
 
+Inside `FluentDocx`, the folders are `Model/`, `Serialization/`, `Template/` and (from v7 §C.2) `Operations/`. `WordDocument` no longer holds the template engine or the I/O routing — those are `Template/TokenReplacer`, `Template/BatchRenderer` and `Serialization/DocumentOutput`.
+
 `FluentDocx.Conversion` is **not** part of the collapse — it is added later, only when a conversion feature actually needs `PdfPig` or `SkiaSharp`, so that consumers who only write `.docx` never download platform-native rasterizer assets.
 
 ---
@@ -125,7 +129,7 @@ Amended 2026-12-06 in `CLAUDE.md`. The previous rule — "OpenXml + QuestPDF, no
 
 Ordered by what the library is *for*. Full detail in `docs/superpowers/plans/`.
 
-1. **Collapse the solution** — delete the four dead assemblies, restructure `FluentDocx` into `Model/`, `Serialization/` and `Operations/`.
+1. **Collapse the solution** — ✅ done. The four dead assemblies are deleted and `FluentDocx` is restructured into `Model/`, `Serialization/` and `Template/`; `Operations/` arrives with the document-operations step.
 2. **Template engine** — the largest functional gap. Loops, conditionals and content controls over the run-based model, so `{{#each}}` / `{{#if}}` style constructs resolve across fragmented runs. *This does not exist today; `Replace` handles scalar tokens only.*
 3. **DOM completion** — form fields, table of contents, content controls.
 4. **Document operations** — split, compare, tracked changes. Merge and redaction already exist and move into `Operations/`.

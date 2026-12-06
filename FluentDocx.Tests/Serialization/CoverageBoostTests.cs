@@ -47,7 +47,7 @@ public class CoverageBoostTests
                 s.Alignment = WordAlignment.Center;
             });
 
-        var style = doc.Styles["Title"];
+        var style = doc.Model.Styles["Title"];
         Assert.Equal("Title", style.Name);
         Assert.Equal(WordAlignment.Center, style.Alignment);
         Assert.True(style.Bold);

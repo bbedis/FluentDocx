@@ -12,5 +12,5 @@ internal sealed class WordSection : WordElement
     internal override void Accept(IElementVisitor visitor, QuestPDF.Infrastructure.IContainer? container) => visitor.Visit(this, container);
 
     /// <inheritdoc/>
-    internal override void ApplyTo(WordDocument target) => target.AddSection();
+    internal override void ApplyTo(DocumentModel target) => target.Add(new WordSection());
 }

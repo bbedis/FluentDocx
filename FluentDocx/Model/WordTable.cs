@@ -9,14 +9,14 @@ public sealed class WordTable : WordElement
     internal override void Accept(IElementVisitor visitor, QuestPDF.Infrastructure.IContainer? container) => visitor.Visit(this, container);
 
     /// <inheritdoc/>
-    internal override void ApplyTo(WordDocument target)
+    internal override void ApplyTo(DocumentModel target)
     {
         var t = new WordTable();
         foreach (var row in Rows)
         {
             t.AddRow(row.Cells.Select(c => c.Text).ToArray());
         }
-        target.AddElement(t);
+        target.Add(t);
     }
 
     /// <summary>The rows in this table, in order. Mutable — external code can Add/Remove rows.</summary>

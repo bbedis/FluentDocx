@@ -24,7 +24,7 @@ public sealed class RegexRedactor : IDocxRedactor
     {
         ArgumentNullException.ThrowIfNull(document);
         // Use the internal regex pattern for matching and replacement.
-        foreach (var element in document.Elements)
+        foreach (var element in document.Model.Elements)
         {
             if (element is WordParagraph para && !string.IsNullOrEmpty(para.Text))
             {

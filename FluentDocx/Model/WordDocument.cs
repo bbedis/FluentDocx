@@ -1,76 +1,49 @@
 using FluentDocx.Serialization;
+using FluentDocx.Template;
 
 namespace FluentDocx.Model;
 
 /// <summary>
-/// Fluent entry point for building a Word document. Every <c>Add*</c> method
-/// returns <c>this</c> so calls can be chained. The document is the single
-/// source of truth; it is serialized to <c>.docx</c> (Open XML SDK) and
-/// <c>.pdf</c> (QuestPDF) on demand.
+/// Fluent entry point for building a Word document. Every <c>Add*</c> method returns
+/// <c>this</c> so calls can be chained: <c>doc.AddParagraph("hi").Save()</c>.
 /// </summary>
 /// <remarks>
-/// I/O is synchronous in v1. <see cref="IDisposable"/> is implemented to keep the
-/// public surface stable as later versions acquire resources; it is a no-op in v1.
+/// <para>
+/// This class is the <em>builder</em>. What it builds lives in a <see cref="DocumentModel"/>,
+/// the read/write strategies come from <see cref="EngineOptions"/>, the writing itself is
+/// <see cref="DocumentOutput"/>, and token substitution is <see cref="TokenReplacer"/>. What
+/// is left here is the surface a caller chains — accumulation, nothing else.
+/// </para>
+/// <para>
+/// <see cref="IDisposable"/> is implemented to keep the public surface stable as later
+/// versions acquire resources; it holds nothing today.
+/// </para>
 /// </remarks>
 public sealed class WordDocument : IDisposable
 {
-    private readonly List<WordElement> _elements = new();
-    private readonly Dictionary<string, WordStyle> _styles = new();
-    private readonly WordProperties _properties = new();
-
-    /// <summary>The strategies this document uses. Fixed at construction; never changes.</summary>
+    private readonly DocumentModel _model;
     private readonly EngineOptions _options;
+    private readonly DocumentOutput _output;
 
-    /// <summary>The elements in document order. Exposed for tests and serializers.</summary>
-    public IReadOnlyList<WordElement> Elements => _elements.AsReadOnly();
+    /// <summary>The content this document accumulates. Internal — see <see cref="DocumentModel"/>.</summary>
+    internal DocumentModel Model => _model;
 
-    /// <summary>Adds an element directly (used by polymorphic <c>ApplyTo</c> from CloneForMerge).</summary>
-    internal void AddElement(WordElement element) => _elements.Add(element);
-
-    /// <summary>
-    /// Adds a collection of elements to the document. Used by high-level builders (e.g., CvStudio)
-    /// to append their rendered output in bulk.
-    /// </summary>
-    public void AddElements(IEnumerable<WordElement> elements)
-    {
-        ArgumentNullException.ThrowIfNull(elements);
-        foreach (var element in elements)
-            _elements.Add(element);
-    }
-
-    /// <summary>
-    /// The document-global header content, or <see langword="null"/> if none was set.
-    /// Internal content model consumed by the serializers; configured through
-    /// <see cref="Header(Action{WordPageContentBuilder})"/>.
-    /// </summary>
-    internal WordPageContent? HeaderContent { get; private set; }
-
-    /// <summary>
-    /// The document-global footer content, or <see langword="null"/> if none was set.
-    /// Internal content model consumed by the serializers; configured through
-    /// <see cref="Footer(Action{WordPageContentBuilder})"/>.
-    /// </summary>
-    internal WordPageContent? FooterContent { get; private set; }
-
-    /// <summary>The page orientation for this document. Default: Portrait.</summary>
-    internal WordPageOrientation PageOrientation { get; set; } = WordPageOrientation.Portrait;
-
-    /// <summary>The watermark configuration for this document, or <see langword="null"/> if none.</summary>
-    internal WordWatermark? WatermarkContent { get; set; }
+    /// <summary>The elements in document order.</summary>
+    public IReadOnlyList<WordElement> Elements => _model.Elements;
 
     #region Page orientation
 
     /// <summary>Switches the page layout to landscape.</summary>
     public WordDocument Landscape()
     {
-        PageOrientation = WordPageOrientation.Landscape;
+        _model.PageOrientation = WordPageOrientation.Landscape;
         return this;
     }
 
     /// <summary>Switches the page layout to portrait (default).</summary>
     public WordDocument Portrait()
     {
-        PageOrientation = WordPageOrientation.Portrait;
+        _model.PageOrientation = WordPageOrientation.Portrait;
         return this;
     }
 
@@ -82,7 +55,7 @@ public sealed class WordDocument : IDisposable
     public WordDocument SetWatermark(string text, WordColor? color = null, double? fontSize = null)
     {
         ArgumentNullException.ThrowIfNull(text);
-        WatermarkContent = new WordWatermark
+        _model.Watermark = new WordWatermark
         {
             Text = text,
             Color = color,
@@ -94,7 +67,7 @@ public sealed class WordDocument : IDisposable
     /// <summary>Clears any previously set watermark.</summary>
     public WordDocument ClearWatermark()
     {
-        WatermarkContent = null;
+        _model.Watermark = null;
         return this;
     }
 
@@ -133,7 +106,8 @@ public sealed class WordDocument : IDisposable
     {
         ArgumentNullException.ThrowIfNull(path);
         ArgumentNullException.ThrowIfNull(options);
-        var doc = new WordDocument(options) { _path = path };
+        var doc = new WordDocument(options);
+        doc.Model.OutputPath = path;
         return doc;
     }
 
@@ -195,8 +169,7 @@ public sealed class WordDocument : IDisposable
     public void Append(WordDocument other)
     {
         ArgumentNullException.ThrowIfNull(other);
-        foreach (var element in other._elements)
-            element.ApplyTo(this);
+        _model.AppendFrom(other._model);
     }
 
     /// <summary>
@@ -266,7 +239,17 @@ public sealed class WordDocument : IDisposable
     /// </summary>
     internal WordDocument(EngineOptions? options = null)
     {
+        _model = new DocumentModel();
         _options = options ?? EngineOptions.Default;
+        _output = new DocumentOutput(_options);
+    }
+
+    /// <summary>Constructs a document over an existing model, for cloning.</summary>
+    private WordDocument(DocumentModel model, EngineOptions options)
+    {
+        _model = model;
+        _options = options;
+        _output = new DocumentOutput(options);
     }
 
     #endregion
@@ -284,14 +267,14 @@ public sealed class WordDocument : IDisposable
                 "Heading level must be between 1 and 9.");
         }
 
-        _elements.Add(new WordParagraph(text ?? string.Empty) { HeadingLevel = level });
+        _model.Add(new WordParagraph(text ?? string.Empty) { HeadingLevel = level });
         return this;
     }
 
     /// <summary>Adds a body paragraph with the given text.</summary>
     public WordDocument AddParagraph(string text)
     {
-        _elements.Add(new WordParagraph(text ?? string.Empty));
+        _model.Add(new WordParagraph(text ?? string.Empty));
         return this;
     }
 
@@ -303,21 +286,8 @@ public sealed class WordDocument : IDisposable
         ArgumentNullException.ThrowIfNull(configure);
         var paragraph = new WordParagraph(string.Empty);
         configure(paragraph);
-
-        // If user set Text/Bold/Italic/FontSize/FontName via flat properties,
-        // replace the default empty run with a single formatted run.
-        if (paragraph.Bold || paragraph.Italic || paragraph.FontSize.HasValue || !string.IsNullOrEmpty(paragraph.FontName) || !string.IsNullOrEmpty(paragraph.Text))
-        {
-            paragraph._runs.Clear();
-            var run = new WordRun(paragraph.Text)
-            {
-                Bold = paragraph.Bold, Italic = paragraph.Italic,
-                FontSize = paragraph.FontSize, FontName = paragraph.FontName
-            };
-            paragraph._runs.Add(run);
-        }
-
-        _elements.Add(paragraph);
+        paragraph.CollapseFlatFormatting();
+        _model.Add(paragraph);
         return this;
     }
 
@@ -330,7 +300,7 @@ public sealed class WordDocument : IDisposable
         ArgumentNullException.ThrowIfNull(configure);
         var table = new WordTable();
         configure(table);
-        _elements.Add(table);
+        _model.Add(table);
         return this;
     }
 
@@ -346,7 +316,7 @@ public sealed class WordDocument : IDisposable
         ArgumentNullException.ThrowIfNull(configure);
         var builder = new WordPageContentBuilder();
         configure(builder);
-        HeaderContent = builder.Build();
+        _model.HeaderContent = builder.Build();
         return this;
     }
 
@@ -358,7 +328,7 @@ public sealed class WordDocument : IDisposable
         ArgumentNullException.ThrowIfNull(configure);
         var builder = new WordPageContentBuilder();
         configure(builder);
-        FooterContent = builder.Build();
+        _model.FooterContent = builder.Build();
         return this;
     }
 
@@ -369,7 +339,7 @@ public sealed class WordDocument : IDisposable
     /// <summary>Starts a new section on a new page (a <see cref="WordSection"/> element).</summary>
     public WordDocument AddSection()
     {
-        _elements.Add(new WordSection());
+        _model.Add(new WordSection());
         return this;
     }
 
@@ -385,7 +355,7 @@ public sealed class WordDocument : IDisposable
         configure(builder);
         var paragraph = new WordParagraph();
         builder.BuildInto(paragraph);
-        _elements.Add(paragraph);
+        _model.Add(paragraph);
         return this;
     }
 
@@ -400,7 +370,7 @@ public sealed class WordDocument : IDisposable
         ArgumentNullException.ThrowIfNull(configure);
         var style = new WordStyle(name);
         configure(style);
-        _styles[name] = style;
+        _model.DefineStyle(style);
         return this;
     }
 
@@ -408,9 +378,12 @@ public sealed class WordDocument : IDisposable
     public WordDocument Properties(Action<WordProperties> configure)
     {
         ArgumentNullException.ThrowIfNull(configure);
-        configure(_properties);
+        configure(_model.Properties);
         return this;
     }
+
+    /// <summary>The document metadata (author, title, etc.).</summary>
+    public WordProperties PropertiesModel => _model.Properties;
 
     #endregion
 
@@ -419,14 +392,14 @@ public sealed class WordDocument : IDisposable
     /// <summary>Adds an inline image from raw bytes.</summary>
     public WordDocument AddImage(byte[] data, string format)
     {
-        _elements.Add(new WordImage(data, format));
+        _model.Add(new WordImage(data, format));
         return this;
     }
 
     /// <summary>Adds an inline image from raw bytes with optional dimensions.</summary>
     public WordDocument AddImage(byte[] data, string format, double? widthPt = null, double? heightPt = null)
     {
-        _elements.Add(new WordImage(data, format, widthPt, heightPt));
+        _model.Add(new WordImage(data, format, widthPt, heightPt));
         return this;
     }
 
@@ -454,7 +427,7 @@ public sealed class WordDocument : IDisposable
     /// <summary>Adds a hyperlink element.</summary>
     public WordDocument AddHyperlink(string text, string url)
     {
-        _elements.Add(new WordHyperlink(text, url));
+        _model.Add(new WordHyperlink(text, url));
         return this;
     }
 
@@ -465,14 +438,14 @@ public sealed class WordDocument : IDisposable
     /// <summary>Adds a bulleted list item.</summary>
     public WordDocument AddBullet(string text)
     {
-        _elements.Add(new WordListItem(text ?? string.Empty, isNumbered: false));
+        _model.Add(new WordListItem(text ?? string.Empty, isNumbered: false));
         return this;
     }
 
     /// <summary>Adds a numbered list item.</summary>
     public WordDocument AddNumber(string text)
     {
-        _elements.Add(new WordListItem(text ?? string.Empty, isNumbered: true));
+        _model.Add(new WordListItem(text ?? string.Empty, isNumbered: true));
         return this;
     }
 
@@ -488,7 +461,7 @@ public sealed class WordDocument : IDisposable
     public WordDocument AddFootnote(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        _elements.Add(new WordFootnote(text));
+        _model.Add(new WordFootnote(text));
         return this;
     }
 
@@ -500,7 +473,7 @@ public sealed class WordDocument : IDisposable
     public WordDocument AddEndnote(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        _elements.Add(new WordEndnote(text));
+        _model.Add(new WordEndnote(text));
         return this;
     }
 
@@ -512,7 +485,7 @@ public sealed class WordDocument : IDisposable
     public WordDocument AddComment(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        _elements.Add(new WordComment(text));
+        _model.Add(new WordComment(text));
         return this;
     }
 
@@ -526,130 +499,60 @@ public sealed class WordDocument : IDisposable
         ArgumentNullException.ThrowIfNull(configure);
         var comment = new WordComment();
         configure(comment);
-        _elements.Add(comment);
+        _model.Add(comment);
         return this;
     }
 
     #endregion
 
-    #region Styles and properties (accessors)
+    #region Bulk accumulation
 
-    /// <summary>The registered styles, exposed for serializers.</summary>
-    internal IReadOnlyDictionary<string, WordStyle> Styles => _styles.AsReadOnly();
+    /// <summary>
+    /// Adds a collection of elements to the document. Used by high-level builders (e.g., CvStudio)
+    /// to append their rendered output in bulk.
+    /// </summary>
+    public void AddElements(IEnumerable<WordElement> elements) => _model.AddRange(elements);
 
-    /// <summary>The document metadata (author, title, etc.).</summary>
-    public WordProperties PropertiesModel => _properties;
+    /// <summary>
+    /// Adds one element directly. Used by the loader, which reconstructs a document
+    /// element by element.
+    /// </summary>
+    internal void AddElement(WordElement element) => _model.Add(element);
 
     #endregion
 
-    #region Synchronous I/O routing
+    #region Synchronous I/O
 
     /// <summary>
     /// Writes the document to the path stored by <see cref="Create(string)"/>, routing by extension.
     /// </summary>
-    public void Save()
-    {
-        if (_path is null)
-            throw new InvalidOperationException(
-                "No output path. Provide one via Create(path), or call SaveAs(path)/SavePdf(path).");
-        SaveAs(_path);
-    }
+    public void Save() => _output.Save(this);
 
     /// <summary>Writes to <paramref name="path"/>, routing by (case-insensitive) extension.</summary>
-    public void SaveAs(string path)
-    {
-        ArgumentNullException.ThrowIfNull(path);
-        switch (Path.GetExtension(path).ToLowerInvariant())
-        {
-            case ".docx":
-                WriteFile(path, stream => _options.Docx().Serialize(this, stream));
-                break;
-            case ".pdf":
-                WriteFile(path, stream => _options.Pdf().Export(this, stream));
-                break;
-            default:
-                throw new ArgumentException(
-                    $"Unrecognized file extension '{Path.GetExtension(path)}'. Expected .docx or .pdf.",
-                    nameof(path));
-        }
-    }
+    public void SaveAs(string path) => _output.SaveAs(this, path);
 
     /// <summary>Forces a PDF export to <paramref name="path"/>, regardless of extension.</summary>
-    public void SavePdf(string path)
-    {
-        ArgumentNullException.ThrowIfNull(path);
-        WriteFile(path, stream => _options.Pdf().Export(this, stream));
-    }
+    public void SavePdf(string path) => _output.SavePdf(this, path);
 
     #endregion
 
-    #region Asynchronous I/O routing
+    #region Asynchronous I/O
 
     /// <summary>
-    /// Writes the document to the path stored by <see cref="Create(string)"/> asynchronously, 
+    /// Writes the document to the path stored by <see cref="Create(string)"/> asynchronously,
     /// routing by extension.
     /// </summary>
-    public async Task SaveAsync()
-    {
-        if (_path is null)
-            throw new InvalidOperationException(
-                "No output path. Provide one via Create(path), or call SaveAsAsync(path)/SavePdfAsync(path).");
-        await SaveAsAsync(_path);
-    }
+    public Task SaveAsync() => _output.SaveAsync(this);
 
     /// <summary>Writes to <paramref name="path"/> asynchronously, routing by (case-insensitive) extension.</summary>
-    public async Task SaveAsAsync(string path)
-    {
-        ArgumentNullException.ThrowIfNull(path);
-        switch (Path.GetExtension(path).ToLowerInvariant())
-        {
-            case ".docx":
-                await WriteFileAsync(path, s => _options.Docx().Serialize(this, s));
-                break;
-            case ".pdf":
-                await WriteFileAsync(path, s => _options.Pdf().Export(this, s));
-                break;
-            default:
-                throw new ArgumentException(
-                    $"Unrecognized file extension '{Path.GetExtension(path)}'. Expected .docx or .pdf.",
-                    nameof(path));
-        }
-    }
+    public Task SaveAsAsync(string path) => _output.SaveAsAsync(this, path);
 
     /// <summary>Forces an asynchronous PDF export to <paramref name="path"/>, regardless of extension.</summary>
-    public async Task SavePdfAsync(string path)
-    {
-        ArgumentNullException.ThrowIfNull(path);
-        await WriteFileAsync(path, s => _options.Pdf().Export(this, s));
-    }
+    public Task SavePdfAsync(string path) => _output.SavePdfAsync(this, path);
 
     #endregion
 
-    #region File helpers
-
-    private void WriteFile(string path, Action<Stream> write)
-    {
-        using var stream = File.Create(path);
-        write(stream);
-    }
-
-    /// <summary>Writes bytes to a file asynchronously.</summary>
-    private static async Task WriteFileAsync(string path, Action<Stream> write)
-    {
-        var ms = new MemoryStream();
-        write(ms);
-        ms.Seek(0, SeekOrigin.Begin);
-        await using var fs = new FileStream(path, FileMode.Create, FileAccess.Write, 
-            FileShare.None, bufferSize: 4096, useAsync: true);
-        await ms.CopyToAsync(fs);
-    }
-
-    /// <summary>The stored path from <see cref="Create(string)"/>; null if not set.</summary>
-    private string? _path;
-
-    #endregion
-
-    #region Template engine
+    #region Template
 
     /// <summary>
     /// Replaces all occurrences of the template token <c>"{{<paramref name="key"/>}}" </c> in
@@ -657,40 +560,7 @@ public sealed class WordDocument : IDisposable
     /// </summary>
     public WordDocument Replace(string key, string? value)
     {
-        ArgumentNullException.ThrowIfNull(key);
-        var token = "{{" + key + "}}";
-        foreach (var element in _elements)
-        {
-            if (element is WordParagraph para)
-            {
-                // Update Text property for backward compat.
-                if (!string.IsNullOrEmpty(para.Text) && para.Text.Contains(token))
-                    para.Text = para.Text.Replace(token, value ?? string.Empty);
-                // Join all runs, replace token, then split back to runs proportionally.
-                var runs = para._runs.ToList();
-                var combined = string.Concat(runs.Select(r => r.Text));
-                if (!combined.Contains(token)) continue;
-                var replaced = combined.Replace(token, value ?? string.Empty);
-                // Distribute character spans across runs proportionally.
-                var idx = 0;
-                foreach (var run in runs)
-                {
-                    var span = Math.Min(replaced.Length - idx, run.Text.Length);
-                    if (span > 0)
-                    {
-                        run.Text = replaced.Substring(idx, span);
-                        idx += span;
-                    }
-                    else
-                    {
-                        run.Text = string.Empty;
-                    }
-                }
-                // If runs consumed less text than replaced, pad last run.
-                if (idx < replaced.Length && runs.Count > 0)
-                    runs[runs.Count - 1].Text += replaced.Substring(idx);
-            }
-        }
+        TokenReplacer.Replace(_model, key, value);
         return this;
     }
 
@@ -705,22 +575,7 @@ public sealed class WordDocument : IDisposable
         ArgumentNullException.ThrowIfNull(outputPath);
         ArgumentNullException.ThrowIfNull(extension);
 
-        var validExtensions = new[] { "docx", "pdf" };
-        if (!validExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase))
-            throw new ArgumentException($"Unsupported extension '{extension}'. Expected docx or pdf.", nameof(extension));
-
-        Directory.CreateDirectory(outputPath);
-
-        int index = 0;
-        foreach (var record in records)
-        {
-            var clone = CloneForMerge();
-            fill(record, clone);
-            var fileName = Path.Combine(outputPath, $"{index}.{extension}");
-            clone.SaveAs(fileName);
-            index++;
-        }
-
+        new BatchRenderer(this, extension).Render(records, fill, outputPath);
         return this;
     }
 
@@ -740,43 +595,25 @@ public sealed class WordDocument : IDisposable
         ArgumentNullException.ThrowIfNull(outputPath);
         ArgumentNullException.ThrowIfNull(extension);
 
-        var validExtensions = new[] { "docx", "pdf" };
-        if (!validExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase))
-            throw new ArgumentException($"Unsupported extension '{extension}'. Expected docx or pdf.", nameof(extension));
-
-        Directory.CreateDirectory(outputPath);
-
-        int index = 0;
-        foreach (var record in records)
-        {
-            var clone = CloneForMerge();
-            await fill(record, clone);
-            var fileName = Path.Combine(outputPath, $"{index}.{extension}");
-            await clone.SaveAsAsync(fileName);
-            index++;
-        }
+        await new BatchRenderer(this, extension).RenderAsync(records, fill, outputPath);
     }
 
     /// <summary>Redacts paragraph/bullet text matching the selector.</summary>
     public WordDocument Redact(Func<string, bool> selector)
     {
         ArgumentNullException.ThrowIfNull(selector);
-        var redactor = _options.Redactor();
-        redactor.Redact(this, selector);
+        _options.Redactor().Redact(this, selector);
         return this;
     }
 
-    private WordDocument CloneForMerge()
-    {
-        var clone = new WordDocument(_options);
-        // Deep-copy elements via polymorphism: each element knows how to apply itself.
-        foreach (var element in _elements)
-            element.ApplyTo(clone);
-        return clone;
-    }
+    /// <summary>
+    /// A new document carrying a copy of this one's content and the same strategies.
+    /// The batch renderer clones once per record.
+    /// </summary>
+    internal WordDocument CloneContent() => new(_model.CloneContent(), _options);
 
     #endregion
 
-    /// <summary>Reserved for future resource cleanup; a no-op in v1.</summary>
+    /// <summary>Reserved for future resource cleanup; a no-op today.</summary>
     public void Dispose() { }
 }

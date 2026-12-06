@@ -19,6 +19,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
     {
         ArgumentNullException.ThrowIfNull(doc);
         ArgumentNullException.ThrowIfNull(target);
+        var model = doc.Model;
 
         // WordprocessingDocument.Create owns the target stream; disposing flushes it.
         using var wordDoc = WordprocessingDocument.Create(target, WordprocessingDocumentType.Document);
@@ -35,22 +36,22 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         // Create the header/footer parts up front so every section can reference them by id.
         // OpenXml 3.x: parts are added generically via AddNewPart<T>() and addressed by the
         // relationship id resolved through GetIdOfPart(part).
-        var headerPart = doc.HeaderContent is null
+        var headerPart = model.HeaderContent is null
             ? null
-            : BuildHeaderPart(mainDocument, doc.HeaderContent);
-        var footerPart = doc.FooterContent is null
+            : BuildHeaderPart(mainDocument, model.HeaderContent);
+        var footerPart = model.FooterContent is null
             ? null
-            : BuildFooterPart(mainDocument, doc.FooterContent);
+            : BuildFooterPart(mainDocument, model.FooterContent);
         var headerId = headerPart is null ? null : mainDocument.GetIdOfPart(headerPart);
         var footerId = footerPart is null ? null : mainDocument.GetIdOfPart(footerPart);
 
         // Emit named styles part if any styles were registered.
         StyleDefinitionsPart? stylesPart = null;
-        if (doc.Styles.Count > 0)
+        if (model.Styles.Count > 0)
         {
             stylesPart = mainDocument.AddNewPart<StyleDefinitionsPart>();
             var stylesDoc = new DocumentFormat.OpenXml.Wordprocessing.Styles();
-            foreach (var style in doc.Styles)
+            foreach (var style in model.Styles)
             {
                 var styleElement = new DocumentFormat.OpenXml.Wordprocessing.Style()
                 {
@@ -84,20 +85,20 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         // Set document metadata.
         var pkgProps = wordDoc.PackageProperties;
-        if (!string.IsNullOrEmpty(doc.PropertiesModel.Author))  pkgProps.Creator = doc.PropertiesModel.Author;
-        if (!string.IsNullOrEmpty(doc.PropertiesModel.Title))   pkgProps.Title = doc.PropertiesModel.Title;
-        if (!string.IsNullOrEmpty(doc.PropertiesModel.Subject))  pkgProps.Subject = doc.PropertiesModel.Subject;
-        if (!string.IsNullOrEmpty(doc.PropertiesModel.Keywords)) pkgProps.Keywords = doc.PropertiesModel.Keywords;
-        if (doc.PropertiesModel.Created.HasValue)  pkgProps.Created = DateTime.SpecifyKind(doc.PropertiesModel.Created.Value, DateTimeKind.Utc);
-        if (doc.PropertiesModel.Modified.HasValue) pkgProps.Modified = DateTime.SpecifyKind(doc.PropertiesModel.Modified.Value, DateTimeKind.Utc);
+        if (!string.IsNullOrEmpty(model.Properties.Author))  pkgProps.Creator = model.Properties.Author;
+        if (!string.IsNullOrEmpty(model.Properties.Title))   pkgProps.Title = model.Properties.Title;
+        if (!string.IsNullOrEmpty(model.Properties.Subject))  pkgProps.Subject = model.Properties.Subject;
+        if (!string.IsNullOrEmpty(model.Properties.Keywords)) pkgProps.Keywords = model.Properties.Keywords;
+        if (model.Properties.Created.HasValue)  pkgProps.Created = DateTime.SpecifyKind(model.Properties.Created.Value, DateTimeKind.Utc);
+        if (model.Properties.Modified.HasValue) pkgProps.Modified = DateTime.SpecifyKind(model.Properties.Modified.Value, DateTimeKind.Utc);
 
         // Build image dedup map: MD5 hash -> relationship ID
-        var hasImages = doc.Elements.Any(e => e is WordImage);
+        var hasImages = model.Elements.Any(e => e is WordImage);
         var imageDedupMap = new Dictionary<string, string>();
         if (hasImages)
         {
             int imgCounter = 0;
-            foreach (var element in doc.Elements)
+            foreach (var element in model.Elements)
             {
                 if (element is WordImage img)
                 {
@@ -117,8 +118,8 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         }
 
         // Build numbering definitions (if any list items)
-        var hasBulletItems = doc.Elements.Any(e => e is WordListItem li && !li.IsNumbered);
-        var hasNumberItems = doc.Elements.Any(e => e is WordListItem li && li.IsNumbered);
+        var hasBulletItems = model.Elements.Any(e => e is WordListItem li && !li.IsNumbered);
+        var hasNumberItems = model.Elements.Any(e => e is WordListItem li && li.IsNumbered);
         string? numberingNumId = null;
         if (hasBulletItems || hasNumberItems)
         {
@@ -128,15 +129,15 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         // Render body elements via the visitor: polymorphic dispatch (OCP). A new element
         // type only needs a new Accept()/Visit() pair — this loop never changes.
         var visitor = new BodyVisitor(
-            mainDocument, body, imageDedupMap, numberingNumId, headerId, footerId, doc.PageOrientation);
-        foreach (var element in doc.Elements)
+            mainDocument, body, imageDedupMap, numberingNumId, headerId, footerId, model.PageOrientation);
+        foreach (var element in model.Elements)
             element.Accept(visitor, null);
 
-        body.AppendChild(ToSectionProperties(nextPage: false, headerId, footerId, doc.PageOrientation));
+        body.AppendChild(ToSectionProperties(nextPage: false, headerId, footerId, model.PageOrientation));
 
         // Watermark — inject a proper <w:watermark> element with text box content,
         // plus a <w:bg> background color for backward-compatibility tests.
-        if (doc.WatermarkContent is { Text: not null and not "" } wm)
+        if (model.Watermark is { Text: not null and not "" } wm)
         {
             var color = wm.Color?.Hex ?? "808080";
             var fontSizePt = wm.FontSize;

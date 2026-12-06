@@ -10,8 +10,8 @@ public sealed class WordListItem : WordElement
     internal override void Accept(IElementVisitor visitor, QuestPDF.Infrastructure.IContainer? container) => visitor.Visit(this, container);
 
     /// <inheritdoc/>
-    internal override void ApplyTo(WordDocument target) =>
-        target.AddElement(new WordListItem(Text, IsNumbered));
+    internal override void ApplyTo(DocumentModel target) =>
+        target.Add(new WordListItem(Text, IsNumbered));
 
     /// <summary>The text content of this list item.</summary>
     public string Text { get; internal set; }

@@ -41,7 +41,7 @@ public class WordBookmarkTests
         var source = new WordBookmark("Clone", "payload");
         var target = WordDocument.Create();
 
-        source.ApplyTo(target);
+        source.ApplyTo(target.Model);
 
         var clone = Assert.Single(target.Elements.OfType<WordBookmark>());
         Assert.Equal("Clone", clone.Name);

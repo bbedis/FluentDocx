@@ -17,6 +17,7 @@ public sealed class QuestPdfExporter : IPdfExporter
     {
         ArgumentNullException.ThrowIfNull(doc);
         ArgumentNullException.ThrowIfNull(target);
+        var model = doc.Model;
 
         if (QuestPDF.Settings.License is null)
             QuestPDF.Settings.License = LicenseType.Community;
@@ -28,7 +29,7 @@ public sealed class QuestPdfExporter : IPdfExporter
         QuestPDF.Settings.ThrowOnMissingFontFamilies = false;
         QuestPDF.Settings.ThrowOnMissingTextGlyphs = false;
 
-        var docProps = doc.PropertiesModel;
+        var docProps = model.Properties;
         var meta = new DocumentMetadata();
         if (!string.IsNullOrEmpty(docProps.Author))  meta.Author = docProps.Author!;
         if (!string.IsNullOrEmpty(docProps.Title))    meta.Title = docProps.Title!;
@@ -40,13 +41,13 @@ public sealed class QuestPdfExporter : IPdfExporter
             container.Page(page =>
             {
                 // Page orientation: A4 portrait (default) or landscape.
-                var pageSize = doc.PageOrientation == WordPageOrientation.Landscape
+                var pageSize = model.PageOrientation == WordPageOrientation.Landscape
                     ? PageSizes.A4.Landscape()
                     : PageSizes.A4.Portrait();
                 page.Size(pageSize);
 
                 // Watermark: behind-content overlay, renders once per page.
-                if (doc.WatermarkContent is { Text: not null and not "" } wm)
+                if (model.Watermark is { Text: not null and not "" } wm)
                 {
                     var color = Color.FromRGB(wm.Color?.R ?? 192, wm.Color?.G ?? 192, wm.Color?.B ?? 192);
                     page.Background()
@@ -67,18 +68,18 @@ public sealed class QuestPdfExporter : IPdfExporter
 
                 page.DefaultTextStyle(style => style.FontFamily("Lato").FontSize(12));
 
-                if (doc.HeaderContent is not null)
-                    RenderPageContent(page.Header(), doc.HeaderContent);
+                if (model.HeaderContent is not null)
+                    RenderPageContent(page.Header(), model.HeaderContent);
 
                 var visitor = new BodyVisitor();
                 page.Content().Column(column =>
                 {
-                    foreach (var element in doc.Elements)
+                    foreach (var element in model.Elements)
                         element.Accept(visitor, column.Item());
                 });
 
-                if (doc.FooterContent is not null)
-                    RenderPageContent(page.Footer(), doc.FooterContent);
+                if (model.FooterContent is not null)
+                    RenderPageContent(page.Footer(), model.FooterContent);
             });
         }).WithMetadata(meta);
 

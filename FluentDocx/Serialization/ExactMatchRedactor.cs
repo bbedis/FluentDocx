@@ -13,7 +13,7 @@ public sealed class ExactMatchRedactor : IDocxRedactor
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(selector);
 
-        foreach (var element in document.Elements)
+        foreach (var element in document.Model.Elements)
         {
             if (element is WordParagraph para && selector(para.Text))
                 para.Text = string.Empty;

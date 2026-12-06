@@ -10,10 +10,10 @@ public sealed class WordBookmark : WordElement
     internal override void Accept(IElementVisitor visitor, QuestPDF.Infrastructure.IContainer? container) => visitor.Visit(this, container);
 
     /// <inheritdoc/>
-    internal override void ApplyTo(WordDocument target)
+    internal override void ApplyTo(DocumentModel target)
     {
         var bookmark = new WordBookmark(Name) { Text = Text };
-        target.AddElement(bookmark);
+        target.Add(bookmark);
     }
 
     /// <summary>The bookmark name (unique identifier).</summary>

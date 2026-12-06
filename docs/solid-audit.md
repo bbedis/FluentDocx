@@ -10,14 +10,14 @@ both are deleted. Every figure below was measured on the current tree, not carri
 
 ## Verification baseline
 
-Measured 2026-12-06, after Phase A and B.1 of the v7 plan (`docs/superpowers/plans/2026-12-06-fluentdocx-v7-plan.md`).
+Measured 2026-12-06, after Phases A, B.1 and B.2 of the v7 plan (`docs/superpowers/plans/2026-12-06-fluentdocx-v7-plan.md`).
 
 | Check | Result |
 |---|---|
 | `dotnet build` | 0 errors, net8/9/10 |
-| `dotnet test` | **524 passing** — 501 `FluentDocx.Tests` + 23 `FluentDocx.CvStudio.Tests`, 0 failures |
-| Coverage, `FluentDocx` | **99.69% line**, 90.33% branch |
-| Coverage, `FluentDocx.CvStudio` | **45.56% line** — ⚠ below the ≥95% gate; pre-existing, see §Open |
+| `dotnet test` | **556 passing** — 533 `FluentDocx.Tests` + 23 `FluentDocx.CvStudio.Tests`, 0 failures |
+| Coverage, `FluentDocx` | **99.60% line**, 89.40% branch |
+| Coverage, `FluentDocx.CvStudio` | **33.22% line**, 23.71% branch — ⚠ below the ≥95% gate; pre-existing, see §Open |
 | Solution | **5 projects** — `FluentDocx`, `.Tests`, `.CvStudio`, `.CvStudio.Tests`, `.Samples` |
 | Core dependencies | `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2, nothing else |
 
@@ -63,11 +63,30 @@ there. It removed files it did not create, and failed unrelated tests that happe
 
 ### SRP — Single Responsibility Principle
 
-**`WordDocument` — 740 lines, four responsibilities. ⬜ Open (v7 §B.2).**
-Element accumulation, the fluent builder API, the template engine (`#region Template engine`,
-line 610), and I/O routing all live in one class, plus the DIP factory fields. The template
-`#region` moves to `Template/` under §D.1; merge and redaction move to `Operations/` under §C.2.
-The fluent surface must not change — `doc.AddParagraph("hi").Save()` is the product's value.
+**`WordDocument` — ✅ Resolved in B.2.** It was 782 lines spanning element accumulation, the
+fluent builder API, the template engine and I/O routing. It is now the *builder* only: it
+accumulates and returns `this`. The other three responsibilities have their own classes:
+
+| Responsibility | Now lives in | Lines |
+|---|---|---|
+| Content — elements, styles, properties, header/footer, orientation, watermark | `Model/DocumentModel.cs` | 101 |
+| I/O routing — which writer a path selects, sync and async | `Serialization/DocumentOutput.cs` | 157 |
+| Token substitution — `{{key}}` across fragmented runs | `Template/TokenReplacer.cs` | 83 |
+| Batch rendering — one document per record | `Template/BatchRenderer.cs` | 101 |
+| Fluent accumulation — the `Add*` surface a caller chains | `Model/WordDocument.cs` | 618 |
+
+Two things worth recording about the split:
+
+- **The fluent surface did not change.** `doc.AddParagraph("hi").Save()` still works, and every
+  public member kept its signature. `WordDocument` delegates; it does not re-shape.
+- **`ApplyTo` now targets the model, not the document.** It used to take a `WordDocument`, which
+  meant an element's clone path reached back into the fluent builder — `WordSection.ApplyTo`
+  literally called `target.AddSection()`. It takes a `DocumentModel` now, so the model layer no
+  longer depends on the builder layer.
+
+**What remains in `WordDocument`:** the static `Load` / `Merge` / `MergeAsync` / `Append` /
+`Redact` entry points. Those are document *operations*, which v7 §C.2 moves to `Operations/`;
+they are not one of the four categories §B.2 names, so they stay until that step lands.
 
 **`OpenXmlDocxSerializer` — 948 lines. ⬜ Open, low risk.**
 `Serialize` orchestrates package creation, header/footer parts, styles, numbering, image dedup,
@@ -87,8 +106,8 @@ namespace and folder, with `OpenXmlDocxSerializer` as its only consumer.
 - All eleven element types override `Accept(visitor, container)` → `visitor.Visit(this, container)`.
 - Both serializers dispatch through it: DOCX via `element.Accept(visitor, null)`, PDF via
   `element.Accept(visitor, column.Item())`. The dispatch loop never changes for a new type.
-- `ApplyTo(WordDocument target)` is overridden by the same eleven types, so `CloneForMerge` is
-  polymorphic too. Adding an element type is additive-only.
+- `ApplyTo(DocumentModel target)` is overridden by the same eleven types, so cloning and merging
+  are polymorphic too. Adding an element type is additive-only.
 
 **✅ Resolved in Phase B.1.** `Serializers` is deleted; configuration is per document via
 `EngineOptions`. See §Open for what remains.
@@ -133,12 +152,14 @@ One consequence is fixed, one remains:
 | # | Issue | Principle | Tracked by |
 |---|---|---|---|
 | 1 | ~~`Serializers` exposes `public static` **mutable** serializer properties~~ | DIP | ✅ Fixed — B.1 |
-| 2 | `WordDocument` owns model + builder + routing + templating in 740 lines | SRP | v7 §B.2 |
+| 2 | ~~`WordDocument` owns model + builder + routing + templating in 782 lines~~ | SRP | ✅ Fixed — B.2 |
 | 3 | 13 files under `Model/` reference QuestPDF's `IContainer` | DIP | v7 §B.3 |
-| 4 | `FluentDocx.CvStudio` at 45.56% line coverage against the ≥95% gate | Quality gate | v7 Phase H |
+| 4 | `FluentDocx.CvStudio` at 33.22% line coverage against the ≥95% gate | Quality gate | v7 Phase H |
 | 5 | `Dispose()` is a no-op | LSP | documented; low risk |
 | 6 | `FontSize` unguarded against negative / NaN / infinity | Encapsulation | low risk |
 | 7 | `Style(name)` accepts empty or whitespace names | Encapsulation | low risk |
 | 8 | `OpenXmlDocxSerializer.Serialize` is a 948-line file | SRP | low risk |
+| 9 | `DocumentModel.CloneContent` copies elements only — a batch render of a template that registers styles or a header loses them per record | Correctness | v7 §D.1 |
+| 10 | `WordDocument` still hosts the static `Load` / `Merge` / `Append` / `Redact` entry points | SRP | v7 §C.2 |
 
-Items 2–3 are the remainder of Phase B. Phase B is what makes the engine portable.
+Item 3 is the remainder of Phase B. Phase B is what makes the engine portable.

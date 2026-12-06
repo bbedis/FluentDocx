@@ -10,14 +10,14 @@ public sealed class WordField : WordElement
     internal override void Accept(IElementVisitor visitor, QuestPDF.Infrastructure.IContainer? container) => visitor.Visit(this, container);
 
     /// <inheritdoc/>
-    internal override void ApplyTo(WordDocument target)
+    internal override void ApplyTo(DocumentModel target)
     {
         var field = new WordField(Kind)
         {
             Switches = Switches,
             DisplayResult = DisplayResult,
         };
-        target.AddElement(field);
+        target.Add(field);
     }
 
     /// <summary>The field kind (e.g., PAGE, DATE, NUMPAGES).</summary>

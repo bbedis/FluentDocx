@@ -13,7 +13,7 @@ public sealed class ContainsRedactor : IDocxRedactor
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(selector);
 
-        foreach (var element in document.Elements)
+        foreach (var element in document.Model.Elements)
         {
             if (element is WordParagraph para && !string.IsNullOrEmpty(para.Text) && selector(para.Text))
                 para.Text = string.Empty;

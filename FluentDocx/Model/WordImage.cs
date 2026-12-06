@@ -10,8 +10,8 @@ public sealed class WordImage : WordElement
     internal override void Accept(IElementVisitor visitor, QuestPDF.Infrastructure.IContainer? container) => visitor.Visit(this, container);
 
     /// <inheritdoc/>
-    internal override void ApplyTo(WordDocument target) =>
-        target.AddElement(new WordImage(Data, Format, WidthPt, HeightPt, RotationDeg));
+    internal override void ApplyTo(DocumentModel target) =>
+        target.Add(new WordImage(Data, Format, WidthPt, HeightPt, RotationDeg));
 
     /// <summary>Raw image bytes.</summary>
     public byte[] Data { get; }

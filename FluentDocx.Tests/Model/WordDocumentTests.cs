@@ -156,4 +156,20 @@ public class WordDocumentTests
     public void Footer_NullConfigure_Throws()
         => Assert.Throws<ArgumentNullException>(
             () => WordDocument.Create().Footer(null!));
+
+    [Fact]
+    public void PropertiesModel_ExposesTheConfiguredMetadata()
+    {
+        var doc = WordDocument.Create()
+            .Properties(p =>
+            {
+                p.Author = "Bacem";
+                p.Title = "Rapport";
+            });
+
+        // The accessor is the read side of Properties(...): same instance, same values.
+        Assert.Equal("Bacem", doc.PropertiesModel.Author);
+        Assert.Equal("Rapport", doc.PropertiesModel.Title);
+        Assert.Same(doc.Model.Properties, doc.PropertiesModel);
+    }
 }

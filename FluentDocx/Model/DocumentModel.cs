@@ -1,0 +1,102 @@
+namespace FluentDocx.Model;
+
+/// <summary>
+/// A document's content: its elements in order, plus the side data a serializer needs —
+/// named styles, properties, header and footer, page orientation and the watermark.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <see cref="WordDocument"/> is the fluent surface over this model. Keeping the two apart
+/// is what lets content be read, cloned and transformed without going through the builder
+/// API, and keeps the builder a builder: it accumulates, it does not own.
+/// </para>
+/// <para>
+/// Elements arrive through <see cref="Add"/> and clone themselves through
+/// <see cref="WordElement.ApplyTo"/>, so adding an element type stays additive — a new
+/// override, never a new case in a loop here.
+/// </para>
+/// </remarks>
+internal sealed class DocumentModel
+{
+    private readonly List<WordElement> _elements = new();
+    private readonly Dictionary<string, WordStyle> _styles = new();
+
+    /// <summary>The elements in document order.</summary>
+    public IReadOnlyList<WordElement> Elements => _elements.AsReadOnly();
+
+    /// <summary>The registered styles, keyed by name.</summary>
+    public IReadOnlyDictionary<string, WordStyle> Styles => _styles.AsReadOnly();
+
+    /// <summary>Document metadata — author, title and the rest.</summary>
+    public WordProperties Properties { get; } = new();
+
+    /// <summary>The document-global header content, or <see langword="null"/> if none was set.</summary>
+    public WordPageContent? HeaderContent { get; set; }
+
+    /// <summary>The document-global footer content, or <see langword="null"/> if none was set.</summary>
+    public WordPageContent? FooterContent { get; set; }
+
+    /// <summary>The page orientation. Default: portrait.</summary>
+    public WordPageOrientation PageOrientation { get; set; } = WordPageOrientation.Portrait;
+
+    /// <summary>The watermark configuration, or <see langword="null"/> if none was set.</summary>
+    public WordWatermark? Watermark { get; set; }
+
+    /// <summary>
+    /// The path stored by <c>Create(path)</c>, so a later argument-less <c>Save()</c>
+    /// knows where to write. <see langword="null"/> when the document was created without one.
+    /// </summary>
+    public string? OutputPath { get; set; }
+
+    /// <summary>Appends one element, preserving document order.</summary>
+    /// <exception cref="ArgumentNullException"><paramref name="element"/> is <see langword="null"/>.</exception>
+    public void Add(WordElement element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        _elements.Add(element);
+    }
+
+    /// <summary>Appends several elements, preserving the order given.</summary>
+    /// <exception cref="ArgumentNullException"><paramref name="elements"/> is <see langword="null"/>.</exception>
+    public void AddRange(IEnumerable<WordElement> elements)
+    {
+        ArgumentNullException.ThrowIfNull(elements);
+        foreach (var element in elements)
+            _elements.Add(element);
+    }
+
+    /// <summary>Registers a named style. Last registration per name wins.</summary>
+    /// <exception cref="ArgumentNullException"><paramref name="style"/> is <see langword="null"/>.</exception>
+    public void DefineStyle(WordStyle style)
+    {
+        ArgumentNullException.ThrowIfNull(style);
+        _styles[style.Name] = style;
+    }
+
+    /// <summary>
+    /// Appends a copy of every element in <paramref name="other"/> to this model.
+    /// </summary>
+    /// <remarks>
+    /// Only content travels. Styles, properties, header and footer, orientation and the
+    /// watermark describe the document rather than its flow, so a merge or a batch render
+    /// keeps its own — the template's, not the source's.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="other"/> is <see langword="null"/>.</exception>
+    public void AppendFrom(DocumentModel other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        foreach (var element in other._elements)
+            element.ApplyTo(this);
+    }
+
+    /// <summary>
+    /// A new model holding a copy of this model's elements — the same content-only rule
+    /// <see cref="AppendFrom"/> follows, expressed as a clone.
+    /// </summary>
+    public DocumentModel CloneContent()
+    {
+        var clone = new DocumentModel();
+        clone.AppendFrom(this);
+        return clone;
+    }
+}

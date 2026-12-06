@@ -10,8 +10,8 @@ public sealed class WordHyperlink : WordElement
     internal override void Accept(IElementVisitor visitor, QuestPDF.Infrastructure.IContainer? container) => visitor.Visit(this, container);
 
     /// <inheritdoc/>
-    internal override void ApplyTo(WordDocument target) =>
-        target.AddElement(new WordHyperlink(Text, Url));
+    internal override void ApplyTo(DocumentModel target) =>
+        target.Add(new WordHyperlink(Text, Url));
 
     /// <summary>Display text shown to the user.</summary>
     public string Text { get; }

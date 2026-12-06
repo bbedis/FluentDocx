@@ -53,7 +53,7 @@ public class WordFieldTests
         };
         var target = WordDocument.Create();
 
-        source.ApplyTo(target);
+        source.ApplyTo(target.Model);
 
         var clone = Assert.Single(target.Elements.OfType<WordField>());
         Assert.Equal(WordFieldKind.Seq, clone.Kind);

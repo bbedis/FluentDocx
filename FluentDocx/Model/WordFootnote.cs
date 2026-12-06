@@ -11,10 +11,10 @@ public sealed class WordFootnote : WordElement
     internal override void Accept(IElementVisitor visitor, QuestPDF.Infrastructure.IContainer? container) => visitor.Visit(this, container);
 
     /// <inheritdoc/>
-    internal override void ApplyTo(WordDocument target)
+    internal override void ApplyTo(DocumentModel target)
     {
         var footnote = new WordFootnote(Text) { ReferenceNumber = ReferenceNumber };
-        target.AddElement(footnote);
+        target.Add(footnote);
     }
 
     /// <summary>The footnote text content.</summary>

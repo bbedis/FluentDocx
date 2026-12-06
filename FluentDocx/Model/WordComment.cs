@@ -24,7 +24,7 @@ public sealed class WordComment : WordElement
     internal override void Accept(IElementVisitor visitor, QuestPDF.Infrastructure.IContainer? container) => visitor.Visit(this, container);
 
     /// <inheritdoc/>
-    internal override void ApplyTo(WordDocument target)
+    internal override void ApplyTo(DocumentModel target)
     {
         var comment = new WordComment(Text)
         {
@@ -33,7 +33,7 @@ public sealed class WordComment : WordElement
             Date = Date,
             CommentId = CommentId,
         };
-        target.AddElement(comment);
+        target.Add(comment);
     }
 
     /// <summary>The comment body — the text shown in the margin.</summary>

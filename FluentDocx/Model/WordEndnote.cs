@@ -11,10 +11,10 @@ public sealed class WordEndnote : WordElement
     internal override void Accept(IElementVisitor visitor, QuestPDF.Infrastructure.IContainer? container) => visitor.Visit(this, container);
 
     /// <inheritdoc/>
-    internal override void ApplyTo(WordDocument target)
+    internal override void ApplyTo(DocumentModel target)
     {
         var endnote = new WordEndnote(Text) { ReferenceNumber = ReferenceNumber };
-        target.AddElement(endnote);
+        target.Add(endnote);
     }
 
     /// <summary>The endnote text content.</summary>
