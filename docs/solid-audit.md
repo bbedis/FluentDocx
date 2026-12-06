@@ -1,121 +1,145 @@
-# FluentDocx SOLID Audit — 2026-11-29 (updated after refactoring)
+# FluentDocx SOLID Audit
 
-## How this audit was produced
-
-Every claim verified against the source on 2026-11-30 after v3.2 release (tables v2 — borders, shading, col-span, repeat-header).
-
-**Build:** `dotnet build` clean on net8/9/10, **0 errors, 0 warnings**.
-**Tests:** `dotnet test` → **206/206 passing**.
-**Coverage:** `dotnet test --collect:"XPlat Code Coverage"` → see live run. Target ≥70%.
-
-### Per-class status (post-refactoring)
-
-| Class | Status |
-|-------|--------|
-| `Serializers` | ✅ `Func<>` factories, thread-safe-ish for library use |
-| `OpenXmlDocxSerializer` | ✅ Visitor wired; RunPropertyMapper injected |
-| `QuestPdfExporter` | ✅ All six Visit methods present; nullability warnings fixed |
-| `RunPropertyMapper` | ✅ Exercised — referenced in both styles and run builders |
-| `WordDocument` | ✅ DIP ctor added; CloneForMerge polymorphic |
-| All model elements | ✅ All override ApplyTo (OCP) + Accept (visitor) |
+**Rewritten 2026-12-06.** The previous revision was dated 2026-11-29 and quoted figures that had
+drifted far from the code: 206/206 and 97/97 test counts, a "≥70%" coverage target, and "all six
+element types" — against a `CLAUDE.md` gate of **≥95%**, 514 passing tests, and **eleven** element
+types. It also described `FluentDocx.Abstractions` and `FluentDocx.Internal` as live assemblies;
+both are deleted. Every figure below was measured on the current tree, not carried forward.
 
 ---
 
-## What was fixed this session
+## Verification baseline
 
-### Part 1: Build fixes + OCP + DIP (previous session)
+Measured 2026-12-06, after Phase A of the v7 plan (`docs/superpowers/plans/2026-12-06-fluentdocx-v7-plan.md`).
 
-| # | Issue | Principle | Status |
-|---|-------|-----------|--------|
-| 1 | QuestPDF Table API mismatch (`ElementExtensions.Table` → `container.Table`) | SRP | ✅ Fixed |
-| 2 | Variable name shadowing in ApplyRunProperties (`fontSizePt`, `colorVal`) | SRP | ✅ Renamed to `runSzPt`, `runClr` |
-| 3 | Nullability warnings on all Visit signatures | OCP | ✅ All use `IContainer?` |
-| 4 | `Serializers.Docx/Pdf` static concretization → `Func<>` factories | DIP | ✅ Settable factory properties |
-| 5 | `WordDocument` internal ctor accepts optional `Func<>` overrides, defaults to `Serializers.Docx()`/`Pdf()` | DIP | ✅ Merges with `Serializers` defaults |
-| 6 | `RunPropertyMapper` dead code → wired into OpenXmlDocxSerializer (styles, paragraph-level, run-level, ToRun) | SRP / DIP | ✅ No longer 0% coverage |
-
-### Part 2: CloneForMerge polymorphic dispatch (current session)
-
-| # | Issue | Principle | Status |
-|---|-------|-----------|--------|
-| 7 | `CloneForMerge` uses `switch(element)` — only handles `WordParagraph` + `WordTable`; silently drops `WordImage`, `WordHyperlink`, `WordListItem`, `WordSection` during Merge | OCP + SRP | ✅ Fixed: replaced with polymorphic `element.ApplyTo(clone)` loop; all 6 element types override ApplyTo |
-| 8 | Adding a new element type required modifying WordDocument (switch) | OCP | ✅ Now only requires implementing ApplyOn the new type |
-
-### Part 3: Remaining open items
-
-| # | Issue | Principle | Status |
-|---|-------|-----------|--------|
-| A | `OpenXmlDocxSerializer.Serialize` monolith (~118 lines in Serialize method) — package creation, styles, numbering, image dedup, metadata, visitor dispatch all in one flow | SRP | ⬜ Deferred (private methods are cohesive; refactor would be structural, not SOLID-critical) |
-| B | `IElementVisitor` depends on QuestPDF's `IContainer` — couples visitor interface to external library type | DIP | ⬜ Deferred (adds ceremony: new container abstraction for potential third exporter). *Refers to the internal `FluentDocx.Model.IElementVisitor`; the interface is `internal`, so no QuestPDF type reaches a consumer's public API* |
-| C | `WordDocument.Dispose()` is a no-op — misleading for consumers expecting real cleanup from IDisposable | LSP | ⬜ Documented in comments; v1 synchronous, no resources to free |
-| D | `FontSize` on WordRun/WordParagraph/WordStyle unguarded against negative / NaN / infinity | Encapsulation | ⬜ All existing call sites use positive finite values; low risk |
-| E | `Style(name)` accepts empty/whitespace names | Encapsulation | ⬜ Low risk (runtime collision, not crash) |
+| Check | Result |
+|---|---|
+| `dotnet build` | 0 errors, net8/9/10 |
+| `dotnet test` | **514 passing** — 491 `FluentDocx.Tests` + 23 `FluentDocx.CvStudio.Tests`, 0 failures |
+| Coverage, `FluentDocx` | **99.69% line**, 89.46% branch |
+| Coverage, `FluentDocx.CvStudio` | **45.56% line** — ⚠ below the ≥95% gate; pre-existing, see §Open |
+| Solution | **5 projects** — `FluentDocx`, `.Tests`, `.CvStudio`, `.CvStudio.Tests`, `.Samples` |
+| Core dependencies | `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2, nothing else |
 
 ---
 
-## Per-principle detailed audit
+## What Phase A changed
+
+| Before | After |
+|---|---|
+| 9 projects, 4 dead or broken | **5 projects**, all live |
+| `FluentDocx.Abstractions` — 20 public interfaces, 16 with zero implementers | **Deleted** |
+| `FluentDocx.Internal` — 8 helpers, all `internal`, no `InternalsVisibleTo`, zero consumers | **Deleted** |
+| `FluentDocx.Commands` — no consumer; `CommandFactory.Create` threw for its own defaults | **Deleted** |
+| `FluentDocx.Events` — no consumer; `Publish<T>()` threw for every event type | **Deleted** |
+| Four interfaces declared twice, type-erased and typed | **Typed only.** No `object`-typed serializer parameter remains |
+| `FluentDocx/Internal/` folder, two namespaces, one colliding with a deleted project | `Model/` + `Serialization/`; folder, namespace and assembly agree for every file |
+| `Diag.cs` — 30 lines, zero `Assert.` calls | **Deleted** |
+
+### The three defects the erasure was causing
+
+All three are gone with `FluentDocx.Abstractions`:
+
+1. **The typed interface was unreachable through the factory.** `WordDocument` held
+   `Func<Abstractions.IDocxSerializer>`, so `_docxFactory().Serialize(this, stream)` bound to the
+   *erased* member and boxed `this`, which `OpenXmlDocxSerializer` immediately unboxed.
+2. **`Redact` was a trap.** It hard-downcast `(IDocxRedactor)Serializers.Redactor()`, so a caller
+   holding a type-erased-only redactor got `InvalidCastException`. The factory is typed now, so no
+   cast exists.
+3. **Unimplemented members were codified as correct.** All three redactors threw
+   `NotImplementedException` from the erased `Redact(Stream, Stream)`, and
+   `RedactorInterfaceTests` asserted the throw as expected behaviour.
+
+### A test-isolation defect found along the way
+
+`V4IntegrationTests.Merge_DisposesPerRecord_DoesNotLeak` derived its merge *output directory* from
+a temp **file** name, which made it the system temp root — and then deleted every `*.docx` found
+there. It removed files it did not create, and failed unrelated tests that happened to hold a
+`.docx` in that directory. Fixed in `1d377fc`; the test now uses its own directory.
+
+---
+
+## Per-principle audit
 
 ### SRP — Single Responsibility Principle
 
-**`OpenXmlDocxSerializer.Serialize` (~690 lines total, ~140 in Serialize)**
-The `Serialize` method orchestrates: package creation, header/footer parts, styles part, numbering part, image dedup pre-pass, metadata, and visitor dispatch. While the per-element helpers are cohesive, `Serialize` itself has too many concerns for a single entry point. **Low risk** — all helpers are private statics; extracting them would be structural churn without behavioral benefit.
+**`WordDocument` — 740 lines, four responsibilities. ⬜ Open (v7 §B.2).**
+Element accumulation, the fluent builder API, the template engine (`#region Template engine`,
+line 610), and I/O routing all live in one class, plus the DIP factory fields. The template
+`#region` moves to `Template/` under §D.1; merge and redaction move to `Operations/` under §C.2.
+The fluent surface must not change — `doc.AddParagraph("hi").Save()` is the product's value.
 
-**`WordDocument` (~435 lines, 8 responsibilities)**
-Document accumulation, fluent builder API (AddParagraph×3, AddTable, AddSection, AddImage×2, AddHyperlink, AddBullet, AddNumber), template engine (Replace/Merge/CloneForMerge), I/O routing (Save/SaveAs/SavePdf), DIP ctor, file helpers. **Medium risk** — the public surface is stable; refactoring into a builder pattern or separate Merge service would break nothing but add complexity.
+**`OpenXmlDocxSerializer` — 948 lines. ⬜ Open, low risk.**
+`Serialize` orchestrates package creation, header/footer parts, styles, numbering, image dedup,
+metadata and visitor dispatch. The per-element helpers are cohesive private statics; extracting
+them would be structural churn without behavioural benefit.
 
-**`QuestPdfExporter` (~230 lines)**
-PDF document creation, metadata, header/footer rendering, body visitor, table rendering. Moderate size for a single serializer; acceptable. **Low risk**.
+**`QuestPdfExporter` — 430 lines.** Acceptable for a single exporter. ✅
 
-**`WordDocument.CloneForMerge` — fixed ✅**
-Previously used `switch(element)` handling only 2 of 6 types. Now polymorphic: each element overrides `ApplyTo(WordDocument target)` and the loop delegates to `element.ApplyTo(clone)`. Adding a new type requires only a new `ApplyTo` override.
+**`RunPropertyMapper` — ✅.** An `internal static` helper in `Serialization/`, matching its
+namespace and folder, with `OpenXmlDocxSerializer` as its only consumer.
 
 ### OCP — Open/Closed Principle
 
-**Both serializers ✅ fully wired with Visitor pattern**
-- `IElementVisitor` (`FluentDocx/Internal/`, `internal`) with **eleven** `Visit` overloads (all accept `IContainer?`) — updated 2026-12-05 from six, as `WordField`, `WordBookmark`, `WordFootnote`, `WordEndnote` and `WordComment` landed
-- All eleven subclasses override `Accept(visitor, container)` → `visitor.Visit(this, container)`
-- DOCX: `element.Accept(visitor, null)` — loop never changes for new types
-- PDF: `element.Accept(visitor, column.Item())` — same
-- A second, public `FluentDocx.Abstractions.IElementVisitor` (type-erased, zero implementers) existed alongside this one and has been **deleted** — see the correction in the v6 plan's Task 0.1
+**✅ Strong — the best-installed pattern in the repo.**
 
-**CloneForMerge ✅ now polymorphic**
-- Replaced switch with `element.ApplyTo(clone)` dispatch
-- All eleven element types implement `ApplyTo(WordDocument target)`
-- New element types are additive-only (implement ApplyOn the new class)
+- `IElementVisitor` (`Model/`, `internal`) with **eleven** `Visit` overloads.
+- All eleven element types override `Accept(visitor, container)` → `visitor.Visit(this, container)`.
+- Both serializers dispatch through it: DOCX via `element.Accept(visitor, null)`, PDF via
+  `element.Accept(visitor, column.Item())`. The dispatch loop never changes for a new type.
+- `ApplyTo(WordDocument target)` is overridden by the same eleven types, so `CloneForMerge` is
+  polymorphic too. Adding an element type is additive-only.
 
-**Remaining: `Serializers.Docx/Pdf` settable properties**
-Since they're static properties, concurrent reads/writes are not atomic. For a library this is acceptable (users override before any document creation), but technically **not closed for modification** — someone can change the delegate at runtime with no synchronization.
-
-### DIP — Dependency Inversion Principle
-
-**`Serializers.Docx/Pdf` → `Func<>` factories ✅**
-```csharp
-public static Func<IDocxSerializer> Docx { get; set; } = () => CreateDocx();
-public static Func<IPdfExporter>   Pdf  { get; set; } = () => CreatePdf();
-```
-
-**`WordDocument` internal ctor accepts optional `Func<>` overrides ✅**
-Defaults to `Serializers.Docx()` / `Serializers.Pdf()`. Tests can inject fakes by passing lambdas. No public API break.
-
-**`IElementVisitor` depends on QuestPDF `IContainer` ⬜**
-The visitor interface uses `QuestPDF.Infrastructure.IContainer` as a parameter type. Adding a non-QuestPDF exporter (e.g., HTML) would require new Visit overloads. This couples the visitor to a specific library's infrastructure.
+**⬜ Open: `Serializers` holds `public static` *mutable* properties.** Concurrent reads and writes
+are not atomic, and the surface is process-global — see §Open below.
 
 ### LSP — Liskov Substitution Principle
 
-**All six element types correctly override `Accept(visitor, container)` ✅**
-No behavioral violations detected. Each subclass correctly delegates to the matching `Visit` overload.
+**✅ Element subtypes substitute correctly.** Each of the eleven overrides delegates to its
+matching `Visit` overload; no preconditions or postconditions are weakened.
 
-**`CloneForMerge` polymorphism adds no substitution risk ✅**
-The new `ApplyTo(WordDocument target)` method follows the same contract: each element clones itself into the target document. No preconditions or postconditions weakened.
+**⬜ `WordDocument.Dispose()` is a no-op.** Documented in comments. It breaks the `IDisposable`
+contract's spirit if a caller expects cleanup, though the only resource consumed — the stream — is
+managed externally.
 
-**`Dispose()` is a no-op ⬜**
-Acknowledged as v1 behavior (no resources to free). Technically breaks LSP if consumers expect cleanup, but acceptable when documented and the only resource consumed (the stream) is managed externally.
+### ISP — Interface Segregation Principle
+
+**✅ Now satisfied.** The four serialization contracts each have exactly one member, because that
+is all any implementer wants. Sixteen zero-implementer interfaces and five never-thrown exception
+types were removed with `Abstractions`.
+
+### DIP — Dependency Inversion Principle
+
+**⬜ Inverted, not honored — until Phase B.** `WordDocument` does depend on the abstractions
+`IDocxSerializer` / `IPdfExporter` rather than on the concrete serializers, which is the shape DIP
+asks for. But the abstractions sit *below* the thing they abstract and know nothing about it, and
+the factories are process globals. Two consequences remain open:
+
+- **`Serializers.Docx` / `.Pdf` / `.DocxLoader` / `.Redactor` are `public static` settable.**
+  Process-global and unsynchronized: an engine with this surface cannot be dropped into two
+  applications at once, because whoever sets it last wins for every consumer in the process.
+  Worse, `Serializers.Docx` is captured into `WordDocument`'s constructor while
+  `Serializers.DocxLoader()` is read at call time — two access paths, two behaviours, one API.
+  → v7 §B.1.
+- **`IElementVisitor` takes `QuestPDF.Infrastructure.IContainer`.** 13 files under `Model/`
+  reference a QuestPDF type, most often in `WordElement.Accept`, and all 11 `Visit` methods in
+  `OpenXmlDocxSerializer` take `IContainer? _` and discard it. The DOCX path is compile-time
+  coupled to a PDF type it never uses. The interface is `internal`, so no QuestPDF type reaches a
+  consumer's public API — but the coupling is real. → v7 §B.3.
 
 ---
 
-## Verification baseline (keep green after all changes)
+## Open items
 
-- `dotnet build` — 0 errors, net8/9/10
-- `dotnet test` — 97/97 passing
-- Coverage ≥ 70% (currently **88.14%**)
-- No `switch(element)` in either serializer dispatch loop or CloneForMerge
+| # | Issue | Principle | Tracked by |
+|---|---|---|---|
+| 1 | `Serializers` exposes `public static` **mutable** serializer properties | DIP | v7 §B.1 |
+| 2 | `WordDocument` owns model + builder + routing + templating in 740 lines | SRP | v7 §B.2 |
+| 3 | 13 files under `Model/` reference QuestPDF's `IContainer` | DIP | v7 §B.3 |
+| 4 | `FluentDocx.CvStudio` at 45.56% line coverage against the ≥95% gate | Quality gate | v7 Phase H |
+| 5 | `Dispose()` is a no-op | LSP | documented; low risk |
+| 6 | `FontSize` unguarded against negative / NaN / infinity | Encapsulation | low risk |
+| 7 | `Style(name)` accepts empty or whitespace names | Encapsulation | low risk |
+| 8 | `OpenXmlDocxSerializer.Serialize` is a 948-line file | SRP | low risk |
+
+Items 1–3 are the reason Phase B exists. Phase B is what makes the engine portable.
