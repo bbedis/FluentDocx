@@ -533,7 +533,7 @@ public sealed class WordDocument : IDisposable
     /// </summary>
     public WordDocument Replace(string key, string? value)
     {
-        TokenReplacer.Replace(_model, key, value);
+        TokenReplacer.Replace(this, key, value);
         return this;
     }
 

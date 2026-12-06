@@ -13,8 +13,8 @@ namespace FluentDocx.Template;
 /// default strategies halfway through.
 /// </para>
 /// <para>
-/// Only the template's <em>content</em> is cloned — see <see cref="DocumentModel.CloneContent"/>.
-/// Styles, properties and page content belong to the template and are not copied per record.
+/// Only the template's <em>content</em> is cloned. Styles, properties and page content
+/// belong to the template and are not copied per record.
 /// </para>
 /// </remarks>
 internal sealed class BatchRenderer

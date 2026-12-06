@@ -14,7 +14,7 @@ public class TokenReplacerTests
     {
         var doc = WordDocument.Create().AddParagraph("Hello, {{Name}}!");
 
-        TokenReplacer.Replace(doc.Model, "Name", "World");
+        TokenReplacer.Replace(doc, "Name", "World");
 
         Assert.Equal("Hello, World!", doc.Elements.OfType<WordParagraph>().Single().Text);
     }
@@ -24,7 +24,7 @@ public class TokenReplacerTests
     {
         var doc = WordDocument.Create().AddParagraph("a{{X}}b");
 
-        TokenReplacer.Replace(doc.Model, "X", null);
+        TokenReplacer.Replace(doc, "X", null);
 
         Assert.Equal("ab", doc.Elements.OfType<WordParagraph>().Single().Text);
     }
@@ -38,7 +38,7 @@ public class TokenReplacerTests
             .AddTable(t => t.AddRow("{{Name}}"))
             .AddBullet("{{Name}}");
 
-        TokenReplacer.Replace(doc.Model, "Name", "value");
+        TokenReplacer.Replace(doc, "Name", "value");
 
         Assert.Equal("value", doc.Elements.OfType<WordParagraph>().Single().Text);
         Assert.Equal("{{Name}}", doc.Elements.OfType<WordTable>().Single().Rows[0].Cells[0].Text);
@@ -49,7 +49,7 @@ public class TokenReplacerTests
     {
         var doc = WordDocument.Create().AddParagraph("untouched");
 
-        TokenReplacer.Replace(doc.Model, "Name", "value");
+        TokenReplacer.Replace(doc, "Name", "value");
 
         Assert.Equal("untouched", doc.Elements.OfType<WordParagraph>().Single().Text);
     }
@@ -67,6 +67,6 @@ public class TokenReplacerTests
         var doc = WordDocument.Create().AddParagraph("{{Name}}");
 
         Assert.Throws<ArgumentNullException>(
-            () => TokenReplacer.Replace(doc.Model, null!, "value"));
+            () => TokenReplacer.Replace(doc, null!, "value"));
     }
 }

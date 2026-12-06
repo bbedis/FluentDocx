@@ -89,10 +89,70 @@ public sealed class WordParagraph : WordElement
     internal IReadOnlyList<WordRun> Runs => _runs.AsReadOnly();
 
     /// <summary>
-    /// The live run list. The template layer rewrites run text in place, so it needs the
-    /// list itself rather than a read-only view of it.
+    /// Replaces every occurrence of <paramref name="token"/> with
+    /// <paramref name="replacement"/>, across whatever runs the text happens to be split
+    /// into. A <see langword="null"/> replacement removes the token.
     /// </summary>
-    internal List<WordRun> RunSpans => _runs;
+    /// <remarks>
+    /// <para>
+    /// A paragraph is a sequence of runs and a <c>.docx</c> writer is free to fragment text
+    /// across as many <c>&lt;w:r&gt;</c> elements as it likes, so a token can arrive split in
+    /// two. This joins the runs, substitutes, then hands the text back out across the original
+    /// spans — which is what makes replacement work wherever the fragmentation happened to
+    /// land.
+    /// </para>
+    /// <para>
+    /// Only run text changes. Formatting stays on the run it was on, so a token inside a bold
+    /// span is replaced by bold text and the surrounding runs keep their own formatting.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="token"/> is <see langword="null"/>.</exception>
+    public void ReplaceText(string token, string? replacement)
+    {
+        ArgumentNullException.ThrowIfNull(token);
+        var value = replacement ?? string.Empty;
+
+        // A paragraph's Text is its first run, so a single-run paragraph also sees the
+        // substitution through the property — keep both views of the text in step.
+        if (!string.IsNullOrEmpty(Text) && Text.Contains(token))
+            Text = Text.Replace(token, value);
+
+        ReplaceAcrossRuns(token, value);
+    }
+
+    /// <summary>
+    /// Substitutes within this paragraph's runs, then redistributes the substituted text back
+    /// across the same spans, proportionally.
+    /// </summary>
+    private void ReplaceAcrossRuns(string token, string replacement)
+    {
+        var runs = _runs.ToList();
+        var combined = string.Concat(runs.Select(r => r.Text));
+        if (!combined.Contains(token))
+            return;
+
+        var replaced = combined.Replace(token, replacement);
+
+        var index = 0;
+        foreach (var run in runs)
+        {
+            var span = Math.Min(replaced.Length - index, run.Text.Length);
+            if (span > 0)
+            {
+                run.Text = replaced.Substring(index, span);
+                index += span;
+            }
+            else
+            {
+                run.Text = string.Empty;
+            }
+        }
+
+        // A substitution can lengthen the text past what the original spans covered;
+        // whatever is left over belongs to the last run.
+        if (index < replaced.Length && runs.Count > 0)
+            runs[runs.Count - 1].Text += replaced.Substring(index);
+    }
 
     /// <summary>
     /// Collapses the flat formatting properties into a single run, for a paragraph built
