@@ -7,7 +7,7 @@ namespace FluentDocx.Model;
 public sealed class WordImage : WordElement
 {
     /// <summary>Accepts a visitor for polymorphic dispatch.</summary>
-    internal override void Accept(IElementVisitor visitor, QuestPDF.Infrastructure.IContainer? container) => visitor.Visit(this, container);
+    internal override void Accept(IElementVisitor visitor, IRenderTarget? target) => visitor.Visit(this, target);
 
     /// <inheritdoc/>
     internal override void ApplyTo(DocumentModel target) =>

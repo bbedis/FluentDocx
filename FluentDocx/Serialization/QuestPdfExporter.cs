@@ -75,7 +75,7 @@ public sealed class QuestPdfExporter : IPdfExporter
                 page.Content().Column(column =>
                 {
                     foreach (var element in model.Elements)
-                        element.Accept(visitor, column.Item());
+                        element.Accept(visitor, new QuestPdfRenderTarget(column.Item()));
                 });
 
                 if (model.FooterContent is not null)
@@ -98,57 +98,71 @@ public sealed class QuestPdfExporter : IPdfExporter
         private int _footnoteCounter;
         private int _endnoteCounter;
 
-        public void Visit(WordParagraph paragraph, IContainer? container)
-            => RenderParagraph(container!, paragraph);
+        /// <summary>
+        /// Recovers the layout container from the render target the model handed over.
+        /// </summary>
+        /// <remarks>
+        /// The model names <see cref="Model.IRenderTarget"/> and nothing else, so the container
+        /// comes back through a downcast. That cast lives here — in the layer that already
+        /// references QuestPDF — rather than in the model, which is the point of the
+        /// abstraction. The only target this exporter ever passes is a
+        /// <see cref="QuestPdfRenderTarget"/>.
+        /// </remarks>
+        private static IContainer Container(IRenderTarget? target)
+            => ((QuestPdfRenderTarget?)target)!.Container;
 
-        public void Visit(WordTable table, IContainer? container)
-            => container!.Table(tbl => RenderTableBody(tbl, table));
+        public void Visit(WordParagraph paragraph, IRenderTarget? target)
+            => RenderParagraph(Container(target), paragraph);
 
-        public void Visit(WordSection section, IContainer? container)
-            => ElementExtensions.PageBreak(container!);
+        public void Visit(WordTable table, IRenderTarget? target)
+            => Container(target).Table(tbl => RenderTableBody(tbl, table));
 
-        public void Visit(WordImage image, IContainer? container)
+        public void Visit(WordSection section, IRenderTarget? target)
+            => ElementExtensions.PageBreak(Container(target));
+
+        public void Visit(WordImage image, IRenderTarget? target)
         {
+            var container = Container(target);
             var stream = new System.IO.MemoryStream(image.Data);
 
             // .Rotate() wraps content — chain it BEFORE .Image().
             if (image.RotationDeg != 0)
-                container!.Rotate((float)image.RotationDeg).Image(stream);
+                container.Rotate((float)image.RotationDeg).Image(stream);
             else
-                container!.Image(stream);
+                container.Image(stream);
         }
 
-        public void Visit(WordHyperlink hyperlink, IContainer? container)
-            => ElementExtensions.Hyperlink(container!, hyperlink.Url).Text(hyperlink.Text);
+        public void Visit(WordHyperlink hyperlink, IRenderTarget? target)
+            => ElementExtensions.Hyperlink(Container(target), hyperlink.Url).Text(hyperlink.Text);
 
-        public void Visit(WordListItem listItem, IContainer? container)
-            => container!.Text($"{(listItem.IsNumbered ? "1. " : "• ")}{(listItem.Text ?? string.Empty)}");
+        public void Visit(WordListItem listItem, IRenderTarget? target)
+            => Container(target).Text($"{(listItem.IsNumbered ? "1. " : "• ")}{(listItem.Text ?? string.Empty)}");
 
-        public void Visit(WordField field, IContainer? container)
-            => RenderField(container!, field);
+        public void Visit(WordField field, IRenderTarget? target)
+            => RenderField(Container(target), field);
 
-        public void Visit(WordBookmark bookmark, IContainer? container)
-            => container!.Text(bookmark.Text ?? string.Empty);
+        public void Visit(WordBookmark bookmark, IRenderTarget? target)
+            => Container(target).Text(bookmark.Text ?? string.Empty);
 
-        public void Visit(WordFootnote footnote, IContainer? container)
+        public void Visit(WordFootnote footnote, IRenderTarget? target)
         {
             // PDF has no page-bottom note area — render the marker and text inline.
             var number = footnote.ReferenceNumber > 0 ? footnote.ReferenceNumber : ++_footnoteCounter;
-            container!.Text($"{number}. {footnote.Text ?? string.Empty}");
+            Container(target).Text($"{number}. {footnote.Text ?? string.Empty}");
         }
 
-        public void Visit(WordEndnote endnote, IContainer? container)
+        public void Visit(WordEndnote endnote, IRenderTarget? target)
         {
             var number = endnote.ReferenceNumber > 0 ? endnote.ReferenceNumber : ++_endnoteCounter;
-            container!.Text($"{number}. {endnote.Text ?? string.Empty}");
+            Container(target).Text($"{number}. {endnote.Text ?? string.Empty}");
         }
 
-        public void Visit(WordComment comment, IContainer? container)
+        public void Visit(WordComment comment, IRenderTarget? target)
         {
             // PDF has no margin annotation area, so the comment renders inline with
             // its attribution — enough to keep the information, if not the chrome.
             var author = string.IsNullOrWhiteSpace(comment.Author) ? null : $" — {comment.Author}";
-            container!.Text($"[comment{author}] {comment.Text ?? string.Empty}");
+            Container(target).Text($"[comment{author}] {comment.Text ?? string.Empty}");
         }
     }
 

@@ -191,15 +191,17 @@ Aspose's own docs are internally inconsistent on format count: "over 35" in body
 | 2 | Decide the mail-merge question first | **Decided — in.** The template engine is the highest-value work after the collapse |
 | 3 | Add an explicit out-of-scope section | **Done** — `docs/features.md` §6 |
 | 4 | Stop claiming "feature parity" | **Accepted, and sharpened.** FluentDocx is a `.docx` engine; PDF export is a *feature* of it, not its purpose. Output fidelity is bounded by QuestPDF and is stated, not fixed |
-| 5 | Fix the QuestPDF coupling | **Still open** — deferred into the collapse. See below |
+| 5 | Fix the QuestPDF coupling | **Done — v7 §B.3, 2026-12-06.** See below |
 | 6 | Delete the padding | **In progress** — the plan is being rewritten around the corrected scope |
 | 7 | Remove the assemblies that earn nothing | **Decided — all four deleted**, `Abstractions` included |
 | 8 | Decide the type-erased contract question | **Decided — collapsed.** The erasure goes with `Abstractions`; `Serializers` repoints at the typed interfaces |
 | 9 | Correct `docs/features.md` | **Done** — rewritten 2026-12-06, separating verified reality from planned work |
 
-**Item 5 remains the one unresolved architectural defect.** The duplicate interface is gone, but the real coupling is elsewhere: **13** files under `FluentDocx/Model/` reference `QuestPDF.Infrastructure.IContainer`, most often in `WordElement.Accept`, and `OpenXmlDocxSerializer.cs` has **11** `public void Visit` methods (lines 244-318) that all take `IContainer? _` and discard it. The DOCX path is compile-time coupled to a PDF type it never uses.
+**Item 5 — resolved 2026-12-06 by v7 §B.3.** The duplicate interface was gone, but the real coupling was elsewhere: **13** files under `FluentDocx/Model/` referenced `QuestPDF.Infrastructure.IContainer`, most often in `WordElement.Accept`, and `OpenXmlDocxSerializer.cs` had **11** `public void Visit` methods that all took `IContainer? _` and discarded it. The DOCX path was compile-time coupled to a PDF type it never used.
 
-That defect is now *less* urgent than it looked, for a reason worth stating: since PDF export is a feature rather than the goal (§1.1), the coupling costs design purity but not roadmap flexibility. It is still worth removing during the collapse — the DOCX serializer should not have to know a PDF container exists — but it no longer gates anything.
+`Model/` now names `IRenderTarget` — a render-target abstraction the model owns and knows nothing about — and `Serialization/QuestPdfRenderTarget` is the PDF exporter's implementation over its container. No file under `Model/` references QuestPDF. The downcast back to `IContainer` happens once, in `QuestPdfExporter.BodyVisitor`, in the layer that already references the engine.
+
+The note that followed this paragraph — that the defect cost design purity but not roadmap flexibility, since PDF export is a feature rather than the goal (§1.1) — was right, and is why it was scheduled inside Phase B rather than ahead of it.
 
 ---
 

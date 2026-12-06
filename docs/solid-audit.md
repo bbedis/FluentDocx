@@ -10,7 +10,7 @@ both are deleted. Every figure below was measured on the current tree, not carri
 
 ## Verification baseline
 
-Measured 2026-12-06, after Phases A, B.1 and B.2 of the v7 plan (`docs/superpowers/plans/2026-12-06-fluentdocx-v7-plan.md`).
+Measured 2026-12-06, after Phases A, B.1, B.2 and B.3 of the v7 plan (`docs/superpowers/plans/2026-12-06-fluentdocx-v7-plan.md`).
 
 | Check | Result |
 |---|---|
@@ -103,7 +103,7 @@ namespace and folder, with `OpenXmlDocxSerializer` as its only consumer.
 **✅ Strong — the best-installed pattern in the repo.**
 
 - `IElementVisitor` (`Model/`, `internal`) with **eleven** `Visit` overloads.
-- All eleven element types override `Accept(visitor, container)` → `visitor.Visit(this, container)`.
+- All eleven element types override `Accept(visitor, target)` → `visitor.Visit(this, target)`.
 - Both serializers dispatch through it: DOCX via `element.Accept(visitor, null)`, PDF via
   `element.Accept(visitor, column.Item())`. The dispatch loop never changes for a new type.
 - `ApplyTo(DocumentModel target)` is overridden by the same eleven types, so cloning and merging
@@ -129,21 +129,29 @@ types were removed with `Abstractions`.
 
 ### DIP — Dependency Inversion Principle
 
-**⬜ Partly honored — Phase B.1 landed, B.3 has not.** `WordDocument` depends on the abstractions
+**✅ Honored — B.1 and B.3 both landed.** `WordDocument` depends on the abstractions
 `IDocxSerializer` / `IPdfExporter` rather than on the concrete serializers, which is the shape DIP
-asks for. The abstractions still sit *below* the thing they abstract and know nothing about it.
-One consequence is fixed, one remains:
+asks for. The abstractions still sit *below* the thing they abstract and know nothing about it, but
+neither consequence of that remains:
 
 - ~~**`Serializers.Docx` / `.Pdf` / `.DocxLoader` / `.Redactor` are `public static` settable.**~~
   **Fixed in B.1.** `Serializers` is deleted. `EngineOptions` — an immutable record with
   `init`-only factories — is passed to `Create` / `Load` / `Merge` and held by the document for its
   lifetime, so two documents in one process cannot interfere. The two-access-path inconsistency is
   gone: every strategy is read from the document's own options.
-- **`IElementVisitor` takes `QuestPDF.Infrastructure.IContainer`.** 13 files under `Model/`
-  reference a QuestPDF type, most often in `WordElement.Accept`, and all 11 `Visit` methods in
-  `OpenXmlDocxSerializer` take `IContainer? _` and discard it. The DOCX path is compile-time
-  coupled to a PDF type it never uses. The interface is `internal`, so no QuestPDF type reaches a
-  consumer's public API — but the coupling is real. → v7 §B.3.
+- ~~**`IElementVisitor` takes `QuestPDF.Infrastructure.IContainer`.**~~ **Fixed in B.3.** 13 files
+  under `Model/` referenced a QuestPDF type, and all 11 `Visit` methods in `OpenXmlDocxSerializer`
+  took `IContainer? _` and discarded it — the DOCX path was compile-time coupled to a PDF type it
+  never used. `Model/` now names `IRenderTarget`, a render-target abstraction the model owns and
+  knows nothing about; `Serialization/QuestPdfRenderTarget` is the PDF exporter's implementation
+  over its container. No file under `Model/` references QuestPDF any more. The downcast back to
+  `IContainer` happens once, in `QuestPdfExporter.BodyVisitor.Container` — in the layer that
+  already references the engine.
+
+  It is worth being explicit about what `IRenderTarget` is *not*: it has no members. The operations
+  a renderer needs belong to the renderer's engine, so declaring them on the abstraction would
+  mean restating QuestPDF's container API in domain terms for no caller's benefit. The type exists
+  to keep the name out of `Model/`, not to describe rendering.
 
 ---
 
@@ -153,7 +161,7 @@ One consequence is fixed, one remains:
 |---|---|---|---|
 | 1 | ~~`Serializers` exposes `public static` **mutable** serializer properties~~ | DIP | ✅ Fixed — B.1 |
 | 2 | ~~`WordDocument` owns model + builder + routing + templating in 782 lines~~ | SRP | ✅ Fixed — B.2 |
-| 3 | 13 files under `Model/` reference QuestPDF's `IContainer` | DIP | v7 §B.3 |
+| 3 | ~~13 files under `Model/` reference QuestPDF's `IContainer`~~ | DIP | ✅ Fixed — B.3 |
 | 4 | `FluentDocx.CvStudio` at 33.22% line coverage against the ≥95% gate | Quality gate | v7 Phase H |
 | 5 | `Dispose()` is a no-op | LSP | documented; low risk |
 | 6 | `FontSize` unguarded against negative / NaN / infinity | Encapsulation | low risk |
@@ -162,4 +170,6 @@ One consequence is fixed, one remains:
 | 9 | `DocumentModel.CloneContent` copies elements only — a batch render of a template that registers styles or a header loses them per record | Correctness | v7 §D.1 |
 | 10 | `WordDocument` still hosts the static `Load` / `Merge` / `Append` / `Redact` entry points | SRP | v7 §C.2 |
 
-Item 3 is the remainder of Phase B. Phase B is what makes the engine portable.
+Phase B is complete. What it bought: the engine has no process-global state, no class owns more
+than one responsibility, and `Model/` references no serialization library — so it can be dropped
+into another application without dragging either along.

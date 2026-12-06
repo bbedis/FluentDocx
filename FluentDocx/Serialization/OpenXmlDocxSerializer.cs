@@ -235,16 +235,16 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             _orientation = orientation;
         }
 
-        public void Visit(WordParagraph paragraph, IContainer? _)
+        public void Visit(WordParagraph paragraph, IRenderTarget? _)
             => _body.AppendChild(ToParagraph(paragraph));
 
-        public void Visit(WordTable table, IContainer? _)
+        public void Visit(WordTable table, IRenderTarget? _)
             => _body.AppendChild(ToTable(table));
 
-        public void Visit(WordSection section, IContainer? _)
+        public void Visit(WordSection section, IRenderTarget? _)
             => _body.AppendChild(ToSectionBreakParagraph(_headerId, _footerId, _orientation));
 
-        public void Visit(WordImage image, IContainer? _)
+        public void Visit(WordImage image, IRenderTarget? _)
         {
             var hash = Convert.ToBase64String(
                 System.Security.Cryptography.MD5.Create().ComputeHash(image.Data));
@@ -252,10 +252,10 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
                 _body.AppendChild(BuildImagePlaceholder(relId, image.RotationDeg));
         }
 
-        public void Visit(WordHyperlink hl, IContainer? _)
+        public void Visit(WordHyperlink hl, IRenderTarget? _)
             => _body.AppendChild(BuildHyperlinkElement(_main, hl));
 
-        public void Visit(WordListItem listItem, IContainer? _)
+        public void Visit(WordListItem listItem, IRenderTarget? _)
         {
             var para = BuildListItemParagraph(listItem.IsNumbered, listItem.Text);
             if (_numberingNumId is not null)
@@ -263,7 +263,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             _body.AppendChild(para);
         }
 
-        public void Visit(WordField field, IContainer? _)
+        public void Visit(WordField field, IRenderTarget? _)
         {
             // A field is run content (ISO/IEC 29500-1 §17.16.54) — runs must live
             // inside a paragraph, never directly under the body. Emit the canonical
@@ -278,7 +278,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             _body.AppendChild(para);
         }
 
-        public void Visit(WordBookmark bookmark, IContainer? _)
+        public void Visit(WordBookmark bookmark, IRenderTarget? _)
         {
             // ISO/IEC 29500-1 §17.13.3: a bookmark is an inline region delimited by
             // w:bookmarkStart / w:bookmarkEnd sharing a unique w:id, wrapping the
@@ -291,7 +291,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             _body.AppendChild(para);
         }
 
-        public void Visit(WordFootnote footnote, IContainer? _)
+        public void Visit(WordFootnote footnote, IRenderTarget? _)
         {
             // ISO/IEC 29500-1 §17.4.2: the reference mark lives inline in the body as
             // a superscripted w:footnoteReference; the note text lives in the footnotes
@@ -301,7 +301,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             _body.AppendChild(NotesElementFactory.CreateFootnoteReferenceParagraph(id));
         }
 
-        public void Visit(WordEndnote endnote, IContainer? _)
+        public void Visit(WordEndnote endnote, IRenderTarget? _)
         {
             // §17.11.2 — identical shape, stored in the endnotes part.
             var id = _notes.NextEndnoteId(endnote.ReferenceNumber);
@@ -309,7 +309,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             _body.AppendChild(NotesElementFactory.CreateEndnoteReferenceParagraph(id));
         }
 
-        public void Visit(WordComment comment, IContainer? _)
+        public void Visit(WordComment comment, IRenderTarget? _)
         {
             // §17.13.1: the comment body lives in the comments part; the body carries
             // an anchored range (start / end / reference) sharing the same w:id.

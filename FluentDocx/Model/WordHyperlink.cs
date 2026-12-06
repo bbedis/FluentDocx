@@ -2,12 +2,12 @@ namespace FluentDocx.Model;
 
 /// <summary>
 /// An external hyperlink element. Renders as a clickable link in DOCX (with an external
-/// relationship) and QuestPDF. The text portion is styled like the runs inside it.
+/// relationship) and in the PDF export. The text portion is styled like the runs inside it.
 /// </summary>
 public sealed class WordHyperlink : WordElement
 {
     /// <summary>Accepts a visitor for polymorphic dispatch.</summary>
-    internal override void Accept(IElementVisitor visitor, QuestPDF.Infrastructure.IContainer? container) => visitor.Visit(this, container);
+    internal override void Accept(IElementVisitor visitor, IRenderTarget? target) => visitor.Visit(this, target);
 
     /// <inheritdoc/>
     internal override void ApplyTo(DocumentModel target) =>
