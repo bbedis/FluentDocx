@@ -72,7 +72,7 @@ A genuinely separate product with its own domain model: `CvTemplateEngine.Render
 
 **Seven** built-in themes — `Navy`, `Charcoal`, `SageTeal`, `CoralTerracotta`, `ExecutiveBlue`, `Minimalist`, `ReferenceTemplate` — plus `CvThemes.Custom(...)`.
 
-*Known defect:* `ResolveRenderer` maps only `CvLayoutPreset.ReferenceTemplate` to a renderer. The other five presets fall through to an error message that instructs the user to call `FluentCvBuilder.AddRenderer()` — **a method that does not exist**.
+*Fixed 2026-12-06 (v7 §C.3).* `ResolveRenderer` mapped only `CvLayoutPreset.ReferenceTemplate` to a renderer; the other five presets fell through to an error instructing the user to call `FluentCvBuilder.AddRenderer()` — **a method that did not exist**, and `ILayoutRenderer` is internal, so no consumer could have registered a renderer either. The five unimplemented presets (`Executive`, `SidebarLeft`, `SidebarRight`, `Compact`, `Classic`) are removed from the enum rather than left as surface that only produces a misleading error. Adding an archetype back is additive, and it arrives with its renderer.
 
 ---
 

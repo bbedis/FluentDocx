@@ -216,7 +216,9 @@ public sealed class FluentCvBuilder
         ILayoutRenderer? renderer = ResolveRenderer(config.Preset);
         if (renderer is null)
             throw new InvalidOperationException(
-                $"No renderer registered for preset '{config.Preset}'. Register it via FluentCvBuilder.AddRenderer().");
+                $"Layout preset '{config.Preset}' has no renderer. FluentDocx.CvStudio implements " +
+                $"{nameof(CvLayoutPreset.ReferenceTemplate)}; an out-of-range preset value is the " +
+                $"only way to reach this.");
 
         var elements = new List<WordElement>();
         renderer.Render(_model, theme, config, elements);

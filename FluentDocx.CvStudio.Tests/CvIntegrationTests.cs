@@ -376,14 +376,16 @@ public class CvIntegrationTests
     }
 
     [Fact]
-    public void Build_WithUnknownPreset_ThrowsInvalidOperationException()
+    public void Build_WithAPresetThatHasNoRenderer_ThrowsInvalidOperationException()
     {
         // Arrange
         var model = new CvDataModel { FirstName = "Test" };
 
         // Act & Assert
+        // Every preset in the enum has a renderer, so an out-of-range value is the only
+        // way left to reach the guard.
         var act = () => FluentCvBuilder.For(model)
-            .Layout(CvLayoutPreset.Executive) // Not yet implemented
+            .Layout((CvLayoutPreset)99)
             .Build();
         act.Should().Throw<InvalidOperationException>();
     }
