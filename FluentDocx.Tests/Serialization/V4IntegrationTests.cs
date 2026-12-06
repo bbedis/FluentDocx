@@ -388,24 +388,29 @@ public class V4IntegrationTests
 
             var template = WordDocument.Load(pathA);
 
-            var outputPath = Path.GetTempFileName() + ".docx";
+            // Merge writes into a directory, so the test needs one of its own. This
+            // previously derived the directory from a temp *file* name, which made it
+            // the system temp root — and the cleanup below then deleted every *.docx
+            // in it, yanking files out from under any test that happened to hold one
+            // there. Failures surfaced as FileNotFoundException in unrelated tests and
+            // only when the two assemblies happened to overlap.
+            var outputDir = Path.Combine(
+                Path.GetTempPath(), $"fdx-merge-{Guid.NewGuid():N}");
             try
             {
                 template.Merge(
                     new[] { "rec1", "rec2" },
                     (_, clone) => clone.Replace("Record", "FILLED"),
-                    Path.GetDirectoryName(outputPath)!,
+                    outputDir,
                     "docx");
 
-                var dir = Path.GetDirectoryName(outputPath)!;
-                Assert.True(File.Exists(Path.Combine(dir, "0.docx")));
-                Assert.True(File.Exists(Path.Combine(dir, "1.docx")));
+                Assert.True(File.Exists(Path.Combine(outputDir, "0.docx")));
+                Assert.True(File.Exists(Path.Combine(outputDir, "1.docx")));
             }
             finally
             {
-                foreach (var f in Directory.GetFiles(
-                    Path.GetDirectoryName(outputPath)!, "*.docx"))
-                    File.Delete(f);
+                if (Directory.Exists(outputDir))
+                    Directory.Delete(outputDir, recursive: true);
             }
         }
         finally
