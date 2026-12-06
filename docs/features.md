@@ -54,12 +54,13 @@ Two things FluentDocx is *not*:
 | **Multi-document merge** | `WordDocument.Merge(paths…)`, `MergeAsync` |
 | **Split** | `SplitBySection()` — one document per section break; content only, no styles or page content |
 | **Compare** | `CompareWith(other)` — a positional report of what was added, removed or changed |
+| **Tracked changes** | `WordRevision` — `w:ins` / `w:del`, resolved by `AcceptTrackedChanges()` / `RejectTrackedChanges()` |
 | **Redaction** | `Redact(selector)` — removes text matching a predicate |
 | **Load** | `Load(path)`, `Load(stream)`, `LoadAsync(path)` |
 | **Save** | `Save()`, `SaveAs(path)`, `SavePdf(path)` and async variants, routed by extension |
 | **Output** | `.docx` and `.pdf` |
 
-**Test state:** 573 tests pass (550 core + 23 CvStudio), 0 failures. Line coverage 99.61% (`FluentDocx`), 89.41% branch. Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2, nothing else. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
+**Test state:** 604 tests pass (581 core + 23 CvStudio), 0 failures. Line coverage 99.60% (`FluentDocx`), 89.64% branch. Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2, nothing else. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
 
 **Layout** (v7 §A.2, §B.2): `Model/` holds the elements and `DocumentModel`, the content owner; `Serialization/` holds the writers, the loader, the redactors and `DocumentOutput`, which routes a path to a writer; `Template/` holds `TokenReplacer` and `BatchRenderer`. `WordDocument` is the fluent builder over all of them and owns no state of its own beyond the model it accumulates into.
 
@@ -138,7 +139,7 @@ Ordered by what the library is *for*. Full detail in `docs/superpowers/plans/`.
 1. **Collapse the solution** — ✅ done. The four dead assemblies are deleted and `FluentDocx` is restructured into `Model/`, `Serialization/` and `Template/`; `Operations/` arrives with the document-operations step.
 2. **Template engine** — the largest functional gap. Loops, conditionals and content controls over the run-based model, so `{{#each}}` / `{{#if}}` style constructs resolve across fragmented runs. *This does not exist today; `Replace` handles scalar tokens only.*
 3. **DOM completion** — form fields, table of contents, content controls.
-4. **Document operations** — split, compare, tracked changes. Merge and redaction already exist and move into `Operations/`.
+4. **Document operations** — ✅ mostly done. Split, compare and tracked changes are built; merge moved into `Operations/`. Redaction's strategies stay in `Serialization/` — see the note under §3.1.
 5. **Conversion** — DOCX → HTML, DOCX → Markdown (no new dependency), then PDF → DOCX via `PdfPig`.
 6. **Signatures** — via `System.Security.Cryptography.Pkcs`.
 7. **DOCX → image** — last. Via `SkiaSharp`.

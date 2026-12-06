@@ -24,4 +24,5 @@ internal interface IElementVisitor
     void Visit(WordComment comment, IRenderTarget? target);
     void Visit(WordContentControl contentControl, IRenderTarget? target);
     void Visit(WordTableOfContents toc, IRenderTarget? target);
+    void Visit(WordRevision revision, IRenderTarget? target);
 }

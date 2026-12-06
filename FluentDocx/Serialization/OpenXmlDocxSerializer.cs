@@ -210,6 +210,9 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         // Monotonic counter so every bookmark region in the document gets a unique w:id.
         private int _bookmarkIdCounter;
 
+        // Same, for tracked changes awaiting a decision.
+        private int _revisionIdCounter;
+
         // Notes (footnotes/endnotes) need their own package parts and id space, so
         // that lifecycle is delegated rather than inlined here.
         private readonly NotesPartWriter _notes = new();
@@ -332,6 +335,35 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
                 { Space = SpaceProcessingModeValues.Preserve })));
 
             _body.AppendChild(new SdtBlock { SdtProperties = properties, SdtContentBlock = content });
+        }
+
+        public void Visit(WordRevision revision, IRenderTarget? _)
+        {
+            // §17.13.5: a tracked change is run content, so it lives inside a paragraph.
+            // A deletion's text is w:delText, not w:t — Word reads the two differently.
+            // Zero means "allocate the next id"; an explicit one is the caller's to keep unique.
+            var id = (revision.RevisionId > 0 ? revision.RevisionId : ++_revisionIdCounter)
+                .ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var para = new Paragraph();
+
+            if (revision.Kind == WordRevisionKind.Insertion)
+            {
+                var ins = new InsertedRun { Id = id, Author = revision.Author };
+                if (revision.Date.HasValue) ins.Date = revision.Date.Value;
+                ins.AppendChild(new Run(new Text(revision.Text)
+                    { Space = SpaceProcessingModeValues.Preserve }));
+                para.AppendChild(ins);
+            }
+            else
+            {
+                var del = new DeletedRun { Id = id, Author = revision.Author };
+                if (revision.Date.HasValue) del.Date = revision.Date.Value;
+                del.AppendChild(new Run(new DeletedText(revision.Text)
+                    { Space = SpaceProcessingModeValues.Preserve }));
+                para.AppendChild(del);
+            }
+
+            _body.AppendChild(para);
         }
 
         public void Visit(WordTableOfContents toc, IRenderTarget? _)

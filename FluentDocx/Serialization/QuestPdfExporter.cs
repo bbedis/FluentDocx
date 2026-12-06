@@ -179,6 +179,15 @@ public sealed class QuestPdfExporter : IPdfExporter
             // nothing to compute here, so the placeholder is what the reader gets.
             Container(target).Text(toc.Placeholder ?? "Table of contents.");
         }
+
+        public void Visit(WordRevision revision, IRenderTarget? target)
+        {
+            // PDF has no revision chrome, so the kind and author are kept as an inline
+            // marker — enough to show the text was changed, if not to show how.
+            var author = string.IsNullOrWhiteSpace(revision.Author) ? null : $" — {revision.Author}";
+            var kind = revision.Kind == WordRevisionKind.Insertion ? "insertion" : "deletion";
+            Container(target).Text($"[{kind}{author}] {revision.Text}");
+        }
     }
 
     #endregion

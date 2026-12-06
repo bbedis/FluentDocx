@@ -593,6 +593,26 @@ public sealed class WordDocument : IDisposable
     public DocumentComparison CompareWith(WordDocument other) => DocumentCompare.Compare(this, other);
 
     /// <summary>
+    /// Resolves every tracked change by accepting it: insertions become ordinary content
+    /// and deletions disappear.
+    /// </summary>
+    public WordDocument AcceptTrackedChanges()
+    {
+        TrackedChanges.AcceptAll(this);
+        return this;
+    }
+
+    /// <summary>
+    /// Resolves every tracked change by rejecting it: insertions disappear and deletions
+    /// become ordinary content.
+    /// </summary>
+    public WordDocument RejectTrackedChanges()
+    {
+        TrackedChanges.RejectAll(this);
+        return this;
+    }
+
+    /// <summary>
     /// A new document carrying a copy of this one's content and the same strategies.
     /// The batch renderer clones once per record.
     /// </summary>

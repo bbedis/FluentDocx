@@ -65,6 +65,24 @@ internal sealed class DocumentModel
             _elements.Add(element);
     }
 
+    /// <summary>
+    /// Replaces this model's elements with <paramref name="elements"/>, in order.
+    /// </summary>
+    /// <remarks>
+    /// The tracked-changes operations rewrite a document rather than append to it, so
+    /// they need this rather than <see cref="Add"/>. The sequence is materialised before
+    /// the list is cleared, so a caller may pass a lazy one that reads this same model.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="elements"/> is <see langword="null"/>.</exception>
+    internal void SetElements(IEnumerable<WordElement> elements)
+    {
+        ArgumentNullException.ThrowIfNull(elements);
+        var replacement = elements.ToList();
+        _elements.Clear();
+        foreach (var element in replacement)
+            _elements.Add(element);
+    }
+
     /// <summary>Registers a named style. Last registration per name wins.</summary>
     /// <exception cref="ArgumentNullException"><paramref name="style"/> is <see langword="null"/>.</exception>
     public void DefineStyle(WordStyle style)
