@@ -119,4 +119,55 @@ public class ContentControlTests
         Assert.Equal(string.Empty, control.Text);
         Assert.Null(control.Alias);
     }
+
+    #region Round-trip through Load
+
+    [Fact]
+    public void Load_ContentControl_ComesBackAsAContentControl()
+    {
+        var doc = WordDocument.Create().AddParagraph("before");
+        doc.AddElements([new WordContentControl("customer_name", "Customer name", "Acme Corp")]);
+        doc.AddParagraph("after");
+
+        var path = Path.GetTempFileName() + ".docx";
+        try
+        {
+            doc.SaveAs(path);
+
+            using var loaded = WordDocument.Load(path);
+            var control = Assert.Single(loaded.Elements.OfType<WordContentControl>());
+
+            Assert.Equal("customer_name", control.Tag);
+            Assert.Equal("Customer name", control.Alias);
+            Assert.Equal("Acme Corp", control.Text);
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Load_ContentControlWithoutATag_IsSkipped()
+    {
+        // The tag is what makes the region identifiable; without one there is nothing
+        // for the model to name it by.
+        var doc = WordDocument.Create();
+        doc.AddElements([new WordContentControl("")]);
+
+        var path = Path.GetTempFileName() + ".docx";
+        try
+        {
+            doc.SaveAs(path);
+
+            using var loaded = WordDocument.Load(path);
+            Assert.Empty(loaded.Elements.OfType<WordContentControl>());
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    #endregion
 }

@@ -53,6 +53,33 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
             try { ExtractTable(target, table); }
             catch { /* Best-effort: skip failing elements. */ }
         }
+
+        // A content control is an SdtBlock, so it gets a pass of its own too.
+        foreach (SdtBlock sdt in mainPart.Document.Body.Elements<SdtBlock>())
+        {
+            try { ExtractContentControl(target, sdt); }
+            catch { /* Best-effort: skip failing elements. */ }
+        }
+    }
+
+    /// <summary>
+    /// Turns a <c>w:sdt</c> back into a <see cref="WordContentControl"/>: <c>w:sdtPr</c>
+    /// carries the tag and the alias, <c>w:sdtContent</c> the text.
+    /// </summary>
+    /// <remarks>
+    /// A control with no <c>w:tag</c> is skipped. The tag is what makes the region
+    /// identifiable, and without one there is nothing for the model to name it by.
+    /// </remarks>
+    private static void ExtractContentControl(WordDocument target, SdtBlock sdt)
+    {
+        var tag = sdt.SdtProperties?.Descendants<Tag>().FirstOrDefault()?.Val?.Value;
+        if (string.IsNullOrEmpty(tag))
+            return;
+
+        var alias = sdt.SdtProperties?.Descendants<SdtAlias>().FirstOrDefault()?.Val?.Value;
+        var text = sdt.SdtContentBlock?.Descendants<Text>().FirstOrDefault()?.Text ?? string.Empty;
+
+        target.AddElement(new WordContentControl(tag) { Alias = alias, Text = text });
     }
 
     /// <inheritdoc />
