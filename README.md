@@ -254,6 +254,31 @@ await document.SavePdfAsync("output.pdf"); // forces PDF export, async
 
 Async save methods return `Task` so they can be awaited in async contexts (ASP.NET pipelines, file operations, etc.). They use a MemoryStream internally to ensure the serializer gets a seekable stream, then write the buffer to disk asynchronously.
 
+## Engine configuration
+
+The strategies — the `.docx` serializer, the `.pdf` exporter, the loader and the redactor — are
+configured **per document**, not process-globally. Two documents in the same process can use
+different strategies without interfering with each other.
+
+```csharp
+using FluentDocx.Serialization;
+
+var options = EngineOptions.Default with
+{
+    Docx     = () => new MyDocxSerializer(),      // Func<IDocxSerializer>
+    Redactor = () => new RegexRedactor(@"\d+"),   // Func<IDocxRedactor>
+};
+
+var doc = WordDocument.Create(options);
+doc.SaveAs("report.docx");
+
+var loaded = WordDocument.Load("input.docx", options);
+```
+
+`EngineOptions.Default` uses Open XML for `.docx`, QuestPDF for `.pdf`, `OpenXmlDocxLoader`
+for loading and `ExactMatchRedactor` for redaction. Every property is `init`-only, so a
+document's strategies are fixed when it is constructed and cannot change underneath it.
+
 ## Export to PDF
 
 PDF export uses QuestPDF under the hood and supports paragraphs, headings, tables (with border styling), images, hyperlinks, lists, headers/footers (including page numbers), and section breaks. Route by file extension (`SaveAs`) or force PDF (`SavePdf`).

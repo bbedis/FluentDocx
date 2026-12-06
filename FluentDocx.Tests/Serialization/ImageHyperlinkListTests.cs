@@ -13,14 +13,14 @@ public class ImageHyperlinkListTests
     private byte[] Render(WordDocument doc)
     {
         using var ms = new MemoryStream();
-        FluentDocx.Serialization.Serializers.Docx().Serialize(doc, ms);
+        FluentDocx.Serialization.EngineOptions.Default.Docx().Serialize(doc, ms);
         return ms.ToArray();
     }
 
     private byte[] ExportPdf(WordDocument doc)
     {
         using var ms = new MemoryStream();
-        FluentDocx.Serialization.Serializers.Pdf().Export(doc, ms);
+        FluentDocx.Serialization.EngineOptions.Default.Pdf().Export(doc, ms);
         return ms.ToArray();
     }
 

@@ -7,7 +7,7 @@ public class LoaderInterfaceTests
     private static byte[] Render(WordDocument doc)
     {
         using var ms = new MemoryStream();
-        Serializers.Docx().Serialize(doc, ms);
+        EngineOptions.Default.Docx().Serialize(doc, ms);
         return ms.ToArray();
     }
 

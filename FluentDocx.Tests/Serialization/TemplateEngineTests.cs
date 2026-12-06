@@ -16,7 +16,7 @@ public class TemplateEngineTests
     private byte[] Render(WordDocument doc)
     {
         using var ms = new MemoryStream();
-        FluentDocx.Serialization.Serializers.Docx().Serialize(doc, ms);
+        FluentDocx.Serialization.EngineOptions.Default.Docx().Serialize(doc, ms);
         return ms.ToArray();
     }
 

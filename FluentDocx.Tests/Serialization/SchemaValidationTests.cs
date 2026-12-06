@@ -20,7 +20,7 @@ public class SchemaValidationTests
     private static string Validate(WordDocument doc)
     {
         using var ms = new MemoryStream();
-        Serializers.Docx().Serialize(doc, ms);
+        EngineOptions.Default.Docx().Serialize(doc, ms);
 
         using var word = WordprocessingDocument.Open(new MemoryStream(ms.ToArray()), false);
         return string.Join(

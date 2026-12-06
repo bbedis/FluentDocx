@@ -1,4 +1,5 @@
 using FluentDocx.Model;
+using FluentDocx.Serialization;
 
 namespace FluentDocx.Tests.Model;
 
@@ -45,7 +46,14 @@ public class WordDocumentTests
 
     [Fact]
     public void Create_NullPath_Throws()
-        => Assert.Throws<ArgumentNullException>(() => WordDocument.Create(null!));
+        // Cast required: Create now has both a (string) and an (EngineOptions) overload, so a
+        // bare null is ambiguous. That is the safe outcome — a compile error here beats a null
+        // silently binding to the options overload and creating a document instead of throwing.
+        => Assert.Throws<ArgumentNullException>(() => WordDocument.Create((string)null!));
+
+    [Fact]
+    public void Create_NullOptions_Throws()
+        => Assert.Throws<ArgumentNullException>(() => WordDocument.Create((EngineOptions)null!));
 
     [Fact]
     public void Create_WithPath_StoresPath_ForLaterSave()

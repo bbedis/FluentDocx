@@ -152,7 +152,7 @@ public class V4IntegrationTests
     [Fact]
     public void Merge_NullArray_ThrowsArgumentNullException()
         => Assert.Throws<ArgumentNullException>(
-            () => WordDocument.Merge(null!));
+            () => WordDocument.Merge((string[])null!));
 
     [Fact]
     public void Merge_RoundTrip_SaveAndReload_PreservesElements()
@@ -190,11 +190,10 @@ public class V4IntegrationTests
     [Fact]
     public void Redact_ExactMatch_RemovesMatchingText()
     {
-        var doc = WordDocument.Create()
+        var doc = WordDocument.Create(Redaction(exact: true))
             .AddParagraph("CONFIDENTIAL")
             .AddParagraph("Safe paragraph");
 
-        Serializers.Redactor = () => new ExactMatchRedactor();
         doc.Redact(x => x == "CONFIDENTIAL");
 
         var paras = doc.Elements.OfType<WordParagraph>().ToList();
@@ -205,10 +204,9 @@ public class V4IntegrationTests
     [Fact]
     public void Redact_ContainsMatch_ClearsFullText()
     {
-        var doc = WordDocument.Create()
+        var doc = WordDocument.Create(Redaction(exact: false))
             .AddParagraph("The SECRET document");
 
-        Serializers.Redactor = () => new ContainsRedactor();
         // The redactor evaluates the selector on each element.
         // When selector returns true, it clears the full text.
         doc.Redact(x => x.Contains("SECRET"));
@@ -221,10 +219,9 @@ public class V4IntegrationTests
     [Fact]
     public void Redact_NoMatch_PreservesAll()
     {
-        var doc = WordDocument.Create()
+        var doc = WordDocument.Create(Redaction(exact: false))
             .AddParagraph("Hello world");
 
-        Serializers.Redactor = () => new ContainsRedactor();
         doc.Redact(x => x.Contains("XXX"));  // No match.
 
         Assert.Equal(
@@ -248,8 +245,7 @@ public class V4IntegrationTests
         {
             File.WriteAllBytes(tempPath, bytes);
 
-            var doc = WordDocument.Load(tempPath);
-            Serializers.Redactor = () => new ExactMatchRedactor();
+            var doc = WordDocument.Load(tempPath, Redaction(exact: true));
             doc.Redact(x => x == "CONFIDENTIAL DATA");
 
             var para = Assert.Single(
@@ -265,16 +261,27 @@ public class V4IntegrationTests
     [Fact]
     public void Redact_ListItems_AreRedacted()
     {
-        var doc = WordDocument.Create()
+        var doc = WordDocument.Create(Redaction(exact: true))
             .AddBullet("SECRET")
             .AddParagraph("Safe");
 
-        Serializers.Redactor = () => new ExactMatchRedactor();
         doc.Redact(x => x == "SECRET");
 
         var item = Assert.Single(doc.Elements.OfType<WordListItem>());
         Assert.Equal("", item.Text);  // Redacted.
     }
+
+    /// <summary>
+    /// Redaction is configured per document, so the strategy travels with the document
+    /// it belongs to rather than being assigned to a process-wide holder.
+    /// </summary>
+    private static EngineOptions Redaction(bool exact) =>
+        EngineOptions.Default with
+        {
+            Redactor = exact
+                ? (Func<IDocxRedactor>)(() => new ExactMatchRedactor())
+                : (() => new ContainsRedactor())
+        };
 
     #endregion
 
@@ -353,8 +360,7 @@ public class V4IntegrationTests
         {
             File.WriteAllBytes(tempInput, bytes);
 
-            var doc = WordDocument.Load(tempInput);
-            Serializers.Redactor = () => new ExactMatchRedactor();
+            var doc = WordDocument.Load(tempInput, Redaction(exact: true));
             doc.Redact(x => x == "CONFIDENTIAL REPORT");
             doc.SaveAs(tempOutput);
 

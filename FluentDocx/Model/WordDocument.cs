@@ -18,9 +18,8 @@ public sealed class WordDocument : IDisposable
     private readonly Dictionary<string, WordStyle> _styles = new();
     private readonly WordProperties _properties = new();
 
-    /// <summary>The serializers used by this document instance.</summary>
-    private readonly Func<IDocxSerializer> _docxFactory;
-    private readonly Func<IPdfExporter> _pdfFactory;
+    /// <summary>The strategies this document uses. Fixed at construction; never changes.</summary>
+    private readonly EngineOptions _options;
 
     /// <summary>The elements in document order. Exposed for tests and serializers.</summary>
     public IReadOnlyList<WordElement> Elements => _elements.AsReadOnly();
@@ -104,59 +103,90 @@ public sealed class WordDocument : IDisposable
     #region Object creation
 
     /// <summary>Creates an empty, in-memory document with no stored output path.</summary>
-    public static WordDocument Create() => new();
+    public static WordDocument Create() => new(EngineOptions.Default);
+
+    /// <summary>
+    /// Creates an empty, in-memory document using <paramref name="options"/>.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
+    public static WordDocument Create(EngineOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return new(options);
+    }
 
     /// <summary>
     /// Creates an empty, in-memory document and stores <paramref name="path"/> so that a
     /// later <c>Save()</c> (no argument) can write to it. This does not write a file.
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="path"/> is <see langword="null"/>.</exception>
-    public static WordDocument Create(string path)
+    public static WordDocument Create(string path) => Create(path, EngineOptions.Default);
+
+    /// <summary>
+    /// Creates an empty, in-memory document and stores <paramref name="path"/>, using
+    /// <paramref name="options"/>. This does not write a file.
+    /// </summary>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="path"/> or <paramref name="options"/> is <see langword="null"/>.
+    /// </exception>
+    public static WordDocument Create(string path, EngineOptions options)
     {
         ArgumentNullException.ThrowIfNull(path);
-        var doc = new WordDocument { _path = path };
+        ArgumentNullException.ThrowIfNull(options);
+        var doc = new WordDocument(options) { _path = path };
         return doc;
     }
 
     #region Load existing .docx
 
+    public static WordDocument Load(string path) => Load(path, EngineOptions.Default);
+
     /// <summary>
-    /// Loads an existing .docx file into a new WordDocument. Uses the registered
-    /// <see cref="Serialization.IDocxLoader"/> factory (default: <c>OpenXmlDocxLoader</c>)
-    /// to parse paragraphs, headings, tables and other elements from the file.
+    /// Loads an existing .docx file into a new WordDocument using <paramref name="options"/>.
     /// </summary>
-    /// <exception cref="ArgumentNullException"><paramref name="path"/> is <see langword="null"/>.</exception>
-    public static WordDocument Load(string path)
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="path"/> or <paramref name="options"/> is <see langword="null"/>.
+    /// </exception>
+    public static WordDocument Load(string path, EngineOptions options)
     {
         ArgumentNullException.ThrowIfNull(path);
-        var loader = Serializers.DocxLoader();
+        ArgumentNullException.ThrowIfNull(options);
         using var stream = File.OpenRead(path);
-        return LoadInternal(loader, stream);
+        return LoadInternal(options.DocxLoader(), stream, options);
     }
 
     /// <summary>
-    /// Loads an existing .docx from a stream. Uses the registered
-    /// <see cref="Serialization.IDocxLoader"/> factory to parse the content.
+    /// Loads an existing .docx from a stream. Uses the <see cref="EngineOptions.DocxLoader"/>
+    /// strategy to parse the content.
     /// </summary>
-    public static WordDocument Load(Stream source)
+    public static WordDocument Load(Stream source) => Load(source, EngineOptions.Default);
+
+    /// <summary>
+    /// Loads an existing .docx from a stream using <paramref name="options"/>.
+    /// </summary>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="source"/> or <paramref name="options"/> is <see langword="null"/>.
+    /// </exception>
+    public static WordDocument Load(Stream source, EngineOptions options)
     {
         ArgumentNullException.ThrowIfNull(source);
-        var loader = Serializers.DocxLoader();
-        return LoadInternal(loader, source);
+        ArgumentNullException.ThrowIfNull(options);
+        return LoadInternal(options.DocxLoader(), source, options);
     }
 
     /// <summary>Loads an existing .docx file from <paramref name="path"/> asynchronously.
-    /// Reads the file bytes then delegates to <see cref="Load(Stream)"/>.</summary>
-    public static async Task<WordDocument> LoadAsync(string path, CancellationToken ct = default)
+    /// Reads the file bytes then delegates to <see cref="Load(Stream, EngineOptions)"/>.</summary>
+    public static async Task<WordDocument> LoadAsync(
+        string path, CancellationToken ct = default, EngineOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(path);
         var bytes = await File.ReadAllBytesAsync(path, ct);
-        return Load(new MemoryStream(bytes));
+        return Load(new MemoryStream(bytes), options ?? EngineOptions.Default);
     }
 
-    private static WordDocument LoadInternal(IDocxLoader loader, Stream source)
+    private static WordDocument LoadInternal(IDocxLoader loader, Stream source, EngineOptions options)
     {
-        var doc = new WordDocument();
+        var doc = new WordDocument(options);
         loader.Load(doc, source);
         return doc;
     }
@@ -173,16 +203,22 @@ public sealed class WordDocument : IDisposable
     /// Loads multiple .docx files and merges them into a single document.
     /// The first file is loaded; subsequent files are appended.
     /// </summary>
-    public static WordDocument Merge(params string[] paths)
+    public static WordDocument Merge(params string[] paths) => Merge(EngineOptions.Default, paths);
+
+    /// <summary>
+    /// Loads multiple .docx files and merges them into a single document using
+    /// <paramref name="options"/>. The first file is loaded; subsequent files are appended.
+    /// </summary>
+    public static WordDocument Merge(EngineOptions options, params string[] paths)
     {
         ArgumentNullException.ThrowIfNull(paths);
         if (paths.Length == 0)
             throw new ArgumentException("At least one path is required.", nameof(paths));
 
-        var result = Load(paths[0]);
+        var result = Load(paths[0], options);
         for (var i = 1; i < paths.Length; i++)
         {
-            using var other = Load(paths[i]);
+            using var other = Load(paths[i], options);
             result.Append(other);
         }
         return result;
@@ -193,7 +229,14 @@ public sealed class WordDocument : IDisposable
     /// asynchronously. Reads each file's bytes concurrently, then builds
     /// the merged document and returns it.
     /// </summary>
-    public static async Task<WordDocument> MergeAsync(params string[] paths)
+    public static Task<WordDocument> MergeAsync(params string[] paths)
+        => MergeAsync(EngineOptions.Default, paths);
+
+    /// <summary>
+    /// Loads multiple .docx files and merges them into a single document
+    /// asynchronously using <paramref name="options"/>.
+    /// </summary>
+    public static async Task<WordDocument> MergeAsync(EngineOptions options, params string[] paths)
     {
         ArgumentNullException.ThrowIfNull(paths);
         if (paths.Length == 0)
@@ -204,12 +247,12 @@ public sealed class WordDocument : IDisposable
 
         WordDocument result;
         using (var ms = new MemoryStream(bytes[0]))
-            result = Load(ms);
+            result = Load(ms, options);
 
         for (var i = 1; i < paths.Length; i++)
         {
             using var otherMs = new MemoryStream(bytes[i]);
-            using var other = Load(otherMs);
+            using var other = Load(otherMs, options);
             result.Append(other);
         }
         return result;
@@ -218,13 +261,12 @@ public sealed class WordDocument : IDisposable
     #endregion
 
     /// <summary>
-    /// Internal constructor for test injection. Uses <see cref="Serializers.Docx"/> /
-    /// <see cref="Serializers.Pdf"/> by default.
+    /// Constructor carrying the document's strategies. Defaults to
+    /// <see cref="EngineOptions.Default"/>; tests and callers may inject their own.
     /// </summary>
-    internal WordDocument(Func<IDocxSerializer>? docx = null, Func<IPdfExporter>? pdf = null)
+    internal WordDocument(EngineOptions? options = null)
     {
-        _docxFactory = docx ?? Serializers.Docx;
-        _pdfFactory  = pdf  ?? Serializers.Pdf;
+        _options = options ?? EngineOptions.Default;
     }
 
     #endregion
@@ -520,10 +562,10 @@ public sealed class WordDocument : IDisposable
         switch (Path.GetExtension(path).ToLowerInvariant())
         {
             case ".docx":
-                WriteFile(path, stream => _docxFactory().Serialize(this, stream));
+                WriteFile(path, stream => _options.Docx().Serialize(this, stream));
                 break;
             case ".pdf":
-                WriteFile(path, stream => _pdfFactory().Export(this, stream));
+                WriteFile(path, stream => _options.Pdf().Export(this, stream));
                 break;
             default:
                 throw new ArgumentException(
@@ -536,7 +578,7 @@ public sealed class WordDocument : IDisposable
     public void SavePdf(string path)
     {
         ArgumentNullException.ThrowIfNull(path);
-        WriteFile(path, stream => _pdfFactory().Export(this, stream));
+        WriteFile(path, stream => _options.Pdf().Export(this, stream));
     }
 
     #endregion
@@ -562,10 +604,10 @@ public sealed class WordDocument : IDisposable
         switch (Path.GetExtension(path).ToLowerInvariant())
         {
             case ".docx":
-                await WriteFileAsync(path, s => _docxFactory().Serialize(this, s));
+                await WriteFileAsync(path, s => _options.Docx().Serialize(this, s));
                 break;
             case ".pdf":
-                await WriteFileAsync(path, s => _pdfFactory().Export(this, s));
+                await WriteFileAsync(path, s => _options.Pdf().Export(this, s));
                 break;
             default:
                 throw new ArgumentException(
@@ -578,7 +620,7 @@ public sealed class WordDocument : IDisposable
     public async Task SavePdfAsync(string path)
     {
         ArgumentNullException.ThrowIfNull(path);
-        await WriteFileAsync(path, s => _pdfFactory().Export(this, s));
+        await WriteFileAsync(path, s => _options.Pdf().Export(this, s));
     }
 
     #endregion
@@ -719,14 +761,14 @@ public sealed class WordDocument : IDisposable
     public WordDocument Redact(Func<string, bool> selector)
     {
         ArgumentNullException.ThrowIfNull(selector);
-        var redactor = Serializers.Redactor();
+        var redactor = _options.Redactor();
         redactor.Redact(this, selector);
         return this;
     }
 
     private WordDocument CloneForMerge()
     {
-        var clone = new WordDocument();
+        var clone = new WordDocument(_options);
         // Deep-copy elements via polymorphism: each element knows how to apply itself.
         foreach (var element in _elements)
             element.ApplyTo(clone);

@@ -13,14 +13,14 @@ public class NestedCellTests
     private static byte[] Render(WordDocument doc)
     {
         using var ms = new MemoryStream();
-        Serializers.Docx().Serialize(doc, ms);
+        EngineOptions.Default.Docx().Serialize(doc, ms);
         return ms.ToArray();
     }
 
     private static byte[] ExportPdf(WordDocument doc)
     {
         using var ms = new MemoryStream();
-        Serializers.Pdf().Export(doc, ms);
+        EngineOptions.Default.Pdf().Export(doc, ms);
         return ms.ToArray();
     }
 

@@ -636,7 +636,7 @@ public class OpenXmlDocxLoaderEdgeTests
         Assert.Single(tables);
 
         using var ms2 = new MemoryStream();
-        FluentDocx.Serialization.Serializers.Docx().Serialize(target, ms2);
+        FluentDocx.Serialization.EngineOptions.Default.Docx().Serialize(target, ms2);
         Assert.True(ms2.Length > 0);
     }
 
