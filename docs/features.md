@@ -55,7 +55,7 @@ Two things FluentDocx is *not*:
 | **Save** | `Save()`, `SaveAs(path)`, `SavePdf(path)` and async variants, routed by extension |
 | **Output** | `.docx` and `.pdf` |
 
-**Test state:** 544 tests pass (521 core + 23 CvStudio), 0 failures. Line coverage 99.6% (`FluentDocx`), 100% (`FluentDocx.Abstractions`). Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2, nothing else.
+**Test state:** 524 tests pass (501 core + 23 CvStudio), 0 failures. Line coverage 99.69% (`FluentDocx`), 90.33% branch. Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2, nothing else. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
 
 ### 3.2 CV Studio — `FluentDocx.CvStudio`
 
@@ -69,21 +69,26 @@ A genuinely separate product with its own domain model: `CvTemplateEngine.Render
 
 ## 4. Assembly layout
 
-### 4.1 Today — 9 projects, 4 of which are dead or broken
+### 4.1 Was 9 projects, 4 of which were dead or broken — collapsed 2026-12-06
 
 | Project | State |
 |---|---|
 | `FluentDocx` | **Live.** The product |
-| `FluentDocx.Tests` | **Live.** 521 tests |
+| `FluentDocx.Tests` | **Live.** 501 tests |
 | `FluentDocx.CvStudio` | **Live.** Separate product |
 | `FluentDocx.CvStudio.Tests` | **Live.** 23 tests |
 | `FluentDocx.Samples` | **Live.** Proves the public API works from another assembly without `InternalsVisibleTo` |
-| `FluentDocx.Abstractions` | **Mostly dead.** 20 public interfaces, 16 with zero implementers; its five exception types are never thrown |
-| `FluentDocx.Internal` | **Dead.** 8 helpers, all `internal`, no `InternalsVisibleTo` — unreachable by the one project that references it |
-| `FluentDocx.Commands` | **Dead and broken.** No consumer, no test; `CommandFactory.Create` throws for its own registered defaults |
-| `FluentDocx.Events` | **Dead and broken.** No consumer, no test; `Publish<T>()` throws for every event type |
 
-### 4.2 Target — 5 projects, plus a conversion assembly when earned
+Deleted, each verified dead before removal:
+
+| Project | Why it went |
+|---|---|
+| `FluentDocx.Abstractions` | 20 public interfaces, 16 with zero implementers; its five exception types were never thrown. Its type-erased contract layer forced a box/unbox on every serialize and made `Redact` hard-downcast |
+| `FluentDocx.Internal` | 8 helpers, all `internal`, no `InternalsVisibleTo` — unreachable by the one project that referenced it |
+| `FluentDocx.Commands` | No consumer, no test; `CommandFactory.Create` threw for its own registered defaults |
+| `FluentDocx.Events` | No consumer, no test; `Publish<T>()` threw for every event type |
+
+### 4.2 Now 5 projects, plus a conversion assembly when earned
 
 ```
 FluentDocx            ← the .docx engine and its PDF export feature

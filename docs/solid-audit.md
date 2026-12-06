@@ -2,7 +2,7 @@
 
 **Rewritten 2026-12-06.** The previous revision was dated 2026-11-29 and quoted figures that had
 drifted far from the code: 206/206 and 97/97 test counts, a "≥70%" coverage target, and "all six
-element types" — against a `CLAUDE.md` gate of **≥95%**, 514 passing tests, and **eleven** element
+element types" — against a `CLAUDE.md` gate of **≥95%**, 524 passing tests, and **eleven** element
 types. It also described `FluentDocx.Abstractions` and `FluentDocx.Internal` as live assemblies;
 both are deleted. Every figure below was measured on the current tree, not carried forward.
 
@@ -10,13 +10,13 @@ both are deleted. Every figure below was measured on the current tree, not carri
 
 ## Verification baseline
 
-Measured 2026-12-06, after Phase A of the v7 plan (`docs/superpowers/plans/2026-12-06-fluentdocx-v7-plan.md`).
+Measured 2026-12-06, after Phase A and B.1 of the v7 plan (`docs/superpowers/plans/2026-12-06-fluentdocx-v7-plan.md`).
 
 | Check | Result |
 |---|---|
 | `dotnet build` | 0 errors, net8/9/10 |
-| `dotnet test` | **514 passing** — 491 `FluentDocx.Tests` + 23 `FluentDocx.CvStudio.Tests`, 0 failures |
-| Coverage, `FluentDocx` | **99.69% line**, 89.46% branch |
+| `dotnet test` | **524 passing** — 501 `FluentDocx.Tests` + 23 `FluentDocx.CvStudio.Tests`, 0 failures |
+| Coverage, `FluentDocx` | **99.69% line**, 90.33% branch |
 | Coverage, `FluentDocx.CvStudio` | **45.56% line** — ⚠ below the ≥95% gate; pre-existing, see §Open |
 | Solution | **5 projects** — `FluentDocx`, `.Tests`, `.CvStudio`, `.CvStudio.Tests`, `.Samples` |
 | Core dependencies | `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2, nothing else |
@@ -90,8 +90,8 @@ namespace and folder, with `OpenXmlDocxSerializer` as its only consumer.
 - `ApplyTo(WordDocument target)` is overridden by the same eleven types, so `CloneForMerge` is
   polymorphic too. Adding an element type is additive-only.
 
-**⬜ Open: `Serializers` holds `public static` *mutable* properties.** Concurrent reads and writes
-are not atomic, and the surface is process-global — see §Open below.
+**✅ Resolved in Phase B.1.** `Serializers` is deleted; configuration is per document via
+`EngineOptions`. See §Open for what remains.
 
 ### LSP — Liskov Substitution Principle
 
@@ -110,17 +110,16 @@ types were removed with `Abstractions`.
 
 ### DIP — Dependency Inversion Principle
 
-**⬜ Inverted, not honored — until Phase B.** `WordDocument` does depend on the abstractions
+**⬜ Partly honored — Phase B.1 landed, B.3 has not.** `WordDocument` depends on the abstractions
 `IDocxSerializer` / `IPdfExporter` rather than on the concrete serializers, which is the shape DIP
-asks for. But the abstractions sit *below* the thing they abstract and know nothing about it, and
-the factories are process globals. Two consequences remain open:
+asks for. The abstractions still sit *below* the thing they abstract and know nothing about it.
+One consequence is fixed, one remains:
 
-- **`Serializers.Docx` / `.Pdf` / `.DocxLoader` / `.Redactor` are `public static` settable.**
-  Process-global and unsynchronized: an engine with this surface cannot be dropped into two
-  applications at once, because whoever sets it last wins for every consumer in the process.
-  Worse, `Serializers.Docx` is captured into `WordDocument`'s constructor while
-  `Serializers.DocxLoader()` is read at call time — two access paths, two behaviours, one API.
-  → v7 §B.1.
+- ~~**`Serializers.Docx` / `.Pdf` / `.DocxLoader` / `.Redactor` are `public static` settable.**~~
+  **Fixed in B.1.** `Serializers` is deleted. `EngineOptions` — an immutable record with
+  `init`-only factories — is passed to `Create` / `Load` / `Merge` and held by the document for its
+  lifetime, so two documents in one process cannot interfere. The two-access-path inconsistency is
+  gone: every strategy is read from the document's own options.
 - **`IElementVisitor` takes `QuestPDF.Infrastructure.IContainer`.** 13 files under `Model/`
   reference a QuestPDF type, most often in `WordElement.Accept`, and all 11 `Visit` methods in
   `OpenXmlDocxSerializer` take `IContainer? _` and discard it. The DOCX path is compile-time
@@ -133,7 +132,7 @@ the factories are process globals. Two consequences remain open:
 
 | # | Issue | Principle | Tracked by |
 |---|---|---|---|
-| 1 | `Serializers` exposes `public static` **mutable** serializer properties | DIP | v7 §B.1 |
+| 1 | ~~`Serializers` exposes `public static` **mutable** serializer properties~~ | DIP | ✅ Fixed — B.1 |
 | 2 | `WordDocument` owns model + builder + routing + templating in 740 lines | SRP | v7 §B.2 |
 | 3 | 13 files under `Model/` reference QuestPDF's `IContainer` | DIP | v7 §B.3 |
 | 4 | `FluentDocx.CvStudio` at 45.56% line coverage against the ≥95% gate | Quality gate | v7 Phase H |
@@ -142,4 +141,4 @@ the factories are process globals. Two consequences remain open:
 | 7 | `Style(name)` accepts empty or whitespace names | Encapsulation | low risk |
 | 8 | `OpenXmlDocxSerializer.Serialize` is a 948-line file | SRP | low risk |
 
-Items 1–3 are the reason Phase B exists. Phase B is what makes the engine portable.
+Items 2–3 are the remainder of Phase B. Phase B is what makes the engine portable.
