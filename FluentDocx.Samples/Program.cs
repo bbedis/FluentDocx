@@ -280,6 +280,14 @@ blockTemplate.AddParagraph("{{#if Flag}}");
 blockTemplate.AddParagraph("Flagged.");
 blockTemplate.AddParagraph("{{/if}}");
 
+// InspectTemplate reports the constructs before rendering, so data can be checked
+// against the template rather than against the output.
+var schema = blockTemplate.InspectTemplate();
+Console.WriteLine(
+    $"Template schema: tokens [{string.Join(", ", schema.Tokens)}], " +
+    $"loops [{string.Join(", ", schema.Loops)}], " +
+    $"conditionals [{string.Join(", ", schema.Conditionals)}].");
+
 blockTemplate.ApplyTemplate(new
 {
     Title = "Quarterly",

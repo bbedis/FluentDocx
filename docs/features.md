@@ -51,6 +51,7 @@ Two things FluentDocx is *not*:
 | **Table of contents** | `WordTableOfContents` — a `TOC` field with a configurable heading-level range; Word builds the entries |
 | **Template replacement** | `Replace("{{key}}", value)` — scalar token replacement across fragmented runs |
 | **Template blocks** | `ApplyTemplate(data)` — `{{#each}}` / `{{#if}}` over a data object, nested, with tokens bound by property name |
+| **Template schema** | `InspectTemplate()` — the tokens, loops and conditionals a template contains, before rendering |
 | **Batch merge** | `Merge<T>(records, fill, …)` and `MergeAsync<T>` |
 | **Multi-document merge** | `WordDocument.Merge(paths…)`, `MergeAsync` |
 | **Split** | `SplitBySection()` — one document per section break; content only, no styles or page content |
@@ -61,7 +62,7 @@ Two things FluentDocx is *not*:
 | **Save** | `Save()`, `SaveAs(path)`, `SavePdf(path)` and async variants, routed by extension |
 | **Output** | `.docx` and `.pdf` |
 
-**Test state:** 637 tests pass (614 core + 23 CvStudio), 0 failures. Line coverage 99.55% (`FluentDocx`), 89.26% branch. Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2, nothing else. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
+**Test state:** 645 tests pass (622 core + 23 CvStudio), 0 failures. Line coverage 99.56% (`FluentDocx`), 89.35% branch. Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2, nothing else. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
 
 **Layout** (v7 §A.2, §B.2): `Model/` holds the elements and `DocumentModel`, the content owner; `Serialization/` holds the writers, the loader, the redactors and `DocumentOutput`, which routes a path to a writer; `Template/` holds `TokenReplacer` and `BatchRenderer`. `WordDocument` is the fluent builder over all of them and owns no state of its own beyond the model it accumulates into.
 
@@ -140,7 +141,7 @@ Amended 2026-12-06 in `CLAUDE.md`. The previous rule — "OpenXml + QuestPDF, no
 Ordered by what the library is *for*. Full detail in `docs/superpowers/plans/`.
 
 1. **Collapse the solution** — ✅ done. The four dead assemblies are deleted and `FluentDocx` is restructured into `Model/`, `Serialization/` and `Template/`; `Operations/` arrives with the document-operations step.
-2. **Template engine** — ✅ loops and conditionals done (§D.2). Content controls in a template (§D.3) and schema extraction (§D.4) remain.
+2. **Template engine** — ✅ done. Loops and conditionals (§D.2), content controls round-tripping through `Load` (§D.3) and schema extraction (§D.4).
 3. **DOM completion** — ✅ mostly done (§C.1): table of contents and content controls landed; legacy form fields were declined — see the note under §3.1.
 4. **Document operations** — ✅ mostly done. Split, compare and tracked changes are built; merge moved into `Operations/`. Redaction's strategies stay in `Serialization/` — see the note under §3.1.
 5. **Conversion** — DOCX → HTML, DOCX → Markdown (no new dependency), then PDF → DOCX via `PdfPig`.

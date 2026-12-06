@@ -538,6 +538,12 @@ public sealed class WordDocument : IDisposable
     }
 
     /// <summary>
+    /// Reports what this document contains — the tokens it binds, the loops it repeats over
+    /// and the conditionals it tests — so a caller can check its data before rendering.
+    /// </summary>
+    public TemplateSchema InspectTemplate() => TemplateEngine.Inspect(this);
+
+    /// <summary>
     /// Fills this document from <paramref name="data"/>: expands <c>{{#each}}</c> and
     /// <c>{{#if}}</c> blocks and resolves <c>{{Token}}</c> values by property name.
     /// Returns <c>this</c> for chaining.

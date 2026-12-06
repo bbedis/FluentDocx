@@ -50,6 +50,46 @@ internal static class TemplateEngine
     private readonly record struct Block(BlockKind Kind, string Name);
 
     /// <summary>
+    /// Reports what <paramref name="document"/> contains — the tokens it binds, the loops it
+    /// repeats over and the conditionals it tests — so a caller can check its data before
+    /// rendering rather than after.
+    /// </summary>
+    public static TemplateSchema Inspect(WordDocument document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+
+        var tokens = new List<string>();
+        var loops = new List<string>();
+        var conditionals = new List<string>();
+
+        foreach (var element in document.Elements)
+        {
+            if (element is not WordParagraph paragraph)
+                continue;
+
+            var text = paragraph.FullText;
+
+            foreach (Match match in EachOpen.Matches(text))
+                Add(loops, match.Groups["name"].Value);
+
+            foreach (Match match in IfOpen.Matches(text))
+                Add(conditionals, match.Groups["name"].Value);
+
+            foreach (Match match in Token.Matches(text))
+                Add(tokens, match.Groups["name"].Value);
+        }
+
+        return new TemplateSchema(tokens, loops, conditionals);
+    }
+
+    /// <summary>Adds <paramref name="name"/> to <paramref name="list"/> unless it is already there.</summary>
+    private static void Add(List<string> list, string name)
+    {
+        if (!list.Contains(name))
+            list.Add(name);
+    }
+
+    /// <summary>
     /// Expands the blocks in <paramref name="elements"/> and resolves their tokens against
     /// <paramref name="data"/>. Cloning goes back through <paramref name="document"/>, so
     /// this layer never names a model type.
