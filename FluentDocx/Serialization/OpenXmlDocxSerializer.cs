@@ -48,13 +48,24 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         StyleDefinitionsPart? stylesPart = null;
         if (model.Styles.Count > 0)
         {
+            // A table style *is* a named style — the same registry, no parallel
+            // one. A style a table references is therefore written as a table
+            // style; a style no table references stays a paragraph style, which
+            // is what it has always been.
+            var tableStyleNames = model.Elements.OfType<WordTable>()
+                .Select(t => t.StyleName)
+                .Where(name => !string.IsNullOrEmpty(name))
+                .ToHashSet();
+
             stylesPart = mainDocument.AddNewPart<StyleDefinitionsPart>();
             var stylesDoc = new DocumentFormat.OpenXml.Wordprocessing.Styles();
             foreach (var style in model.Styles)
             {
                 var styleElement = new DocumentFormat.OpenXml.Wordprocessing.Style()
                 {
-                    Type = DocumentFormat.OpenXml.Wordprocessing.StyleValues.Paragraph,
+                    Type = tableStyleNames.Contains(style.Key)
+                        ? DocumentFormat.OpenXml.Wordprocessing.StyleValues.Table
+                        : DocumentFormat.OpenXml.Wordprocessing.StyleValues.Paragraph,
                     StyleId = style.Key,
                     CustomStyle = true,
                 };
@@ -814,13 +825,20 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
     {
         var borders = ToCellBorders(cell);
 
-        if (cell.ColSpan <= 1 && borders is null && cell.ShadeColor is null && !cell.VerticalAlignment.HasValue)
+        if (cell.ColSpan <= 1 && cell.RowSpan <= 1 && borders is null
+            && cell.ShadeColor is null && !cell.VerticalAlignment.HasValue)
             return null;
 
         var properties = new TableCellProperties();
 
+        // CT_TcPr is a sequence: gridSpan, then vMerge, then tcBorders, then shd,
+        // then vAlign. A restart carries the value; a continuation (emitted by
+        // BuildMergeContinuation) carries none, which OOXML reads as "continue".
         if (cell.ColSpan > 1)
             properties.AppendChild(new GridSpan { Val = cell.ColSpan });
+
+        if (cell.RowSpan > 1)
+            properties.AppendChild(new VerticalMerge { Val = MergedCellValues.Restart });
 
         if (borders is not null)
             properties.AppendChild(borders);
@@ -931,9 +949,14 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         var ooxmlTable = new Table();
 
         // CT_Tbl order is tblPr, then tblGrid, then the rows. The grid used to be
-        // appended first, which is a schema violation.
+        // appended first, which is a schema violation. Inside the tblPr, CT_TblPr
+        // is a sequence too: tblStyle, then tblBorders, then tblCellMar.
         var tblProps = new DocumentFormat.OpenXml.Wordprocessing.TableProperties();
+        if (!string.IsNullOrEmpty(table.StyleName))
+            tblProps.AppendChild(new TableStyle { Val = table.StyleName });
         tblProps.AppendChild(tblBorders);
+        if (BuildCellMargins(table.CellMargins) is { } cellMar)
+            tblProps.AppendChild(cellMar);
         ooxmlTable.AppendChild(tblProps);
 
         // Use widthGrid if available, else the default tableGrid.
@@ -950,32 +973,119 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             return ooxmlTable;
         }
 
+        // Vertical merges in flight: grid column → how many further rows it must
+        // be continued into. A cell states where a merge starts and how far it
+        // reaches; the serializer places the continuations, because a ragged row
+        // below the anchor needs one inserted at the merged column rather than
+        // its own content shifted.
+        var pendingMerges = new Dictionary<int, int>();
+
         foreach (var row in table.Rows)
         {
             var ooxmlRow = new TableRow();
 
-            if (hasHeader && row == table.Rows.First())
-            {
+            var isFirstRow = hasHeader && row == table.Rows.First();
+            if (isFirstRow)
                 hasHeader = false;
+
+            // CT_TrPr is a sequence: trHeight precedes tblHeader, and one w:trPr
+            // carries both — a row with a height and a repeat header.
+            if (row.RowHeight is double || isFirstRow)
+            {
                 var rowProps = new DocumentFormat.OpenXml.Wordprocessing.TableRowProperties();
-                rowProps.AppendChild(new TableHeader()); // presence alone = repeat header in OOXML
+                if (row.RowHeight is double height)
+                {
+                    // A minimum, not a fixed height: the row grows with its content.
+                    rowProps.AppendChild(new TableRowHeight
+                    {
+                        Val = (uint)Math.Round(height * 20),
+                        HeightType = HeightRuleValues.AtLeast,
+                    });
+                }
+
+                if (isFirstRow)
+                    rowProps.AppendChild(new TableHeader()); // presence alone = repeat header in OOXML
+
                 ooxmlRow.PrependChild(rowProps);
             }
 
-            foreach (var cell in row.Cells)
-                ooxmlRow.AppendChild(ToCell(cell, maxColumns));
+            // Place this row's cells, skipping the columns a merge from above
+            // covers: those get continuation cells, and the row's own content
+            // flows into the columns the merge does not cover.
+            var column = 0;
+            var cellIndex = 0;
+            while (cellIndex < row.Cells.Count || column < maxColumns)
+            {
+                if (pendingMerges.TryGetValue(column, out var remaining))
+                {
+                    ooxmlRow.AppendChild(BuildMergeContinuation());
+                    if (--remaining <= 0)
+                        pendingMerges.Remove(column);
+                    column++;
+                }
+                else if (cellIndex < row.Cells.Count)
+                {
+                    var cell = row.Cells[cellIndex++];
+                    var span = Math.Max(1, cell.ColSpan);
+                    ooxmlRow.AppendChild(ToCell(cell, maxColumns));
 
-            // Pad a short row up to the grid, counting the columns each cell already spans.
-            // Counting cells instead padded a row whose single cell spans the whole grid past
-            // the grid — an extra empty cell after one that already covered every column.
-            var consumed = row.Cells.Sum(cell => Math.Max(1, cell.ColSpan));
-            for (var i = consumed; i < maxColumns; i++)
-                ooxmlRow.AppendChild(ToCell(new WordCell(string.Empty), 0));
+                    if (cell.RowSpan > 1)
+                    {
+                        for (var c = column; c < column + span; c++)
+                            pendingMerges[c] = cell.RowSpan - 1;
+                    }
+
+                    column += span;
+                }
+                else
+                {
+                    // Pad a short row up to the grid.
+                    ooxmlRow.AppendChild(ToCell(new WordCell(string.Empty), 0));
+                    column++;
+                }
+            }
 
             ooxmlTable.AppendChild(ooxmlRow);
         }
 
         return ooxmlTable;
+    }
+
+    /// <summary>
+    /// A cell that continues a vertical merge from the row above: an empty cell
+    /// whose one property is a <c>w:vMerge</c> with no value — the value OOXML
+    /// reads as "continue". Word ignores a continuation's content; the empty
+    /// paragraph keeps the cell well-formed, as Word's own files carry it.
+    /// </summary>
+    private static TableCell BuildMergeContinuation()
+        => new(
+            new TableCellProperties(new VerticalMerge()),
+            new Paragraph(new Run(new Text(string.Empty))));
+
+    /// <summary>
+    /// The table's <c>w:tblCellMar</c>, or <see langword="null"/> when no side
+    /// is stated. A side not stated is not written — the style or the reader's
+    /// default answers for it, and "unset" is not "zero". The SDK's typed
+    /// setters place the sides in schema order regardless of assignment order.
+    /// </summary>
+    private static TableCellMarginDefault? BuildCellMargins(WordCellMargins? margins)
+    {
+        if (margins is null
+            || (margins.Top is null && margins.Bottom is null
+                && margins.Left is null && margins.Right is null))
+            return null;
+
+        var cellMar = new TableCellMarginDefault();
+        if (margins.Top is double top)
+            cellMar.TopMargin = new TopMargin { Width = Twips(top), Type = TableWidthUnitValues.Dxa };
+        if (margins.Left is double left)
+            cellMar.TableCellLeftMargin = new TableCellLeftMargin { Width = (short)Math.Round(left * 20), Type = TableWidthValues.Dxa };
+        if (margins.Bottom is double bottom)
+            cellMar.BottomMargin = new BottomMargin { Width = Twips(bottom), Type = TableWidthUnitValues.Dxa };
+        if (margins.Right is double right)
+            cellMar.TableCellRightMargin = new TableCellRightMargin { Width = (short)Math.Round(right * 20), Type = TableWidthValues.Dxa };
+
+        return cellMar;
     }
 
     private static TableCell ToCell(WordCell cell, int maxColumns)

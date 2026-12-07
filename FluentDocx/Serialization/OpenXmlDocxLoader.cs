@@ -612,6 +612,27 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
             if (table.Descendants<DocumentFormat.OpenXml.Wordprocessing.TableHeader>().Any())
                 wordTable.HasRepeatHeader = true;
 
+            // Table style — the name <w:tblStyle> references.
+            if (tblProps.TableStyle?.Val is { } styleName && !string.IsNullOrEmpty(styleName.Value))
+                wordTable.StyleName = styleName.Value;
+
+            // Cell margins — per side, in points. A table that states no side
+            // keeps a null CellMargins rather than an empty one: "unset" and
+            // "zero on every side" are different answers.
+            if (tblProps.TableCellMarginDefault is { } cellMar)
+            {
+                var margins = new WordCellMargins
+                {
+                    Top    = ReadMarginPoints(cellMar.TopMargin?.Width?.ToString()),
+                    Bottom = ReadMarginPoints(cellMar.BottomMargin?.Width?.ToString()),
+                    Left   = ReadMarginPoints(cellMar.TableCellLeftMargin?.Width?.ToString()),
+                    Right  = ReadMarginPoints(cellMar.TableCellRightMargin?.Width?.ToString()),
+                };
+
+                if (margins.Top.HasValue || margins.Bottom.HasValue || margins.Left.HasValue || margins.Right.HasValue)
+                    wordTable.CellMargins = margins;
+            }
+
             // Column widths from table grid.
             var tableGrid = table.Descendants<TableGrid>().FirstOrDefault();
             if (tableGrid != null)
@@ -640,10 +661,16 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
             if (colCount > maxCols) maxCols = colCount;
         }
 
-        // Build all rows by extracting cell texts + shading.
+        // Extract each row's cells, recording the vertical-merge state and the
+        // grid column each cell starts at, so a restart can be paired with the
+        // continuations below it. The scan is deliberately as coarse as the
+        // shading scan below it — best-effort per element, not per schema.
+        var rowData = new List<RowData>();
         foreach (TableRow row in rows)
         {
-            var cellsData = new List<(string text, string? shading, string? borderColor)>();
+            var cellsData = new List<CellData>();
+            var gridColumn = 0;
+
             foreach (TableCell cell in row.Elements<TableCell>())
             {
                 var textBuilder = new System.Text.StringBuilder();
@@ -666,22 +693,98 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
                             if (!string.IsNullOrEmpty(textEl.Text))
                                 textBuilder.Append(textEl.Text);
 
-                cellsData.Add((textBuilder.ToString(), shading, borderColor));
+                var merge = cell.Descendants<VerticalMerge>().FirstOrDefault();
+                var mergeState = merge is null
+                    ? CellMergeState.None
+                    : merge.Val?.ToString() == "restart"
+                        ? CellMergeState.Restart
+                        : CellMergeState.Continue;
+
+                var span = cell.Descendants<GridSpan>().FirstOrDefault()?.Val?.Value ?? 1;
+
+                cellsData.Add(new CellData(textBuilder.ToString(), shading, borderColor, mergeState, gridColumn));
+                gridColumn += Math.Max(1, span);
             }
 
             // Pad short rows to match the widest row.
             while (cellsData.Count < maxCols)
-                cellsData.Add((string.Empty, null, null));
+                cellsData.Add(new CellData(string.Empty, null, null, CellMergeState.None, gridColumn));
 
-            var wordRow = new WordRow(cellsData.Select(c => new WordCell(c.text)
+            // The row's minimum height, read back in points. Scoped to this
+            // row's own w:trPr so a nested table's heights cannot leak in.
+            var heightTwips = row.Elements<TableRowProperties>().FirstOrDefault()
+                ?.Descendants<TableRowHeight>().FirstOrDefault()?.Val?.Value;
+
+            rowData.Add(new RowData(cellsData, heightTwips is uint height ? height / 20.0 : null));
+        }
+
+        // Pair each restart with the continuations below it in the same column:
+        // the span is one plus however many consecutive rows continue it.
+        for (var r = 0; r < rowData.Count; r++)
+        {
+            foreach (var cell in rowData[r].Cells)
             {
-                ShadeColor = c.shading != null ? WordColor.FromHex(c.shading) : null
+                if (cell.Merge != CellMergeState.Restart)
+                    continue;
+
+                var span = 1;
+                for (var below = r + 1; below < rowData.Count; below++)
+                {
+                    var next = rowData[below].Cells
+                        .FirstOrDefault(c => c.GridColumn == cell.GridColumn);
+                    if (next is { Merge: CellMergeState.Continue })
+                        span++;
+                    else
+                        break;
+                }
+
+                cell.RowSpan = span;
+            }
+        }
+
+        foreach (var (cells, height) in rowData)
+        {
+            var wordRow = new WordRow(cells.Select(c => new WordCell(c.Text)
+            {
+                ShadeColor = c.Shading != null ? WordColor.FromHex(c.Shading) : null,
+                RowSpan = c.RowSpan,
             }));
+            wordRow.RowHeight = height;
             wordTable.Rows.Add(wordRow);
         }
 
         target.AddElement(wordTable);
     }
+
+    /// <summary>What one <c>w:tc</c> carries, before it becomes a model cell.</summary>
+    private sealed record CellData(
+        string Text,
+        string? Shading,
+        string? BorderColor,
+        CellMergeState Merge,
+        int GridColumn)
+    {
+        /// <summary>How many rows the cell spans, paired from its restart and continuations.</summary>
+        public int RowSpan { get; set; } = 1;
+    }
+
+    /// <summary>One extracted row: its cells and the row's minimum height in points.</summary>
+    private sealed record RowData(IList<CellData> Cells, double? Height);
+
+    /// <summary>The vertical-merge state of one <c>w:tc</c>.</summary>
+    private enum CellMergeState
+    {
+        None,
+        Restart,
+        Continue,
+    }
+
+    /// <summary>
+    /// Reads a margin width carried in twips into points, or <see langword="null"/>
+    /// when the side is absent or unparseable.
+    /// </summary>
+    private static double? ReadMarginPoints(string? twips)
+        => int.TryParse(twips, out var value) ? value / 20.0 : null;
 
     #endregion
 }

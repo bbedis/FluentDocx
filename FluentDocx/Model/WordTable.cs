@@ -54,6 +54,21 @@ public sealed class WordTable : WordElement
     /// <summary>Whether the first row is a repeating header (rendered on each page).</summary>
     internal bool HasRepeatHeader { get; set; }
 
+    /// <summary>
+    /// The table's padding between cell borders and content, per side, in points.
+    /// <see langword="null"/> means the table did not say — the style or the
+    /// reader's default answers.
+    /// </summary>
+    public WordCellMargins? CellMargins { get; set; }
+
+    /// <summary>
+    /// The named style this table carries (<c>w:tblStyle</c>). A table style
+    /// <em>is</em> a named style: the same <see cref="WordStyle"/> registry the
+    /// paragraph styles live in, registered through
+    /// <see cref="WordDocument.Style"/>, with no parallel registry of its own.
+    /// </summary>
+    public string? StyleName { get; set; }
+
     public WordTable()
     {
         _rows = new List<WordRow>();

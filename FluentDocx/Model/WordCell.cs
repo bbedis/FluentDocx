@@ -112,6 +112,29 @@ public sealed class WordCell
     /// <summary>Number of columns this cell spans (default 1).</summary>
     public int ColSpan { get; set; } = 1;
 
+    /// <summary>
+    /// Number of rows this cell spans (default 1) — the vertical counterpart of
+    /// <see cref="ColSpan"/>, emitted as <c>w:vMerge</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The serializer pairs the merge across rows itself: the cell states where
+    /// the merge starts and how far it reaches, and the rows below carry
+    /// continuation cells the serializer places. A ragged row below the anchor
+    /// gets one inserted at the merged column, and the row's own content flows
+    /// into the columns the merge does not cover. Values below 1 are read as 1.
+    /// </para>
+    /// <para>
+    /// A cell whose column falls under an active merge from a row above is
+    /// absorbed: the serializer emits a continuation there and the row's own
+    /// content flows into the columns the merge does not cover, which is what
+    /// merging a cell down in Word does to the row below. A cell with no
+    /// uncovered column left to flow into is emitted past the grid rather than
+    /// discarded — no content is ever silently lost.
+    /// </para>
+    /// </remarks>
+    public int RowSpan { get; set; } = 1;
+
     /// <summary>Nested elements inside this cell (paragraphs, images, sub-tables, etc.).
     /// When populated, these override the single <see cref="Text"/> property for rendering.</summary>
     public List<WordElement> Elements { get; } = new();
