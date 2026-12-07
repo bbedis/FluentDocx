@@ -414,6 +414,27 @@ certificate is *trusted* is the caller's decision. Because saving is determinist
 a signature made over one save verifies against any other save of the same logical
 document — in this process or another.
 
+### Conversion — HTML and Markdown
+
+Any document converts to text formats with no new dependency (v7 §F): `ToHtml()`
+returns a standalone HTML5 document, `ToMarkdown()` returns Markdown. Both walk the
+in-memory model, so they work on a built document and on one loaded from disk alike.
+
+```csharp
+document.AddHeading("Report", 1);
+document.AddParagraph(r => { r.Bold().Text("bold"); r.Text(" and plain"); });
+document.AddTable(t => t.AddRow("a", "b"));
+
+doc.ToHtml();       // <!DOCTYPE html> … <h1>Report</h1> <strong>bold</strong> …
+doc.ToMarkdown();   // # Report\n\n**bold** and plain\n\n| a | b | …
+```
+
+The mapping is semantic where the target format allows it — headings, emphasis,
+pipe tables, lists, links, images as data URIs — and the elements with no equivalent
+in the target format render as inline markers, the same way the PDF path renders
+them. What each format cannot state (alignment, colour, page breaks in Markdown;
+the watermark in HTML) is dropped by statement, documented on `ToHtml`/`ToMarkdown`.
+
 ## Engine configuration
 
 The strategies — the `.docx` serializer, the `.pdf` exporter, the loader and the redactor — are
@@ -475,8 +496,8 @@ width), rules, watermarks, fields, bookmarks, footnotes/endnotes, comments, cont
 controls, table of contents, section breaks, images, hyperlinks, lists, named
 styles, document properties, a template engine (token replace, `{{#each}}`/`{{#if}}`
 blocks, schema inspection, batch merge), document operations (merge, split, compare,
-tracked changes, redaction), and **deterministic output**. The python-docx
-formatting-property gaps are closed (v7 §D3/§D4) — the measured comparison, and the
+tracked changes, redaction), **deterministic output**, and **HTML/Markdown conversion**
+(v7 §F). The python-docx formatting-property gaps are closed (v7 §D3/§D4) — the measured comparison, and the
 architectural tail it deliberately deferred, are in `docs/features-gap-python-docx.md`
 — and saves are byte-reproducible (v7 §E.0).
 
@@ -496,7 +517,8 @@ Aspose.Words.
 - **v7 D3–D4**: python-docx formatting parity — run decorations, underline styles, paragraph formatting, table geometry, core properties (complete).
 - **v7 E.0**: Deterministic serialisation — the prerequisite for signatures (complete).
 - **v7 E**: CMS/PKCS#7 signatures via `System.Security.Cryptography.Pkcs` (complete).
-- **v7 F–H**: Conversion (HTML/Markdown, PDF→DOCX), PDF & image work (last), quality (pending).
+- **v7 F**: Conversion — DOCX → HTML and DOCX → Markdown, no new dependency (complete).
+- **v7 G–H**: PDF → DOCX, DOCX → image (last), quality (pending).
 
 ### Known limitations
 

@@ -548,6 +548,57 @@ public sealed class WordDocument : IDisposable
 
     #endregion
 
+    #region Conversion
+
+    /// <summary>
+    /// Converts the document to a standalone HTML5 document (v7 Phase F). No file is written;
+    /// the HTML comes back as a string. Works on a built document and on one loaded from disk alike.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Carried:</b> headings (levels clamped to <c>h1</c>–<c>h6</c>), paragraphs and their
+    /// alignment, run emphasis (bold, italic, underline, strike, highlight, colour), tables
+    /// (including spans and cell shading), lists, rules, hyperlinks, images (as data URIs),
+    /// document-global header/footer (as <c>&lt;header&gt;</c>/<c>&lt;footer&gt;</c>), and the
+    /// title/author/keywords properties (as <c>&lt;title&gt;</c>/<c>&lt;meta&gt;</c>).
+    /// </para>
+    /// <para>
+    /// <b>Carried as inline markers</b> — the elements with no HTML page equivalent, rendered
+    /// the same way the PDF path renders them: fields as placeholders, footnotes/endnotes,
+    /// comments, revisions, content controls and table-of-contents placeholders as inline text.
+    /// </para>
+    /// <para>
+    /// <b>Dropped:</b> the watermark and section breaks carry no HTML page model (section
+    /// breaks emit a <c>page-break-before</c> div, which only a print stylesheet acts on).
+    /// </para>
+    /// </remarks>
+    public string ToHtml() => HtmlConverter.Convert(_model);
+
+    /// <summary>
+    /// Converts the document to Markdown (v7 Phase F). No file is written; the Markdown
+    /// comes back as a string. Works on a built document and on one loaded from disk alike.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Carried:</b> headings (clamped to six levels), paragraphs, run emphasis (bold,
+    /// italic, strike), tables as pipe tables (the first row is the header), lists, rules,
+    /// hyperlinks and images (as data URIs).
+    /// </para>
+    /// <para>
+    /// <b>Carried as inline markers:</b> fields, footnotes/endnotes, comments, revisions,
+    /// content controls and TOC placeholders — the same rule the HTML and PDF paths follow.
+    /// </para>
+    /// <para>
+    /// <b>Dropped:</b> Markdown states less than HTML by design — alignment, colour,
+    /// highlight, underline, cell spans, page orientation, headers/footers and section
+    /// breaks have no Markdown equivalent and do not appear. This is a statement of the
+    /// format, not an oversight.
+    /// </para>
+    /// </remarks>
+    public string ToMarkdown() => MarkdownConverter.Convert(_model);
+
+    #endregion
+
     #region Template
 
     /// <summary>

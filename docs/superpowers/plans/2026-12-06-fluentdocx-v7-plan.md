@@ -1075,6 +1075,10 @@ DOCX → HTML and DOCX → Markdown. Both walk the in-memory model and emit text
 
 **Verified:** round-trip tests; output is valid for its target format.
 
+**Verified (built 2026-12-07).** `WordDocument.ToHtml()` and `WordDocument.ToMarkdown()` — `Operations/HtmlConverter`, `Operations/MarkdownConverter` and the shared `Operations/FieldText`. Both walk the model through the existing `IElementVisitor` contract; no dependency was added. HTML is a standalone HTML5 document (semantic headings, emphasis, tables with spans, lists, rules, links, images as data URIs, `<header>`/`<footer>`); Markdown is CommonMark/GFM (pipe tables, emphasis, lists with per-block counters). Elements with no equivalent in the target format render as inline markers — the same rule `QuestPdfExporter` follows — and what each format cannot state is documented on the public methods, not silently dropped.
+
+**What building it surfaced (test-side, fixed in the converters):** HTML lists needed closing when a non-list element interrupts them; Markdown emphasis with a trailing space inside the markers (`**bold **`) is not valid CommonMark, so whitespace now stays outside the markers; and a paragraph built raw (no runs — the shape a loaded document can have) carries its formatting at paragraph level, which both converters now apply. 14 tests, including an XML-parse check that proves the HTML is well-formed and a build → save → load → convert round trip.
+
 ---
 
 ## Phase G — PDF and image (last)
