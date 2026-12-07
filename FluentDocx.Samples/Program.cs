@@ -1,4 +1,7 @@
-﻿using FluentDocx.Model;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using FluentDocx.Model;
+using FluentDocx.Operations;
 using FluentDocx.Serialization;
 
 // ============================================================================
@@ -16,6 +19,33 @@ const string OutputDir = "samples-output";
 Directory.CreateDirectory(OutputDir);
 
 string Out(string name) => Path.Combine(OutputDir, name);
+
+// Renders a document through the public serializer — the same bytes a save writes.
+byte[] Render(WordDocument doc)
+{
+    using var ms = new MemoryStream();
+    EngineOptions.Default.Docx().Serialize(doc, ms);
+    return ms.ToArray();
+}
+
+// A self-signed test certificate, generated in memory — the signatures are real
+// CMS/PKCS#7, only the signer is a throwaway.
+X509Certificate2 SelfSignedCert()
+{
+    using var rsa = RSA.Create(2048);
+    var request = new CertificateRequest(
+        "CN=FluentDocx Samples", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+    return request.CreateSelfSigned(
+        DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(365));
+}
+
+// One flipped bit — the tamper that verification must catch.
+byte[] Tamper(byte[] bytes)
+{
+    var copy = (byte[])bytes.Clone();
+    copy[copy.Length / 2] ^= 0x01;
+    return copy;
+}
 
 // A 1x1 PNG, written to disk so the path-based image overloads have a file to read.
 var pngBytes = Convert.FromBase64String(
@@ -583,6 +613,27 @@ Console.WriteLine(
     $"table rows {table.Rows.Count}; row cells {row.Cells.Count}; " +
     $"image from path {new WordImage(pngPath).Data.Length} bytes; " +
     $"sized image {sizedImage.WidthPt}x{sizedImage.HeightPt}pt.");
+
+// ---------------------------------------------------------------------------
+//  25. Signatures — detached CMS/PKCS#7 over the package bytes (v7 Phase E)
+// ---------------------------------------------------------------------------
+using var signingCert = SelfSignedCert();
+
+var signedDoc = WordDocument.Create();
+signedDoc.AddHeading("Signed contract", 1);
+signedDoc.AddParagraph("This package carries a detached signature beside it.");
+signedDoc.SaveAs(Out("signed.docx"));
+
+var signature = DocumentSignature.SignFile(Out("signed.docx"), signingCert);
+File.WriteAllBytes(Out("signed.docx.cms"), signature);
+
+// Deterministic saving (v7 §E.0) is what makes this work at all: a fresh save
+// of the same logical document produces the same bytes, so the signature made
+// over one save verifies against the other.
+var freshBytes = Render(signedDoc);
+Console.WriteLine(
+    $"Signed verifies: {DocumentSignature.Verify(freshBytes, signature)}, " +
+    $"tamper detected: {!DocumentSignature.Verify(Tamper(freshBytes), signature)}.");
 
 // ---------------------------------------------------------------------------
 //  Done. `using` disposes every document above.
