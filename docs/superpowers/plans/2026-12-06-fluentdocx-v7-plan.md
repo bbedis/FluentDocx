@@ -680,6 +680,18 @@ that `DocumentFormat.OpenXml` 3.5.1 already covers.
 
 ### What is missing, verified against the code
 
+**Corrected 2026-12-07.** The python-docx column below was transcribed from the
+comparison that prompted this phase, not verified against python-docx's source.
+Re-measured the same day against `python-openxml/python-docx` master (1.2.0) —
+`docs/features-gap-python-docx.md` — two of the thirteen features listed are
+**not public python-docx APIs**: `Font` exposes no character-spacing property,
+and `Table` exposes no cell-margin property. Both elements are declared in
+python-docx's oxml layer (so a document carrying them survives a python-docx
+round-trip), but no public setter writes one — on both, FluentDocx now *leads*.
+The other eleven are real and measured. The table is left as it stands: it is
+the record of what this phase was built against, and the correction lives here
+rather than silently rewriting the row.
+
 **Run level.** `WordRun` (`Model/WordRun.cs`, internal) carries `Bold`, `Italic`,
 `FontSize`, `FontName`, `Color`, `HyperlinkUrl` — and nothing else. `WordRunBuilder`
 exposes exactly those six.
