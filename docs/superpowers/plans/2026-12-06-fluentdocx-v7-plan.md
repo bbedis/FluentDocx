@@ -277,32 +277,123 @@ Inspect a template and report the tokens, loops and conditionals it contains, so
 rather than E so that the existing E–H references in `docs/solid-audit.md` and
 `docs/features.md` stay valid.*
 
+**Status, 2026-12-07.** D2.1, D2.2, D2.5 and D2.6 are built. D2.3 is deferred to §G.4.
+D2.4 needed nothing.
+
+Measured against the file rather than asserted — `Design sans titre.docx` and the emitted
+`cv-sectioned.docx`, both unpacked and counted:
+
+| | Target | Emitted |
+|---|---|---|
+| font | Calibri | **Calibri** |
+| sizes | 10 / 11 / 15 / 26 pt | **10 / 11 / 15 / 26 pt** |
+| name runs | `'B E N J A M I N '`, `'LEROY'` | **the same two runs**, centred |
+| the block table | 1 table, 5 rows, 9 cells, 1 `gridSpan` cell | **the same** |
+| paragraph borders | 0 | **0** |
+| cell borders | 9 | 7 — a side with no line is omitted rather than written `nil` |
+| colour | none named | `000000` named |
+| tables overall | 1 | 5 — see below |
+| anchored groups | 5 | **0** — §D2.4, not reachable |
+| tab stops | 14 | **0** — not reachable |
+
+**Where the two part company, and why.** The template right-aligns an entry's date and holds
+its skills and interests columns apart **against tab stops** — six `w:tabs` definitions, seven
+`w:tab` runs, `<w:tab w:val="right" w:pos="9548"/>`. A flow model carries no tab stop, so
+those become two-column tables instead: the same reading, reached a different way. That is why
+the emitted file holds five tables where the template holds one. It is a deliberate trade —
+the visual is what a caller sees, and the tab is a mechanism the engine does not have. Adding
+tab stops to the model would close it and is the obvious next slice, not a guess.
+
+- **D2.1** — `WordBorderSide` and `WordRule` landed, with `WordDocument.AddRule`. Two
+  decisions were made while building it that this plan did not state: a side the caller did
+  not name is emitted as `w:val="nil"` rather than left out (an omitted side inherits from
+  the table style, which is a different answer), and the rule carries no spacing of its own
+  — vertical rhythm comes from the paragraphs around it, as it does everywhere else in the
+  model. Building it also surfaced three schema defects the round-trip tests could not see;
+  each is fixed and each has a test that fails without the fix. They are listed in
+  `docs/features.md` §3.1.
+- **D2.2** — `CvLayoutPreset.SectionedTemplate` and `SectionedTemplateLayout` landed, with
+  `CvSectionLabels`, `CvDataModel.Labels`, `CvDataModel.Interests`,
+  `FluentCvBuilder.SectionLabels` and `FluentCvBuilder.Interest`. The preset is named for
+  what the layout is rather than for the person whose template it reproduces.
+  **Rebuilt 2026-12-07 against the file** — the first version was written against this plan's
+  description and got the dividers, the typography and the name all wrong. It now emits the
+  template's one table, its per-cell rules, Calibri at 26 / 15 / 11 / 10 pt and the same two
+  name runs. See §D2.6 for the measured comparison.
+- **D2.3** — **deferred, 2026-12-06**, and moved to §G.4. Nothing is bundled yet, so there
+  is no unbundled-font rule to enforce: making a theme raise today would fail every theme
+  the library ships. The `.docx` path is unaffected either way — it only names a font and
+  lets the reader resolve it — so the only thing lost by deferring is that `.pdf` output
+  keeps rendering in QuestPDF's Lato whatever a theme asks for. Recorded in §G.4 rather
+  than left here, because it is PDF work and §G is where PDF work is scheduled.
+- **D2.5** — built 2026-12-06 at the product owner's request, so that CvStudio produces both
+  supplied templates rather than one. `CvLayoutPreset.TimelineTemplate` and
+  `TimelineTemplateLayout` landed, with `CvText` holding the text and measurement helpers
+  the two new layouts share, and `CvSectionLabels` extended with `Skills` and `Languages`.
+  Both templates are emitted to `samples-output/` as `cv-sectioned` and `cv-timeline`.
+- **D2.6** — built 2026-12-07. `WordCell.Borders(WordBorderSide, …)` draws a border on one
+  side of a cell, `WordParagraph.FromRuns(…)` builds a paragraph with more than one run, and
+  `CvThemes.CalibriMinimal()` carries the template's typography. The first two are engine
+  changes, taken because the template needs them and no layout could have worked around
+  them: `WordRun` is internal, so nothing public could attach a run to a paragraph, and
+  `WordCell.CellBorder` drew the same border on all four sides.
+- **Two defects the rebuild surfaced, both fixed.** A cell was given up to three separate
+  `w:tcPr` elements — one for the span, one for the shading and one for the borders — so a
+  cell carrying all three was a document the schema rejects. And a row whose single cell spans
+  the whole grid was padded past the grid with an empty cell, because the padding counted
+  cells rather than the columns they span.
+
 Two `.docx` files were supplied as targets. They are **not alike**, and the difference
 decides how much of each is reachable — so this phase is split accordingly rather than
 treating "build my CV" as one task.
 
-### The two targets, as parsed
+### The two targets, as measured
 
-| | `Design sans titre.docx` — "Benjamin Leroy" | `CV A4 Minimaliste Professionnel Ressources Humaines Noir et Blanc` — `.docx` + `.pdf`, "Alexandre Richard" |
+**Corrected 2026-12-06.** The first reading of these files was taken from the design tool's
+own export and asserted things the files do not contain. Every figure below was measured
+from the `.docx` by unpacking it and counting elements — not carried forward from the
+earlier reading. Two of that reading's claims were wrong; both are called out.
+
+| | `Design sans titre.docx` — "Benjamin Leroy" | `CV A4 Minimaliste Professionnel Ressources Humaines Noir et Blanc` — "Alexandre Richard" |
 |---|---|---|
-| Body structure | 1 name paragraph, **1 table** (2 columns, 5 rows, one `gridSpan="2"` cell), then 22 flow paragraphs | **1 paragraph holding 1 anchored DrawingML group with 40 absolutely-positioned shapes**, each carrying its own text box. **Zero tables** |
-| Font | Calibri | Raleway, **two weights** (the PDF embeds two subsets) |
-| Sizes | 26 / 15 / 11 / 10 pt | 30 / 25 / 13 / 10 / 9 pt |
-| Colour | none specified — default black | `262626`, one colour throughout |
-| Dividers | table borders: top/bottom `single`, left/right `nil` | none |
-| Letter tracking | **space-separated letters** in one bold run — `'B E N J A M I N  LEROY'` | none applied — no `w:spacing w:val`, no `Tc`, no `Tz` |
-| Distinctive feature | full-width sections between two-column rows | a **timeline**: dots and connecting lines drawn as vector paths |
+| Body structure | 1 name paragraph, **1 table** (2 columns, `gridCol` 6454 + 3081 twips, 5 rows, 9 cells, one `gridSpan="2"`), then 22 flow paragraphs | **1 anchored DrawingML group spanning the whole page** (`wp:extent` 7560000 × 10692000 EMU = 595 × 842 pt, `wp:wrapTopAndBottom`), over 80 paragraphs. **Zero tables** |
+| Inside the group | — | **120 `wps:wsp` shapes**, **80 text boxes** (`w:txbxContent`), **40 custom-geometry paths** (`a:custGeom` → `a:pathLst`, `a:moveTo` / `a:lnTo` / `a:cubicBezTo`), 80 `a:ln` |
+| Font | Calibri, the only family named | Raleway, the only family named in the `.docx` |
+| Sizes | `w:sz` 52 / 30 / 22 / 20 = 26 / 15 / 11 / 10 pt | `w:sz` 60 / 50 / 26 / 20 / 18 = 30 / 25 / 13 / 10 / 9 pt |
+| Colour | no `w:color` at all — default black | `262626`, one colour throughout |
+| Borders | **9 `w:tcBorders`** — per-cell, each `top`/`bottom` `single w:sz="6"` and `left`/`right` `nil`. No `w:tblBorders`, no `w:pBdr` | **none** |
+| What divides the sections | those cell borders, plus **5 anchored groups** with a VML `w:pict` fallback: four vertical rules 3 pt × 111 / 51 / 39 / 39 pt and one full-width group 476 pt × 73 pt | nothing — the whole page is one group |
+| Letter tracking | **first name only**: `'B E N J A M I N '` in a bold run, then `'LEROY'` in a second, untracked run | none — no `w:spacing`, no `Tc`, no `Tz` |
+| Tabs | 7 `w:tab` | 0 |
+| Justification | 4 `w:jc` | 0 |
+| Section labels | `PROFIL`, `CONTACT`, `FORMATION`, `EXPÉRIENCES PROFESSIONNELLES`, `COMPÉTENCES & LANGUES`, `INTÉRÊTS` | `FORMATION`, `EXPÉRIENCES PROFESSIONNELLES` |
 
-Both are authored by the product owner and carry the same keyword token, so both are
-exports from the same design tool. Neither is a hand-authored OOXML document, which is
-why one is structured and the other is not.
+Both are exports from the same design tool and carry the same keyword token. Neither is a
+hand-authored OOXML document, which is why one is structured and the other is not.
 
-**A correction worth recording.** An earlier reading of this work held that letter-spacing
-was the prerequisite for both. It is not: the Benjamin Leroy template achieves its tracking
-by storing space-separated letters in a single run, and the Alexandre Richard template
-applies no character spacing at all. What the former needs is the technique CvStudio
-*already* uses (`ReferenceTemplateLayout` joins the title's characters with spaces); what
-the latter needs is a typeface.
+**Two corrections to the earlier reading — and one correction to the first of these.**
+
+1. **"Dividers: table borders top/bottom `single`, left/right `nil`" was right after all.**
+   An intermediate reading of this plan declared it wrong, on the grounds that the file had
+   no borders and that what had been counted were `w:tblCellMar` — the table's *cell
+   margins*. That declaration was itself wrong: it was reached by searching for
+   `<tcBorders>` without the `w:` namespace prefix, which matches nothing. Counted properly,
+   the file carries **9 `w:tcBorders`** — per-*cell* borders, each naming `top` and `bottom`
+   as `single w:sz="6"` and `left` and `right` as `nil`. The file has no `w:tblBorders` and
+   no `w:pBdr`; its dividers are cell borders, and `w:tblCellMar` is a separate thing that
+   happens to use the same child names.
+2. **"40 absolutely-positioned shapes" undercounted.** The group holds 120 shapes, 80 text
+   boxes and 40 custom-geometry paths. The number 40 is the path count, not the shape count.
+
+**What correction 1 changes.** The dividers are drawn by *cell* borders, and §D2.1 added
+per-side **table** borders. `WordCell.CellBorder` is still one style applied to all four
+sides of a cell, so the capability the template actually needs — a border on one side of a
+cell — is the one §D2.1 did not add. See §D2.6.
+
+**A correction that still holds.** Letter-spacing is not the prerequisite for either. The
+Benjamin Leroy template tracks its name by storing space-separated letters, and the
+Alexandre Richard template applies no character spacing at all. What the former needs is
+the technique CvStudio *already* uses; what the latter needs is a typeface.
 
 ### What is already in place
 
@@ -316,10 +407,17 @@ Verified against the code, not assumed:
 
 ### D2.1 Per-side borders, and a rule primitive
 
-**Purpose.** A section divider is a line, not a box. `WordTable.Borders(style, color)` sets
-all four sides to the same value (`OpenXmlDocxSerializer.cs:683-686`), so it cannot draw
-one; there is no paragraph border (`w:pBdr`) either. Every template that divides sections
-with a rule is blocked on this.
+**Purpose (corrected 2026-12-06).** A section divider is a line, not a box.
+`WordTable.Borders(style, color)` sets all four sides to the same value
+(`OpenXmlDocxSerializer.cs:683-686`), so it cannot draw one; there is no paragraph border
+(`w:pBdr`) either.
+
+The earlier reading added that every template dividing sections with a rule was blocked on
+this. **It was not** — that claim rested on the `tblCellMar` misreading recorded above.
+Neither supplied template draws a divider with a border at all. D2.1 is still worth having:
+a divider needs a first-class representation, and without one a caller fakes it with a
+bordered table that inherits that table's geometry and padding, and renders differently in
+the two outputs. But it unblocked no template, and the plan should not have said it did.
 
 **Scope.** Give a caller control over which side of a table gets a border, and add a
 first-class horizontal rule that both serializers can emit.
@@ -338,9 +436,28 @@ validator, and renders a line in `.pdf`; a table with only a bottom border emits
 
 ### D2.2 A CV layout for the Benjamin Leroy template
 
-**Purpose.** Reproduce the supplied template: a tracked name, a two-column PROFIL / CONTACT
-row, full-width FORMATION and EXPÉRIENCES sections separated by rules, and a two-column
-COMPÉTENCES & LANGUES / INTÉRÊTS footer.
+**Purpose (corrected 2026-12-06).** Reproduce the supplied template as closely as a flow
+model allows. The earlier purpose described "full-width FORMATION and EXPÉRIENCES sections
+separated by rules"; the file separates them with nothing at all, and its FORMATION entries
+live *inside* the one table rather than below it.
+
+**What the file needs,** measured:
+
+- A name whose **first name** is tracked and whose last name is not — two runs, not one.
+- One table for the whole PROFIL / CONTACT / FORMATION block: row 0 carries the two column
+  labels, row 1 the summary beside the contact line, rows 2–3 an education entry beside its
+  date, and row 4 the last entry spanning both columns with its date inline.
+- Section labels as data: `PROFIL`, `CONTACT`, `FORMATION`,
+  `EXPÉRIENCES PROFESSIONNELLES`, `COMPÉTENCES & LANGUES`, `INTÉRÊTS`.
+- One section header per section, not one per entry.
+- An entry's date on the entry line, in the cell beside the title.
+
+**What is not reachable,** and why:
+
+- The five anchored divider groups. They are absolutely-positioned shapes — §D2.4.
+- The seven tab stops. The model carries no tab stop, so a date cannot be right-aligned
+  against one; it goes in the cell beside the title instead, which is what the file does
+  for rows 2–3 anyway.
 
 **Decisions.**
 - This is a **layout**, so it belongs in `FluentDocx.CvStudio`, which stays a consumer of
@@ -380,21 +497,126 @@ substituting.
 
 ### D2.4 Absolute positioning — recorded, not scheduled
 
-**Purpose.** The Alexandre Richard template is 40 absolutely-positioned shapes with text
-boxes. Nothing in FluentDocx's model can place anything at a coordinate: the document is a
-flat list of flowable elements.
+**Purpose (corrected 2026-12-06).** The Alexandre Richard template is one anchored group
+spanning the whole page, holding **120 shapes**, **80 text boxes** and **40 custom-geometry
+paths**. Nothing in FluentDocx's model can place anything at a coordinate: the document is
+a flat list of flowable elements.
+
+The earlier reading said "40 absolutely-positioned shapes with text boxes". The 40 is the
+custom-geometry path count — the timeline's dots and connecting lines — not the shape count.
 
 **Decision: do not build this.** It is not a missing preset but a different category of
 feature — anchored DrawingML groups at EMU coordinates, text boxes, and vector paths for
 the timeline. Adding it would put a page-layout concern into an engine whose stated
 position (§1, §G.3) is that it is not a layout engine.
 
-**What is offered instead:** D2.2's layout applied to this template's *content* — a
-two-column arrangement with timeline markers approximated from characters and bordered
-cells. That reads as the same design; it is not the same file.
+**What is offered instead:** §D2.5 — this template's *content* in a layout the engine can
+express. That reads as the same design; it is not the same file.
 
 **Verified:** nothing — this is a recorded decision, and the plan states it rather than
 leaving the template's unreachability silent.
+
+### D2.5 A CV layout for the Alexandre Richard template
+
+**Purpose.** Produce this template's design from data, as closely as a flow model allows.
+Scheduled 2026-12-06 at the product owner's request, so that CvStudio can produce both
+supplied templates rather than one.
+
+**What the file's design is,** measured from the shape positions:
+
+| | |
+|---|---|
+| Name | `ALEXANDRE` at 30 pt and `RICHARD` at 25 pt, top-left |
+| Contact | top-right — phone, email and address, each beside a small marker |
+| Summary | full width, under the name |
+| Body | two columns: **FORMATION** left, **EXPÉRIENCES PROFESSIONNELLES** right |
+| Timeline | a 7 pt and a 3 pt dot per entry, on a connecting line 527 pt and 161 pt tall |
+| Below the body | **COMPÉTENCES** and **LANGUES** left, **INTÉRÊTS** below |
+| Typeface | Raleway, one colour `262626`, sizes 30 / 25 / 13 / 10 / 9 pt |
+
+**What is not reachable.** Every figure above is a coordinate. The engine has none, so what
+is offered is the same reading order and the same section structure, laid out in flow — not
+the same page.
+
+**Decisions.**
+- A layout, so it belongs in `FluentDocx.CvStudio` and stays a consumer of the engine.
+- The section labels are the same `CvSectionLabels` §D2.2 introduced, extended with the two
+  this template adds. Labels are data, as there.
+- The timeline is approximated with dot characters. A connecting line is **not** reachable
+  today: `WordRule` is horizontal, and `WordCell.CellBorder` draws all four sides of a cell,
+  so neither can draw a vertical line. The smallest thing that would close it is a side on
+  the cell border — per-side *cell* borders, the same per-side idea §D2.1 applied to tables.
+  Until then the timeline is dots without a line, and the plan says so rather than leaving
+  the approximation silent.
+
+**Verified:** rendering this template's data through the new preset produces a `.docx` whose
+XML carries the two-column body and one header per section, a `.pdf` that is a valid PDF,
+and a test asserting the header count equals the section count rather than the entry count.
+
+### D2.6 Reverse-engineering the Benjamin Leroy template
+
+**Why this exists.** §D2.2 was written against this plan's *description* of the template
+rather than the file, and the two disagreed. The file has since been unpacked and counted
+element by element. What follows is what it actually contains, and the three capabilities
+the engine is missing to reproduce it.
+
+**The file, counted properly** (a tag with attributes matches neither `<tag>` nor `<tag/>`,
+so every count here allows for both — the earlier wrong counts did not):
+
+| | Count |
+|---|---|
+| `w:tbl` / `w:tr` / `w:tc` / `w:gridSpan` | 1 / 5 / 9 / 1 |
+| `w:gridCol` | 2 — 6454 and 3081 twips |
+| `w:tcW` / `w:trHeight` / `w:tblCellMar` | 9 / 5 / 1 |
+| **`w:tcBorders`** | **9** — each `top`/`bottom` `single w:sz="6"`, `left`/`right` `nil` |
+| `w:tblBorders` / `w:pBdr` | 0 / 0 |
+| `wp:anchor` / `w:drawing` / `w:pict` | 5 / 5 / 5 |
+| `w:tab` | 14 |
+| `w:jc` / `w:pStyle` | 4 / 2 |
+| `w:color` | **0** — no colour is named anywhere |
+| `w:rFonts` | 6 — Calibri, the only family |
+| `w:sz` | 18 — 52 / 30 / 22 / 20 half-points = 26 / 15 / 11 / 10 pt |
+
+**The structure, in document order.** A centred name paragraph carrying two runs —
+`'B E N J A M I N '` bold at 26 pt, then `'LEROY'` at 26 pt and *not* bold — followed by one
+table of five rows:
+
+| Row | Left cell (6454 twips) | Right cell (3081 twips) | Border |
+|---|---|---|---|
+| 0 | `PROFIL`, bold 15 pt | `CONTACT`, bold 15 pt | `top` single |
+| 1 | the summary | the contact line, 10 pt | `bottom` single |
+| 2 | `FORMATION` bold 15 pt, then an entry | that entry's date, 10 pt | `top` single |
+| 3 | an entry | that entry's date, 10 pt | none |
+| 4 | an entry, `gridSpan="2"` | — | `bottom` single |
+
+Then 22 flow paragraphs: `EXPÉRIENCES PROFESSIONNELLES` under a `Titre1` style, each entry
+as bold company + `" – "` + role + the date at 10 pt, the bullets indented rather than
+bulleted, and `COMPÉTENCES & LANGUES` and `INTÉRÊTS` sharing one `Titre1` paragraph as two
+runs whose columns are held apart by tabs.
+
+**Three capabilities the engine is missing.**
+
+1. **Per-side cell borders.** The dividers are `w:tcBorders` naming one side. `WordCell`
+   carries a single `CellBorder` applied to all four sides, so it cannot draw a rule. §D2.1
+   made *table* borders per-side; the cell is the side the template uses. This is the one
+   that actually draws the dividers, and it is the smallest of the three.
+2. **A public multi-run paragraph.** The name is one paragraph with two differently-formatted
+   runs. `WordRun` is internal and `WordParagraph` exposes no way to attach a run, so a
+   consumer building `ICollection<WordElement>` cannot make one at all.
+   `WordDocument.AddParagraph(Action<WordRunBuilder>)` covers a document; nothing covers an
+   element.
+3. **Tab stops.** The skills / interests columns are held apart by tabs inside one paragraph.
+   The model has no tab stop, and the `.pdf` path has no equivalent to emit either.
+
+**What stays out of reach.** The five anchored groups — four vertical rules and one
+full-width group — are absolutely-positioned shapes, and §D2.4 records that as a different
+category of feature rather than a missing preset.
+
+**Verified:** rendering the template's data through a layout built to this spec produces a
+`.docx` whose XML carries one table with the same row and cell count and the same
+`gridSpan`, the same nine per-side cell borders, Calibri at 26 / 15 / 11 / 10 pt with no
+colour named, and a name paragraph whose first run is bold and tracked while its second is
+not. Each of those is asserted against the emitted XML, not against the layout's intent.
 
 ---
 
@@ -439,6 +661,21 @@ Lands in a sibling `FluentDocx.Conversion` assembly, **not** in the core — a c
 ### G.3 PDF export fidelity — explicitly not pursued
 
 QuestPDF is a different layout engine from Microsoft Word's. Word-grade page fidelity requires a layout engine, which is a different product. This is recorded as a decision, not an oversight: the engine's PDF path stays as it is, covered by smoke tests.
+
+### G.4 Bundling a font — deferred from §D2.3
+
+**What is wrong today.** `.pdf` output can only render fonts QuestPDF bundles — Lato. `.docx` output merely names a font and lets the reader resolve it, so Calibri is free there. That asymmetry is why CvStudio's themes, which name "Inter" and "Garamond", produce generic PDFs no matter what is asked for.
+
+**Deferred 2026-12-06**, at the product owner's direction: all PDF work is scheduled here rather than in §D2, and nothing is bundled yet.
+
+**What building it involves,** so the deferral is a decision and not an oversight:
+
+- Bundle a font as a package resource. `CLAUDE.md` permits this — *"Bundling a font (QuestPDF ships Lato) as a package resource is allowed"* — so no amendment to the dependency table is needed.
+- **Free only.** A paid or unredistributable typeface is not an option; Raleway and Inter are both SIL Open Font License 1.1, which permits redistribution. Microsoft's own faces (Georgia, Arial, Times New Roman, Courier New) are not redistributable and cannot be bundled at all.
+- Re-point the built-in themes at a font the package actually ships. Every theme names an unbundled one today, so bundling without re-pointing them changes nothing for a caller.
+- Make a theme naming an unbundled font raise rather than fall back silently. This is the part that breaks: it fails every custom theme that names a font the package does not ship, which is every one today.
+
+**Verified:** a CV rendered with a bundled font produces a `.pdf` whose embedded font subset is that font, and a theme naming an unbundled font raises rather than silently substituting.
 
 ---
 

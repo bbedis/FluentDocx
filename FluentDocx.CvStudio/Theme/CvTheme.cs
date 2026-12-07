@@ -177,6 +177,31 @@ public static class CvThemes
         dateSize: 9,                     // date strings
         density: CvSpacing.Standard);
 
+    /// <summary>
+    /// Calibri at 26 / 15 / 11 / 10 pt in black — the typography the supplied template uses.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The template names no colour anywhere, so every colour here is black or the default
+    /// grey for a date. It is also the only theme whose fonts are free in <c>.docx</c>: a
+    /// <c>.docx</c> merely names a family and lets the reader resolve it, so Calibri costs
+    /// nothing there. It is <em>not</em> bundled for <c>.pdf</c> — see §G.4 of the v7 plan.
+    /// </para>
+    /// </remarks>
+    public static CvTheme CalibriMinimal() => CvTheme.Create(
+        primaryColorHex: "000000",
+        secondaryColorHex: "000000",
+        textColorHex: "000000",
+        mutedColorHex: "000000",
+        sidebarBgHex: "FFFFFF",
+        headingFont: "Calibri",
+        bodyFont: "Calibri",
+        headingSize: 26,
+        bodySize: 11,
+        sectionLabelSize: 15,
+        dateSize: 10,
+        density: CvSpacing.Standard);
+
     /// <summary>Custom theme from provided hex colors and font names.</summary>
     public static CvTheme Custom(
         string primaryColorHex,

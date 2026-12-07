@@ -36,7 +36,8 @@ Two things FluentDocx is *not*:
 | Area | Supported |
 |---|---|
 | **Structure** | paragraphs, headings (levels 1–9), section breaks, page orientation, watermarks |
-| **Tables** | borders, cell shading, column spans, repeat-header rows, per-cell configuration, explicit column widths |
+| **Tables** | per-side borders (`WordBorderSide`), cell shading, column spans, repeat-header rows, per-cell configuration, explicit column widths |
+| **Rules** | `WordRule` — a horizontal rule at a weight and colour of its own, emitted as `w:pBdr` in `.docx` and as a line in `.pdf` |
 | **Text & formatting** | bold, italic, size, font name, color, alignment, spacing — per paragraph, per run, per cell, per style |
 | **Lists** | bulleted and numbered |
 | **Headers / footers** | document-global, with `PAGE` / `NUMPAGES` fields |
@@ -62,7 +63,17 @@ Two things FluentDocx is *not*:
 | **Save** | `Save()`, `SaveAs(path)`, `SavePdf(path)` and async variants, routed by extension |
 | **Output** | `.docx` and `.pdf` |
 
-**Test state:** 645 tests pass (622 core + 23 CvStudio), 0 failures. Line coverage 99.56% (`FluentDocx`), 89.35% branch. Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2, nothing else. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
+**Test state:** 725 tests pass (679 core + 46 CvStudio), 0 failures. Line coverage 99.60% (`FluentDocx`), 89.30% branch. Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2, nothing else. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
+
+**Rules and per-side borders (v7 §D2.1) landed.** `WordRule` is a first-class element rather than a table with one side drawn, so a divider is the same thing in both outputs. Table borders are per-side: `Borders(WordBorderSide.Bottom, …)` draws one line, and a side the caller did not name is emitted as `w:val="nil"` — the ECMA-376 value for "no border" — because an omitted side would inherit from the table style instead. `Borders(style)` still draws all four edges plus the inside lines, and is now the same call as `Borders(WordBorderSide.All, style)`.
+
+**Three schema defects the validator found while §D2.1 was being built.** Each was invisible to the round-trip tests, because the SDK and Word both tolerate output the schema rejects:
+
+1. **Run properties were appended out of `CT_RPr` order** — `w:rFonts`, `w:b`, `w:i`, `w:color`, `w:sz` is a sequence, and the three places that build run properties appended them in three different orders, none of them the schema's. Every styled document the library wrote was one the validator rejects. `RunPropertyMapper.AppendRunFormatting` is the one place that builds them now.
+2. **`w:jc` was emitted before `w:spacing`**, reversing their order in `CT_PPr`.
+3. **A paragraph could be given two `w:pStyle` elements** — one from `HeadingLevel` and one from `StyleName`. `CT_PPr` allows exactly one; a named style now stands in for the one a heading level implies.
+
+Each has a schema-validation test that fails without its fix.
 
 **Layout** (v7 §A.2, §B.2): `Model/` holds the elements and `DocumentModel`, the content owner; `Serialization/` holds the writers, the loader, the redactors and `DocumentOutput`, which routes a path to a writer; `Template/` holds `TokenReplacer` and `BatchRenderer`. `WordDocument` is the fluent builder over all of them and owns no state of its own beyond the model it accumulates into.
 
@@ -78,6 +89,35 @@ A genuinely separate product with its own domain model: `CvTemplateEngine.Render
 
 *Fixed 2026-12-06 (v7 §C.3).* `ResolveRenderer` mapped only `CvLayoutPreset.ReferenceTemplate` to a renderer; the other five presets fell through to an error instructing the user to call `FluentCvBuilder.AddRenderer()` — **a method that did not exist**, and `ILayoutRenderer` is internal, so no consumer could have registered a renderer either. The five unimplemented presets (`Executive`, `SidebarLeft`, `SidebarRight`, `Compact`, `Classic`) are removed from the enum rather than left as surface that only produces a misleading error. Adding an archetype back is additive, and it arrives with its renderer.
 
+*Added 2026-12-06 (v7 §D2.2, §D2.5).* Two layouts arrived with the two presets that reach them:
+
+| Preset | Layout | What it is |
+|---|---|---|
+| `SectionedTemplate` | `SectionedTemplateLayout` | Reproduces the supplied "Benjamin Leroy" template: a centred name whose first name is tracked and bold and whose last name is plain, one table carrying the profile, contact and formation blocks with per-cell rules, and the rest in flow |
+| `TimelineTemplate` | `TimelineTemplateLayout` | The name beside the contact details, a full-width summary, and a two-column body whose entries are marked with timeline dots |
+
+Both take their **section labels from data** (`CvSectionLabels`, set through
+`FluentCvBuilder.SectionLabels`) rather than hardcoding them, which is what makes a CV in
+another language producible at all. Both emit a section header **once per section** rather
+than once per entry, and neither lets a missing label cost the caller their content: a
+section renders when it has content, and its header follows only when a label was given.
+
+`CvText` holds the text and measurement helpers the two share.
+
+**What these layouts do not reproduce.** The sectioned layout matches the supplied template's
+structure and typography — measured by unpacking both files and counting: one table, five
+rows, nine cells, one `gridSpan` cell, Calibri at 26 / 15 / 11 / 10 pt, and the same two name
+runs. What it cannot match is the template's five anchored DrawingML groups (its vertical
+rules) and its fourteen tab stops: the engine is a flow model with no coordinates and no tab
+stops. The timeline layout is further from its template, which places its whole design on one
+anchored group spanning the page — 120 shapes, 80 text boxes and 40 vector paths, every one
+at a coordinate. See §D2.4 and §D2.6 of the v7 plan.
+
+**Two engine capabilities these layouts required,** both added rather than worked around:
+`WordCell.Borders(WordBorderSide, …)` draws a border on one side of a cell — `CellBorder`
+alone drew the same border on all four — and `WordParagraph.FromRuns(…)` builds a paragraph
+with more than one run, which nothing public could do because `WordRun` is internal.
+
 ---
 
 ## 4. Assembly layout
@@ -87,9 +127,9 @@ A genuinely separate product with its own domain model: `CvTemplateEngine.Render
 | Project | State |
 |---|---|
 | `FluentDocx` | **Live.** The product |
-| `FluentDocx.Tests` | **Live.** 501 tests |
+| `FluentDocx.Tests` | **Live.** 679 tests |
 | `FluentDocx.CvStudio` | **Live.** Separate product |
-| `FluentDocx.CvStudio.Tests` | **Live.** 23 tests |
+| `FluentDocx.CvStudio.Tests` | **Live.** 46 tests |
 | `FluentDocx.Samples` | **Live.** Exercises the whole public surface from another assembly, with no `InternalsVisibleTo` — the portability proof. Artifacts land in `samples-output/` |
 
 Deleted, each verified dead before removal:
@@ -144,7 +184,7 @@ Ordered by what the library is *for*. Full detail in `docs/superpowers/plans/`.
 2. **Template engine** — ✅ done. Loops and conditionals (§D.2), content controls round-tripping through `Load` (§D.3) and schema extraction (§D.4).
 3. **DOM completion** — ✅ mostly done (§C.1): table of contents and content controls landed; legacy form fields were declined — see the note under §3.1.
 4. **Document operations** — ✅ mostly done. Split, compare and tracked changes are built; merge moved into `Operations/`. Redaction's strategies stay in `Serialization/` — see the note under §3.1.
-5. **CV template fidelity** — next (§D2), inserted before signatures at the product owner's request. Per-side borders and a rule primitive, a CvStudio layout for the supplied "Benjamin Leroy" template, and bundling a font. Absolute positioning is recorded as declined (§D2.4): the second supplied template is 40 absolutely-positioned shapes with text boxes, which this engine cannot express.
+5. **CV template fidelity** — ✅ built (§D2), inserted before signatures at the product owner's request. Per-side borders and a rule primitive (§D2.1), the CvStudio layout for the supplied "Benjamin Leroy" template (§D2.2) and the layout for the supplied "Alexandre Richard" template (§D2.5) are all done — CvStudio produces both. Bundling a font (§D2.3) is **deferred to §G.4** of the v7 plan — it is PDF work, and nothing is bundled yet, so there is no unbundled-font rule to enforce. Absolute positioning is recorded as declined (§D2.4): the second supplied template is one anchored group holding 120 shapes, 80 text boxes and 40 vector paths, which this engine cannot express. What §D2.5 offers instead is the same design in flow, not the same file.
 6. **Conversion** — DOCX → HTML, DOCX → Markdown (no new dependency), then PDF → DOCX via `PdfPig`.
 7. **Signatures** — via `System.Security.Cryptography.Pkcs`.
 8. **DOCX → image** — last. Via `SkiaSharp`.

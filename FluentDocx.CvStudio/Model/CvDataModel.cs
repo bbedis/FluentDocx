@@ -21,6 +21,12 @@ public sealed class CvDataModel
     /// <summary>Short professional summary paragraph.</summary>
     public string Summary { get; set; } = string.Empty;
 
+    /// <summary>
+    /// The words the section headers carry. A renderer that hardcoded them could only ever
+    /// produce one language; these are the caller's.
+    /// </summary>
+    public CvSectionLabels Labels { get; } = new();
+
     /// <summary>File path to avatar image, or null.</summary>
     public string? AvatarPath { get; set; }
 
@@ -78,6 +84,9 @@ public sealed class CvDataModel
 
     /// <summary>Certifications and credentials.</summary>
     public List<CvCertification> Certifications { get; } = new();
+
+    /// <summary>Interests or hobbies, one per line.</summary>
+    public List<string> Interests { get; } = new();
 
     #endregion
 }

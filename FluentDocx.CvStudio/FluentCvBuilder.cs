@@ -141,6 +141,27 @@ public sealed class FluentCvBuilder
         return this;
     }
 
+    /// <summary>Adds an interest or hobby. One call per line.</summary>
+    public FluentCvBuilder Interest(string interest)
+    {
+        _model.Interests.Add(interest ?? string.Empty);
+        return this;
+    }
+
+    /// <summary>
+    /// Sets the words the CV's section headers carry.
+    /// </summary>
+    /// <remarks>
+    /// A renderer that hardcoded its labels could only ever produce one language. A label
+    /// left unset leaves its section without a header; the section's content still renders.
+    /// </remarks>
+    public FluentCvBuilder SectionLabels(Action<CvSectionLabels> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        configure(_model.Labels);
+        return this;
+    }
+
     #endregion
 
     #region Layout & Theme API
@@ -217,8 +238,8 @@ public sealed class FluentCvBuilder
         if (renderer is null)
             throw new InvalidOperationException(
                 $"Layout preset '{config.Preset}' has no renderer. FluentDocx.CvStudio implements " +
-                $"{nameof(CvLayoutPreset.ReferenceTemplate)}; an out-of-range preset value is the " +
-                $"only way to reach this.");
+                $"{string.Join(", ", Enum.GetNames<CvLayoutPreset>())}; an out-of-range preset value " +
+                $"is the only way to reach this.");
 
         var elements = new List<WordElement>();
         renderer.Render(_model, theme, config, elements);
@@ -231,6 +252,8 @@ public sealed class FluentCvBuilder
     private static ILayoutRenderer? ResolveRenderer(CvLayoutPreset preset) => preset switch
     {
         CvLayoutPreset.ReferenceTemplate => new ReferenceTemplateLayout(),
+        CvLayoutPreset.SectionedTemplate => new SectionedTemplateLayout(),
+        CvLayoutPreset.TimelineTemplate  => new TimelineTemplateLayout(),
         _                                => null,
     };
 
