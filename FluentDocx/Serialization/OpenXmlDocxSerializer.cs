@@ -599,8 +599,8 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
     /// <summary>
     /// Appends the paragraph's layout properties to <paramref name="pPr"/> in the
     /// order <c>CT_PPr</c> requires: <c>w:keepNext</c>, <c>w:keepLines</c>,
-    /// <c>w:widowControl</c>, <c>w:tabs</c>, <c>w:spacing</c>, <c>w:ind</c>,
-    /// <c>w:jc</c>.
+    /// <c>w:pageBreakBefore</c>, <c>w:widowControl</c>, <c>w:tabs</c>,
+    /// <c>w:spacing</c>, <c>w:ind</c>, <c>w:jc</c>.
     /// </summary>
     /// <remarks>
     /// One place owns the sequence, and both the body's and a cell's paragraph
@@ -614,6 +614,10 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         if (p.KeepLines)
             pPr.AppendChild(new KeepLines());
+
+        // CT_PPrBase places pageBreakBefore between keepLines and widowControl.
+        if (p.PageBreakBefore)
+            pPr.AppendChild(new PageBreakBefore());
 
         if (p.WidowControl)
             pPr.AppendChild(new WidowControl());
@@ -634,22 +638,41 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         }
 
         // Spacing → w:spacing (before/after in twips; line in 240ths of a line
-        // when the rule is auto). One element carries all three — CT_PPr allows one.
-        if (p.SpacingBefore is double || p.SpacingAfter is double || p.LineSpacing is double)
+        // under the auto rule, in twips under exact/atLeast). One element carries
+        // them all — CT_PPr allows one.
+        if (p.SpacingBefore is double || p.SpacingAfter is double
+            || p.LineSpacing is double || p.LineSpacingRule is WordLineSpacingRule.Single)
         {
             var spacing = new SpacingBetweenLines();
             if (p.SpacingBefore is double before) spacing.Before = Twips(before);
             if (p.SpacingAfter is double after)   spacing.After  = Twips(after);
-            if (p.LineSpacing is double multiple)
+
+            // The line is emitted only when the caller stated a line value, or
+            // stated the Single rule — which needs no value. The rule changes the
+            // unit of LineSpacing: a multiple under auto, a height in points under
+            // exact/atLeast. No rule stated keeps the multiple reading D3.2 shipped.
+            if (p.LineSpacing is double || p.LineSpacingRule == WordLineSpacingRule.Single)
             {
-                spacing.Line = ((int)Math.Round(multiple * 240)).ToString();
-                spacing.LineRule = LineSpacingRuleValues.Auto;
+                var rule = p.LineSpacingRule ?? WordLineSpacingRule.Multiple;
+                spacing.Line = rule switch
+                {
+                    WordLineSpacingRule.Single => "240",
+                    WordLineSpacingRule.Exactly => Twips(p.LineSpacing ?? 0),
+                    WordLineSpacingRule.AtLeast => Twips(p.LineSpacing ?? 0),
+                    _ => ((int)Math.Round((p.LineSpacing ?? 1) * 240)).ToString(),
+                };
+                spacing.LineRule = rule switch
+                {
+                    WordLineSpacingRule.Exactly => LineSpacingRuleValues.Exact,
+                    WordLineSpacingRule.AtLeast => LineSpacingRuleValues.AtLeast,
+                    _ => LineSpacingRuleValues.Auto,
+                };
             }
 
             pPr.AppendChild(spacing);
         }
 
-        if (BuildIndentation(p.LeftIndent, p.FirstLineIndent, p.HangingIndent) is { } indentation)
+        if (BuildIndentation(p.LeftIndent, p.RightIndent, p.FirstLineIndent, p.HangingIndent) is { } indentation)
             pPr.AppendChild(indentation);
 
         // Alignment → w:jc.
@@ -661,17 +684,18 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
     /// Builds <c>w:ind</c> from the model's indentation in points, or
     /// <see langword="null"/> when the paragraph states none. A first-line and a
     /// hanging indent are counterparts — the model clears one when the other is
-    /// set, so at most one is ever emitted.
+    /// set, so at most one is ever emitted. Left and right are independent.
     /// </summary>
-    private static Indentation? BuildIndentation(double? left, double? firstLine, double? hanging)
+    private static Indentation? BuildIndentation(double? left, double? right, double? firstLine, double? hanging)
     {
-        if (left is null && firstLine is null && hanging is null)
+        if (left is null && right is null && firstLine is null && hanging is null)
             return null;
 
         var indentation = new Indentation();
-        if (left is double l)          indentation.Left     = Twips(l);
-        if (firstLine is double first) indentation.FirstLine = Twips(first);
-        else if (hanging is double h)  indentation.Hanging   = Twips(h);
+        if (left is double l)           indentation.Left     = Twips(l);
+        if (right is double r)          indentation.Right    = Twips(r);
+        if (firstLine is double first)  indentation.FirstLine = Twips(first);
+        else if (hanging is double h)   indentation.Hanging   = Twips(h);
         return indentation;
     }
 
@@ -1234,7 +1258,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         // The list's fixed indent, expressed in the model's unit (points) and
         // built by the same helper the paragraph path uses — 720 twips is 36
         // points, and the conversion lives in one place.
-        if (BuildIndentation(36, 36, null) is { } indentation)
+        if (BuildIndentation(36, null, 36, null) is { } indentation)
             pPr.AppendChild(indentation);
 
         var para = new Paragraph();

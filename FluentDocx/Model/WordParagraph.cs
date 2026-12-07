@@ -64,13 +64,16 @@ public sealed class WordParagraph : WordElement
         p.SpecVanish = SpecVanish;
         p.SnapToGrid = SnapToGrid;
         p.LineSpacing = LineSpacing;
+        p.LineSpacingRule = LineSpacingRule;
         p.LeftIndent = LeftIndent;
+        p.RightIndent = RightIndent;
         p.FirstLineIndent = FirstLineIndent;
         p.HangingIndent = HangingIndent;
         foreach (var stop in TabStops)
             p.TabStops.Add(new WordTabStop(stop.Position, stop.Alignment));
         p.KeepWithNext = KeepWithNext;
         p.KeepLines = KeepLines;
+        p.PageBreakBefore = PageBreakBefore;
         p.WidowControl = WidowControl;
         target.Add(p);
     }
@@ -202,12 +205,25 @@ public sealed class WordParagraph : WordElement
     public bool? SnapToGrid { get; set; }
 
     /// <summary>
-    /// Line spacing as a multiple of single spacing — <c>1.5</c> is one and a
-    /// half. Emitted as <c>w:spacing w:line</c> with <c>lineRule="auto"</c>, the
-    /// way python-docx's float overload works. <see langword="null"/> means the
-    /// paragraph did not say.
+    /// Line spacing — <c>1.5</c> is one and a half under the default
+    /// (<see cref="WordLineSpacingRule.Multiple"/>) reading, a height in points
+    /// under <see cref="WordLineSpacingRule.Exactly"/> /
+    /// <see cref="WordLineSpacingRule.AtLeast"/>. Emitted as <c>w:spacing
+    /// w:line</c>. <see langword="null"/> means the paragraph did not say.
     /// </summary>
+    /// <remarks>
+    /// The unit of this value depends on <see cref="LineSpacingRule"/> — see that
+    /// property for the dual meaning, which python-docx's <c>line_spacing</c>
+    /// carries too.
+    /// </remarks>
     public double? LineSpacing { get; set; }
+
+    /// <summary>
+    /// How <see cref="LineSpacing"/> is read — a multiple of single spacing, or
+    /// an exact / minimum height. <see langword="null"/> means the multiple
+    /// reading D3.2 shipped.
+    /// </summary>
+    public WordLineSpacingRule? LineSpacingRule { get; set; }
 
     /// <summary>
     /// The space left before the paragraph text, in points. Emitted as
@@ -220,6 +236,20 @@ public sealed class WordParagraph : WordElement
     }
 
     private double? _leftIndent;
+
+    /// <summary>
+    /// The space right of the paragraph text, in points. Emitted as
+    /// <c>w:ind w:right</c>. Unlike the first-line / hanging counterparts, this
+    /// is independent of <see cref="LeftIndent"/> — both sides can be stated at
+    /// once. <see langword="null"/> means no indent.
+    /// </summary>
+    public double? RightIndent
+    {
+        get => _rightIndent;
+        set => _rightIndent = value;
+    }
+
+    private double? _rightIndent;
 
     /// <summary>
     /// How far the paragraph's first line is indented past
@@ -275,6 +305,12 @@ public sealed class WordParagraph : WordElement
     /// (<c>w:keepLines</c>). Default <see langword="false"/>.
     /// </summary>
     public bool KeepLines { get; set; }
+
+    /// <summary>
+    /// Whether the paragraph starts on a new page (<c>w:pageBreakBefore</c>).
+    /// Default <see langword="false"/>.
+    /// </summary>
+    public bool PageBreakBefore { get; set; }
 
     /// <summary>
     /// Whether Word may orphan a line of this paragraph at a page boundary

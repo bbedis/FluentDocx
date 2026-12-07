@@ -429,12 +429,15 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         double? spacingBefore = null;
         double? spacingAfter = null;
         double? lineSpacing = null;
+        WordLineSpacingRule? lineSpacingRule = null;
         double? leftIndent = null;
+        double? rightIndent = null;
         double? firstLineIndent = null;
         double? hangingIndent = null;
         var tabStops = new List<WordTabStop>();
         var keepWithNext = false;
         var keepLines = false;
+        var pageBreakBefore = false;
         var widowControl = false;
 
         foreach (Run run in paragraph.Elements<Run>())
@@ -548,17 +551,35 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
                     int.TryParse(after.Value.ToString(), out var afterTwips))
                     spacingAfter = afterTwips / 20.0;
 
-                // The line value is a multiple of single spacing only under the
-                // auto rule — under exact/atLeast it is a height, a different answer.
+                // The rule changes the unit of the line value: a multiple of
+                // single spacing under auto, a height in points under
+                // exact/atLeast. Only those two read back as an explicit rule —
+                // auto (and no rule) canonicalise to the multiple reading, which
+                // is what Single and Multiple both serialise to anyway.
                 if (spacing.Line is StringValue line && line.Value != null &&
-                    (spacing.LineRule?.ToString() is null or "auto") &&
                     int.TryParse(line.Value.ToString(), out var lineValue))
-                    lineSpacing = lineValue / 240.0;
+                {
+                    switch (spacing.LineRule?.ToString())
+                    {
+                        case "exact":
+                            lineSpacing = lineValue / 20.0;
+                            lineSpacingRule = WordLineSpacingRule.Exactly;
+                            break;
+                        case "atLeast":
+                            lineSpacing = lineValue / 20.0;
+                            lineSpacingRule = WordLineSpacingRule.AtLeast;
+                            break;
+                        default:
+                            lineSpacing = lineValue / 240.0;
+                            break;
+                    }
+                }
             }
 
             if (pPr.Indentation is Indentation indentation)
             {
                 if (TryTwips(indentation.Left, out var left))      leftIndent = left / 20.0;
+                if (TryTwips(indentation.Right, out var right))    rightIndent = right / 20.0;
                 if (TryTwips(indentation.FirstLine, out var first)) firstLineIndent = first / 20.0;
                 else if (TryTwips(indentation.Hanging, out var hanging)) hangingIndent = hanging / 20.0;
             }
@@ -572,6 +593,7 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
 
             if (pPr.KeepNext is not null)  keepWithNext = true;
             if (pPr.KeepLines is not null) keepLines = true;
+            if (pPr.PageBreakBefore is not null) pageBreakBefore = true;
             if (pPr.WidowControl is not null) widowControl = true;
         }
 
@@ -605,13 +627,16 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         wordParagraph.SpacingBefore = spacingBefore;
         wordParagraph.SpacingAfter = spacingAfter;
         wordParagraph.LineSpacing = lineSpacing;
+        wordParagraph.LineSpacingRule = lineSpacingRule;
         wordParagraph.LeftIndent = leftIndent;
+        wordParagraph.RightIndent = rightIndent;
         wordParagraph.FirstLineIndent = firstLineIndent;
         wordParagraph.HangingIndent = hangingIndent;
         foreach (var stop in tabStops)
             wordParagraph.TabStops.Add(stop);
         wordParagraph.KeepWithNext = keepWithNext;
         wordParagraph.KeepLines = keepLines;
+        wordParagraph.PageBreakBefore = pageBreakBefore;
         wordParagraph.WidowControl = widowControl;
 
         target.AddElement(wordParagraph);

@@ -858,7 +858,13 @@ round-trips through `Load`, coverage ≥ 95%.
 - `RightIndent` joins `LeftIndent`, emitted as `w:ind w:right`. The two are
   independent, unlike the first-line/hanging counterparts.
 - `PageBreakBefore` is a plain bool (`w:pageBreakBefore`), placed in `CT_PPr`'s
-  sequence between `w:widowControl` and `w:numPr` — the test asserts the position.
+  sequence between `w:keepLines` and `w:widowControl` — the test asserts the
+  position. *(Corrected 2026-12-07 while building: this line first said "between
+  `w:widowControl` and `w:numPr`", which is wrong — `CT_PPrBase` places
+  `pageBreakBefore` before `widowControl`, and the D3.2 probe of
+  `ParagraphProperties`' typed children confirms it: `KeepNext, KeepLines,
+  PageBreakBefore, FrameProperties, WidowControl`. The schema, not the first
+  draft, is what the test asserts.)*
 - `LineSpacingRule` (`WordLineSpacingRule`: Single/Multiple/Exactly/AtLeast)
   refines `LineSpacing`. D3.2 shipped the multiple rule only, "an exact-height
   overload is added only if a consumer needs it, not speculatively" — the consumer
