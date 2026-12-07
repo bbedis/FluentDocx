@@ -626,8 +626,39 @@ not. Each of those is asserted against the emitted XML, not against the layout's
 reason: the E–H references elsewhere stay valid. This phase is unrelated to the §D.3
 sub-section (content controls), which is a task inside Phase D.*
 
-**Status, 2026-12-07:** not built. Every gap below was verified against the model,
+**Status, 2026-12-07: built.** D3.1, D3.2 and D3.3 all landed, `.docx`-scoped as
+the priority below requires; the `.pdf` equivalents stay scheduled with all other
+PDF work per §G. Every gap below was verified against the model,
 not asserted from the comparison that prompted the phase.
+
+What landed, and the one decision each task made that this plan did not state:
+
+- **D3.1** — `WordRun` carries `Underline`, `Strike`, `VerticalText`, `Highlight`
+  and `CharacterSpacing`, all nullable so "the run did not say" stays distinct
+  from "off"; `WordRunBuilder` and the paragraph's flat properties surface them.
+  Two new enums name what OOXML can express: `WordHighlight` (the `w:highlight`
+  set itself) and `WordVerticalTextAlignment` (`w:vertAlign`), the latter
+  promoting superscript from internal-only to public. `WordRunBuilder`'s pending
+  state became a single `WordRun` rather than one field per property, and
+  `RunFormatting` + `RunPropertyMapper.Resolve` replaced the six-parameter
+  signature — the run-refines-paragraph rule now lives in one place.
+- **D3.2** — `WordParagraph` carries `LineSpacing`, `LeftIndent`, the mutually
+  exclusive `FirstLineIndent` / `HangingIndent` counterparts, a `TabStops`
+  collection of `WordTabStop`, and `KeepWithNext` / `KeepLines` / `WidowControl`.
+  `AppendParagraphProperties` is the one place that owns `CT_PPr`'s sequence and
+  both the body's and a cell's paragraph path go through it. A literal `'\t'` in
+  run text emits `w:tab` and reads back, so a tabbed paragraph survives a
+  round-trip. The list path's hard-coded `w:ind` is now built by the same
+  points→twips helper.
+- **D3.3** — `WordRow.RowHeight` (a minimum, `atLeast`), `WordTable.CellMargins`
+  (`WordCellMargins`, per side, unset not written), `WordTable.StyleName`
+  (`w:tblStyle` — and a style a table references is written into the styles part
+  as a table style: a table style *is* a named style, the same registry) and
+  `WordCell.RowSpan` (`w:vMerge`, paired restart/continue by the serializer
+  across ragged rows). The row loop places cells column by column: merged columns
+  take continuations, the row's content flows into the columns the merge does not
+  cover, and a cell with no uncovered column left is emitted past the grid rather
+  than discarded.
 
 **Priority, per the product owner (2026-12-07): `.docx` first, PDF last.** D3 is
 scoped to the `.docx` output — the model properties, the OOXML serializer and the
