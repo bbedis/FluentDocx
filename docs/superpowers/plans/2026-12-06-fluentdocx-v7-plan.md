@@ -921,8 +921,45 @@ load → save of a hyperlinked document silently drops the link. The serializer
 load, so the round-trip the docstring already promises is real. This is a defect
 fix, not a feature, and it is in D4 because the comparison surfaced it.
 
+**What building it surfaced, 2026-12-07.** The round-trip could not work on the
+load side alone — the *serializer* was broken too, and the fix is part of making
+the round-trip real:
+
+- **Fixed — the serializer wrote the wrong `r:id`.** `BuildHyperlinkElement`
+  interpolated the `ExternalRelationship` *object* `AddExternalRelationship`
+  returns, so every hyperlink's `r:id` was the literal type name
+  `"DocumentFormat.OpenXml.Packaging.ExternalRelationship"` — a relationship that
+  does not exist. The relationship itself was created correctly; the link simply
+  never referenced it, so it was lost on save *and* on load. It now uses the
+  relationship's `.Id`. This was found by unpacking a saved document, not by
+  reading the code — the same "measured, not asserted" rule that caught the
+  python-docx column.
+- **Fixed — the loader's fallback was unreachable for an unknown id.**
+  `GetExternalRelationship` throws on an id the part does not carry, which the
+  paragraph's best-effort `catch` swallowed, dropping the whole paragraph. The
+  resolution is now caught locally so an unresolvable link recovers its *text* as
+  an ordinary paragraph rather than losing both.
+- **Recorded, not fixed — the relationship type is non-standard.** The hyperlink
+  relationship is created with type `http://www.w3.org/1999/xlink`; the OPC
+  hyperlink type is
+  `http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink`.
+  The round-trip is unaffected (the loader resolves by id, whatever the type), but
+  whether Word renders the link as clickable is a fidelity question this phase did
+  not set out to answer. Switching to `AddHyperlinkRelationship` would close it;
+  it changes the relationship type of every document, so it is a decision for its
+  own slice, not a silent change here.
+- **Recorded, not fixed — run-level `HyperlinkUrl` is never serialized.**
+  `WordRunBuilder.Hyperlink(url)` sets `WordRun.HyperlinkUrl`, but no serializer
+  path reads it: a decorated run is written as plain text and the link is lost.
+  This is a separate mechanism from the body-level `WordHyperlink` D4.5 fixes, and
+  serializing it means grouping consecutive linked runs into `w:hyperlink`
+  containers inside a paragraph — a serializer change of its own, not this defect
+  fix.
+
 **Verified:** a document carrying a hyperlink round-trips through `Load` → `Save`
-with the link and its text intact; the existing loader tests still pass.
+with the link and its text intact (and through a *second* save); an unresolvable
+relationship recovers the text without the link; the existing loader tests still
+pass.
 
 ### Deferred — recorded, not scheduled
 

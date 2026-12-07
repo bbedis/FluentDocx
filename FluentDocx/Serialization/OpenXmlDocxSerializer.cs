@@ -1283,7 +1283,13 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
     private static Paragraph BuildHyperlinkElement(MainDocumentPart mainDoc, WordHyperlink hl)
     {
         var relUri = new System.Uri(hl.Url);
-        var relId = mainDoc.AddExternalRelationship("http://www.w3.org/1999/xlink", relUri);
+
+        // AddExternalRelationship returns the relationship, not its id — the id
+        // is what r:id must name. Interpolating the object wrote its type name
+        // ("DocumentFormat.OpenXml.Packaging.ExternalRelationship") as the id,
+        // so every hyperlink referenced a relationship that did not exist and
+        // the link was lost on both save and load.
+        var relId = mainDoc.AddExternalRelationship("http://www.w3.org/1999/xlink", relUri).Id;
 
         var xml = $@"<w:p xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main"">
   <w:hyperlink r:id=""{relId}"" xmlns:r=""http://schemas.openxmlformats.org/officeDocument/2006/relationships"">

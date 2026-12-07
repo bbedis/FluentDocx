@@ -37,7 +37,9 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         {
             try
             {
-                if (IsListParagraph(paragraph, bulletNumIds))
+                if (paragraph.Elements<Hyperlink>().Any())
+                    ExtractHyperlinks(target, paragraph, mainPart);
+                else if (IsListParagraph(paragraph, bulletNumIds))
                     ExtractListParagraph(target, paragraph, isNumbered: false);
                 else if (IsListParagraph(paragraph, numberedNumIds))
                     ExtractListParagraph(target, paragraph, isNumbered: true);
@@ -60,6 +62,62 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
             try { ExtractContentControl(target, sdt); }
             catch { /* Best-effort: skip failing elements. */ }
         }
+    }
+
+    /// <summary>
+    /// Turns the <c>w:hyperlink</c> elements a paragraph carries back into
+    /// <see cref="WordHyperlink"/> model elements: the text comes from the runs
+    /// inside the link, the URL from the relationship its <c>r:id</c> names.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This is the read side of the round-trip the loader's docstring already
+    /// promised. The serializer emits a hyperlink as a paragraph whose only
+    /// content is the link, so the common case is one link per paragraph.
+    /// </para>
+    /// <para>
+    /// A relationship that cannot be resolved — no <c>r:id</c>, or one that is
+    /// not external — loses the link but not the text: the text is recovered as
+    /// an ordinary paragraph rather than dropped. Runs outside the link are
+    /// recovered the same way; the model cannot interleave a link with
+    /// surrounding text, so a foreign document that does is read as the link
+    /// followed by the text, best-effort.
+    /// </para>
+    /// </remarks>
+    private static void ExtractHyperlinks(WordDocument target, Paragraph paragraph, MainDocumentPart mainPart)
+    {
+        foreach (Hyperlink hyperlink in paragraph.Elements<Hyperlink>())
+        {
+            var text = string.Concat(hyperlink.Descendants<Text>().Select(t => t.Text));
+
+            // Resolving an id the part does not carry throws; that is the
+            // unresolvable case, not a reason to drop the paragraph. Caught
+            // here so the text below still recovers — the loader is
+            // best-effort per element everywhere else too.
+            string? url = null;
+            if (hyperlink.Id?.Value is string id)
+            {
+                try { url = mainPart.GetExternalRelationship(id)?.Uri?.ToString(); }
+                catch { url = null; }
+            }
+
+            if (url is not null)
+                target.AddElement(new WordHyperlink(text, url));
+            else
+                target.AddElement(new WordParagraph(text));
+        }
+
+        // Recover any text outside the links so nothing is silently lost. The
+        // serializer's hyperlink-only paragraphs have none, so this is the
+        // foreign-document path.
+        var surrounding = new System.Text.StringBuilder();
+        foreach (Run run in paragraph.Elements<Run>())
+            foreach (Text textElement in run.Elements<Text>())
+                if (!string.IsNullOrEmpty(textElement.Text))
+                    surrounding.Append(textElement.Text);
+
+        if (surrounding.Length > 0)
+            target.AddElement(new WordParagraph(surrounding.ToString()));
     }
 
     /// <summary>
