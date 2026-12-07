@@ -811,7 +811,12 @@ grid the ECMA-376 validator accepts.
 formatting gaps `docs/features-gap-python-docx.md` measured but D3 did not scope.
 Numbered D4 rather than E so the E–H references elsewhere stay valid.*
 
-**Status, 2026-12-07:** not built. The OOXML surface every task below needs was
+**Status, 2026-12-07: built.** D4.1–D4.5 all landed, `.docx`-scoped as the
+priority below requires; the `.pdf` equivalents stay scheduled with all other PDF
+work per §G. Two decisions were made while building that this plan did not state
+— `Autofit` is `bool?` not `bool` (D4.3), and the hyperlink round-trip needed a
+serializer fix as well as the loader fix (D4.5) — both recorded in their tasks.
+The OOXML surface every task below needs was
 **measured against `DocumentFormat.OpenXml` 3.5.1**, not asserted: each element
 class was located and its serialization verified (`w:caps`, `w:smallCaps`,
 `w:dstrike`, `w:emboss`, `w:imprint`, `w:vanish`, `w:webHidden`, `w:noProof`,

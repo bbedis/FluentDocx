@@ -105,11 +105,23 @@ The plan's §D3 "What is missing, verified against the code" table named thirtee
 
 The other eleven held: `run.underline`, `font.strike`, `font.subscript`/`superscript`, `font.highlight_color`, `line_spacing`, `left_indent`/`first_line_indent`, tab stops, keep-with-next/widow control, row height, table style, and rowspan (via `cell.merge`) are all real, measured python-docx features — and D3.1–D3.3 landed each of them.
 
-A third finding the comparison surfaced, not in the plan's table: **FluentDocx's own loader docstring over-promises.** `OpenXmlDocxLoader.cs:10` says it "Parses paragraphs, headings, tables, images, **hyperlinks**, lists, and document properties", but the loader has no hyperlink extraction — a `w:hyperlink` in the body is neither rebuilt as a `WordHyperlink` nor has its text recovered. Recorded here as a defect, not fixed (out of D3's scope).
+A third finding the comparison surfaced, not in the plan's table: **FluentDocx's own loader docstring over-promises.** `OpenXmlDocxLoader.cs:10` says it "Parses paragraphs, headings, tables, images, **hyperlinks**, lists, and document properties", but the loader has no hyperlink extraction — a `w:hyperlink` in the body is neither rebuilt as a `WordHyperlink` nor has its text recovered. Recorded here as a defect, not fixed (out of D3's scope). *(**Fixed 2026-12-07 by D4.5** — and building it exposed that the serializer wrote the wrong `r:id` too; both are fixed, with two further hyperlink findings recorded in the plan rather than silently expanded.)*
 
 ---
 
 ## 5. Remaining formatting gaps (not in D3's scope)
+
+> **Status, 2026-12-07 — most of this list is now closed by Phase D4**
+> (`docs/superpowers/plans/2026-12-06-fluentdocx-v7-plan.md`). D4.1 landed the
+> underline style and the run-decoration set; D4.2 landed `right_indent`,
+> `page_break_before` and the line-spacing rule; D4.3 landed cell width, table
+> alignment, autofit and tab-stop leaders; D4.4 widened core properties; D4.5
+> fixed the hyperlink defect the third finding below recorded. What remains is
+> the architectural tail D4 deliberately deferred — **section depth**, **style
+> depth** and **comment range anchoring** — plus two hyperlink findings D4.5
+> recorded rather than fixed (the non-standard relationship type, and run-level
+> `HyperlinkUrl` never being serialized). The list below is kept as the record of
+> what the comparison found; each item's current state is the plan's.
 
 Recorded so absence is a decision rather than an oversight:
 
