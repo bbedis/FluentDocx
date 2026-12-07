@@ -212,7 +212,42 @@ var watermark = new WordWatermark { Text = "DIRECT", Color = WordColor.Gray, Fon
 Console.WriteLine($"Watermark: \"{watermark.Text}\" at {watermark.FontSize}pt.");
 
 // ---------------------------------------------------------------------------
-//  14. Fields and bookmarks — reachable through AddElements
+//  14. Horizontal rules
+// ---------------------------------------------------------------------------
+doc.AddHeading("Horizontal rules", 2);
+doc.AddRule(weight: 2, color: WordColor.Blue);
+doc.AddParagraph("The line above is a blue 2pt rule.");
+doc.AddRule(r => { r.Weight = 1; r.Color = WordColor.GrayDark; });
+doc.AddParagraph("The line above is a thin gray rule (configured via lambda).");
+
+// ---------------------------------------------------------------------------
+//  15. Text highlights — highlight colour on runs and paragraphs
+// ---------------------------------------------------------------------------
+doc.AddHeading("Text highlights", 2);
+doc.AddParagraph(r => r.Highlight(WordHighlight.Yellow).Text("Yellow background"));
+doc.AddParagraph(r => r.Highlight(WordHighlight.Green).Text("Green background"));
+doc.AddParagraph(r => r.Highlight(WordHighlight.Magenta).Text("Magenta background"));
+doc.AddParagraph(p => { p.Text = "Highlighted paragraph."; p.Highlight = WordHighlight.Cyan; });
+
+// ---------------------------------------------------------------------------
+//  16. Table of contents — a TOC field that Word populates on open
+// ---------------------------------------------------------------------------
+doc.AddHeading("Table of contents", 2);
+doc.AddElements([new WordTableOfContents { MaxLevel = 3, Placeholder = "Click to update..." }]);
+
+// ---------------------------------------------------------------------------
+//  17. Structured document tags (content controls) — fillable form regions
+// ---------------------------------------------------------------------------
+doc.AddHeading("Content controls", 2);
+doc.AddElements(
+[
+    new WordContentControl("customer_name", "Customer name", "Acme Corp"),
+    new WordContentControl("invoice_date") { Alias = "Date" },
+    new WordContentControl("plain_tag") { Text = "no alias, no constructor text" },
+]);
+
+// ---------------------------------------------------------------------------
+//  18. Fields and bookmarks — reachable through AddElements
 // ---------------------------------------------------------------------------
 doc.AddHeading("Fields and bookmarks", 2);
 doc.AddElements(
@@ -425,7 +460,61 @@ doc.SaveAs(Out("report.pdf"));
 doc.SavePdf(Out("report-forced.pdf"));
 
 // ---------------------------------------------------------------------------
-//  21. Colours
+//  21. Compare — DocumentComparison between two documents
+// ---------------------------------------------------------------------------
+doc.AddHeading("Compare", 2);
+
+var beforePath = Out("compare-before.docx");
+var afterPath = Out("compare-after.docx");
+
+WordDocument.Create(beforePath)
+    .AddParagraph("Before state.")
+    .AddBullet("One item")
+    .Save();
+
+WordDocument.Create(afterPath)
+    .AddParagraph("After state.")           // text changed
+    .AddBullet("One item")
+    .AddBullet("Second item")              // element added
+    .Save();
+
+var comparison = WordDocument.Load(beforePath).CompareWith(WordDocument.Load(afterPath));
+Console.WriteLine($"Identical: {comparison.IsIdentical}");
+foreach (var change in comparison.Changed)   Console.WriteLine($"  changed: {change}");
+foreach (var added in comparison.Added)      Console.WriteLine($"  +     : {added}");
+foreach (var removed in comparison.Removed)  Console.WriteLine($"  -     : {removed}");
+
+// ---------------------------------------------------------------------------
+//  22. Split — divide a document at its section breaks
+// ---------------------------------------------------------------------------
+doc.AddHeading("Split", 2);
+
+using var splitter = WordDocument.Create(Out("split-source.docx"));
+splitter.AddParagraph("Section one content.");
+splitter.AddSection();
+splitter.AddParagraph("Section two content.");
+splitter.AddSection();
+splitter.AddParagraph("Section three content.");
+splitter.Save();
+
+var parts = WordDocument.Load(Out("split-source.docx")).SplitBySection();
+Console.WriteLine($"Split into {parts.Count} parts:");
+for (var i = 0; i < parts.Count; i++)
+    Console.WriteLine($"  part {i}: {parts[i].Elements.Count} elements.");
+
+// ---------------------------------------------------------------------------
+//  23. Tracked changes — accept and reject
+// ---------------------------------------------------------------------------
+doc.AddHeading("Tracked changes", 2);
+
+using var trackedDoc = WordDocument.Create(Out("tracked.docx"));
+trackedDoc.AddParagraph("Original text.");
+trackedDoc.AcceptTrackedChanges();
+trackedDoc.Save();
+Console.WriteLine($"Accepted tracked changes in {Out("tracked.docx")}.");
+
+// ---------------------------------------------------------------------------
+//  24. Colours
 // ---------------------------------------------------------------------------
 doc.AddHeading("Colours", 2);
 var fromHex = WordColor.FromHex("00FF00");
