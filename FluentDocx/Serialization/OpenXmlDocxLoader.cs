@@ -204,6 +204,22 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
     };
 
     /// <summary>
+    /// Maps a <c>w:tab</c> leader back onto the model's enumeration, or
+    /// <see langword="null"/> when no leader is stated or it is not one this
+    /// library knows — a stop with no readable leader is a stop with no leader.
+    /// </summary>
+    private static WordTabLeader? ParseTabLeader(string? value) => value switch
+    {
+        "dot" => WordTabLeader.Dot,
+        "heavy" => WordTabLeader.Heavy,
+        "hyphen" => WordTabLeader.Hyphen,
+        "middleDot" => WordTabLeader.MiddleDot,
+        "underscore" => WordTabLeader.Underscore,
+        "none" => WordTabLeader.None,
+        _ => null,
+    };
+
+    /// <summary>
     /// Maps a <c>w:u</c> value back onto the model's enumeration, or
     /// <see langword="null"/> when it is not one this library knows.
     /// </summary>
@@ -589,7 +605,10 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
                     // w:tab's position is an integer twips value, unlike the
                     // string-carried lengths on w:ind.
                     if (stop.Position?.Value is int position)
-                        tabStops.Add(new WordTabStop(position / 20.0, ParseTabAlignment(stop.Val?.ToString())));
+                        tabStops.Add(new WordTabStop(
+                            position / 20.0,
+                            ParseTabAlignment(stop.Val?.ToString()),
+                            ParseTabLeader(stop.Leader?.ToString())));
 
             if (pPr.KeepNext is not null)  keepWithNext = true;
             if (pPr.KeepLines is not null) keepLines = true;
@@ -728,6 +747,20 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
             if (tblProps.TableStyle?.Val is { } styleName && !string.IsNullOrEmpty(styleName.Value))
                 wordTable.StyleName = styleName.Value;
 
+            // Table alignment — <w:jc> in the table's properties.
+            if (tblProps.TableJustification?.Val?.ToString() is string jc)
+                wordTable.Alignment = jc switch
+                {
+                    "center" => WordTableAlignment.Center,
+                    "right" => WordTableAlignment.Right,
+                    _ => WordTableAlignment.Left,
+                };
+
+            // Autofit — <w:tblLayout>. "autofit" reads true, "fixed" reads false;
+            // an absent element leaves Autofit null (the table did not say).
+            if (tblProps.TableLayout?.Type?.ToString() is string layout)
+                wordTable.Autofit = layout == "autofit";
+
             // Cell margins — per side, in points. A table that states no side
             // keeps a null CellMargins rather than an empty one: "unset" and
             // "zero on every side" are different answers.
@@ -814,13 +847,18 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
 
                 var span = cell.Descendants<GridSpan>().FirstOrDefault()?.Val?.Value ?? 1;
 
-                cellsData.Add(new CellData(textBuilder.ToString(), shading, borderColor, mergeState, gridColumn));
+                // The cell's own width, in points — w:tcW carries it in twips.
+                double? width = null;
+                if (int.TryParse(cell.Descendants<TableCellWidth>().FirstOrDefault()?.Width?.ToString(), out var widthTwips))
+                    width = widthTwips / 20.0;
+
+                cellsData.Add(new CellData(textBuilder.ToString(), shading, borderColor, mergeState, gridColumn, width));
                 gridColumn += Math.Max(1, span);
             }
 
             // Pad short rows to match the widest row.
             while (cellsData.Count < maxCols)
-                cellsData.Add(new CellData(string.Empty, null, null, CellMergeState.None, gridColumn));
+                cellsData.Add(new CellData(string.Empty, null, null, CellMergeState.None, gridColumn, null));
 
             // The row's minimum height, read back in points. Scoped to this
             // row's own w:trPr so a nested table's heights cannot leak in.
@@ -860,6 +898,7 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
             {
                 ShadeColor = c.Shading != null ? WordColor.FromHex(c.Shading) : null,
                 RowSpan = c.RowSpan,
+                Width = c.Width,
             }));
             wordRow.RowHeight = height;
             wordTable.Rows.Add(wordRow);
@@ -874,7 +913,8 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         string? Shading,
         string? BorderColor,
         CellMergeState Merge,
-        int GridColumn)
+        int GridColumn,
+        double? Width)
     {
         /// <summary>How many rows the cell spans, paired from its restart and continuations.</summary>
         public int RowSpan { get; set; } = 1;

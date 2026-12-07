@@ -18,10 +18,20 @@ public sealed class WordTabStop
     /// <summary>How text aligns against the stop.</summary>
     public WordTabAlignment Alignment { get; }
 
-    /// <summary>Creates a stop at <paramref name="position"/> points with the given alignment.</summary>
-    public WordTabStop(double position, WordTabAlignment alignment)
+    /// <summary>
+    /// The filler character drawn between the text and the stop.
+    /// <see langword="null"/> means no leader was stated — spaces only.
+    /// </summary>
+    public WordTabLeader? Leader { get; }
+
+    /// <summary>
+    /// Creates a stop at <paramref name="position"/> points with the given
+    /// alignment and, optionally, a leader.
+    /// </summary>
+    public WordTabStop(double position, WordTabAlignment alignment, WordTabLeader? leader = null)
     {
         Position = position;
         Alignment = alignment;
+        Leader = leader;
     }
 }

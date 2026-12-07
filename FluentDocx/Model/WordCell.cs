@@ -113,6 +113,15 @@ public sealed class WordCell
     public int ColSpan { get; set; } = 1;
 
     /// <summary>
+    /// The cell's width in points, emitted as <c>w:tcW</c> — the per-cell width
+    /// python-docx carries and the model lacked. It is distinct from the
+    /// table-level <see cref="WordTable.ColumnWidths"/>: a cell can name its own
+    /// width regardless of the grid. <see langword="null"/> means the cell did
+    /// not say.
+    /// </summary>
+    public double? Width { get; set; }
+
+    /// <summary>
     /// Number of rows this cell spans (default 1) — the vertical counterpart of
     /// <see cref="ColSpan"/>, emitted as <c>w:vMerge</c>.
     /// </summary>

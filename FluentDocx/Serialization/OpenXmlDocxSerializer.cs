@@ -627,11 +627,17 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             var tabs = new Tabs();
             foreach (var stop in p.TabStops)
             {
-                tabs.AppendChild(new TabStop
+                var tab = new TabStop
                 {
                     Val = ToTabStopValue(stop.Alignment),
                     Position = (int)Math.Round(stop.Position * 20),
-                });
+                };
+
+                // A leader the stop did not state is left out — spaces only.
+                if (stop.Leader is WordTabLeader leader)
+                    tab.Leader = ToTabLeader(leader);
+
+                tabs.AppendChild(tab);
             }
 
             pPr.AppendChild(tabs);
@@ -708,6 +714,27 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         WordTabAlignment.Decimal => TabStopValues.Decimal,
         WordTabAlignment.Bar => TabStopValues.Bar,
         _ => TabStopValues.Left,
+    };
+
+    /// <summary>Maps the model's tab leader onto <c>w:tab</c>'s leader enumeration.</summary>
+    private static TabStopLeaderCharValues ToTabLeader(WordTabLeader leader) => leader switch
+    {
+        WordTabLeader.None => TabStopLeaderCharValues.None,
+        WordTabLeader.Dot => TabStopLeaderCharValues.Dot,
+        WordTabLeader.Heavy => TabStopLeaderCharValues.Heavy,
+        WordTabLeader.Hyphen => TabStopLeaderCharValues.Hyphen,
+        WordTabLeader.MiddleDot => TabStopLeaderCharValues.MiddleDot,
+        WordTabLeader.Underscore => TabStopLeaderCharValues.Underscore,
+        _ => TabStopLeaderCharValues.None,
+    };
+
+    /// <summary>Maps the model's table alignment onto <c>w:jc</c>'s enumeration.</summary>
+    private static TableRowAlignmentValues ToTableAlignment(WordTableAlignment alignment) => alignment switch
+    {
+        WordTableAlignment.Left => TableRowAlignmentValues.Left,
+        WordTableAlignment.Center => TableRowAlignmentValues.Center,
+        WordTableAlignment.Right => TableRowAlignmentValues.Right,
+        _ => TableRowAlignmentValues.Left,
     };
 
     /// <summary>
@@ -850,14 +877,19 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         var borders = ToCellBorders(cell);
 
         if (cell.ColSpan <= 1 && cell.RowSpan <= 1 && borders is null
-            && cell.ShadeColor is null && !cell.VerticalAlignment.HasValue)
+            && cell.ShadeColor is null && !cell.VerticalAlignment.HasValue
+            && cell.Width is null)
             return null;
 
         var properties = new TableCellProperties();
 
-        // CT_TcPr is a sequence: gridSpan, then vMerge, then tcBorders, then shd,
-        // then vAlign. A restart carries the value; a continuation (emitted by
-        // BuildMergeContinuation) carries none, which OOXML reads as "continue".
+        // CT_TcPr is a sequence: tcW, then gridSpan, then vMerge, then tcBorders,
+        // then shd, then vAlign. A restart carries the value; a continuation
+        // (emitted by BuildMergeContinuation) carries none, which OOXML reads as
+        // "continue".
+        if (cell.Width is double width)
+            properties.AppendChild(new TableCellWidth { Width = Twips(width), Type = TableWidthUnitValues.Dxa });
+
         if (cell.ColSpan > 1)
             properties.AppendChild(new GridSpan { Val = cell.ColSpan });
 
@@ -974,11 +1006,16 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         // CT_Tbl order is tblPr, then tblGrid, then the rows. The grid used to be
         // appended first, which is a schema violation. Inside the tblPr, CT_TblPr
-        // is a sequence too: tblStyle, then tblBorders, then tblCellMar.
+        // is a sequence too: tblStyle, then jc, then tblBorders, then tblLayout,
+        // then tblCellMar.
         var tblProps = new DocumentFormat.OpenXml.Wordprocessing.TableProperties();
         if (!string.IsNullOrEmpty(table.StyleName))
             tblProps.AppendChild(new TableStyle { Val = table.StyleName });
+        if (table.Alignment is WordTableAlignment alignment)
+            tblProps.AppendChild(new TableJustification { Val = ToTableAlignment(alignment) });
         tblProps.AppendChild(tblBorders);
+        if (table.Autofit is bool autofit)
+            tblProps.AppendChild(new TableLayout { Type = autofit ? TableLayoutValues.Autofit : TableLayoutValues.Fixed });
         if (BuildCellMargins(table.CellMargins) is { } cellMar)
             tblProps.AppendChild(cellMar);
         ooxmlTable.AppendChild(tblProps);

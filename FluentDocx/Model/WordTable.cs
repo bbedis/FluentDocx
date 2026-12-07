@@ -69,6 +69,22 @@ public sealed class WordTable : WordElement
     /// </summary>
     public string? StyleName { get; set; }
 
+    /// <summary>
+    /// How the table is aligned on the page (<c>w:jc</c> in the table's
+    /// properties). <see langword="null"/> means the table did not say — Word's
+    /// default (left) answers.
+    /// </summary>
+    public WordTableAlignment? Alignment { get; set; }
+
+    /// <summary>
+    /// Whether column widths auto-adjust (<c>w:tblLayout</c>). <see langword="null"/>
+    /// means the table did not say and no layout is emitted — Word's default
+    /// answers; <see langword="true"/> emits <c>autofit</c>, <see langword="false"/>
+    /// emits <c>fixed</c>. A plain bool would conflate "unset" with "off" and
+    /// change every existing table's output, so this is nullable — the D2 lesson.
+    /// </summary>
+    public bool? Autofit { get; set; }
+
     public WordTable()
     {
         _rows = new List<WordRow>();

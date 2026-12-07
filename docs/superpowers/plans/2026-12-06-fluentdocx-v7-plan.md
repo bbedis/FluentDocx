@@ -883,8 +883,12 @@ position*; round-trips through `Load`.
   and the model lacks. It is distinct from the table-level `ColumnWidths`.
 - `WordTable.Alignment` (`WordTableAlignment`: Left/Center/Right) emits `w:jc` in
   `tblPr`, placed after `w:tblBorders` per `CT_TblPr`'s sequence.
-- `WordTable.Autofit` (bool) emits `w:tblLayout` (`fixed` when off, `autofit` when
-  on), after the alignment.
+- `WordTable.Autofit` emits `w:tblLayout` (`fixed` when off, `autofit` when on),
+  after the alignment. *(Built 2026-12-07 as `bool?`, not the `bool` first
+  drafted here: a plain bool cannot tell "unset" from "off", and emitting
+  `type="fixed"` for every table would change the output of every existing
+  table. `null` emits nothing and lets Word's default answer — the D2 lesson
+  applied to a new property.)*
 - `WordTabStop.Leader` (`WordTabLeader`: None/Dot/Heavy/Hyphen/MiddleDot/
   Underscore) refines the stop, emitted as `w:tab w:leader`. D3.2 shipped stops
   without a leader; this closes it.
