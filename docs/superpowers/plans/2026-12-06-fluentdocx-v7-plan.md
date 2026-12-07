@@ -620,7 +620,191 @@ not. Each of those is asserted against the emitted XML, not against the layout's
 
 ---
 
+## Phase D3 — python-docx formatting parity
+
+*Inserted 2026-12-07 at the product owner's request. Named D3 after D2 for the same
+reason: the E–H references elsewhere stay valid. This phase is unrelated to the §D.3
+sub-section (content controls), which is a task inside Phase D.*
+
+**Status, 2026-12-07:** not built. Every gap below was verified against the model,
+not asserted from the comparison that prompted the phase.
+
+**Priority, per the product owner (2026-12-07): `.docx` first, PDF last.** D3 is
+scoped to the `.docx` output — the model properties, the OOXML serializer and the
+loader round-trip. The `.pdf` equivalents (QuestPDF expresses underline,
+strikethrough, subscript/superscript, line-height factor and a text background,
+but not character spacing or tab stops) are **not built here**; they are scheduled
+last with all other PDF work, per §0 and §G. Each task below says what the `.docx`
+path must emit; the PDF column is a record of what a later pass can express, so
+the deferral is a decision rather than an oversight.
+
+The comparison that prompted this phase: python-docx has these formatting properties;
+FluentDocx does not. The conclusion it reached is the right one — **content parity,
+not formatting parity**. The content asymmetry runs the other way: FluentDocx has
+fields, bookmarks, footnotes/endnotes, comments, content controls, a table of
+contents, tracked changes, merge/split/compare, redaction, the template engine and
+PDF export, none of which python-docx offers. What follows closes the formatting
+gap only. No new dependency is added by this phase: every element below is OOXML
+that `DocumentFormat.OpenXml` 3.5.1 already covers.
+
+### What is missing, verified against the code
+
+**Run level.** `WordRun` (`Model/WordRun.cs`, internal) carries `Bold`, `Italic`,
+`FontSize`, `FontName`, `Color`, `HyperlinkUrl` — and nothing else. `WordRunBuilder`
+exposes exactly those six.
+
+| python-docx | OOXML | FluentDocx | Where the gap is |
+|---|---|---|---|
+| `run.underline` | `w:u` | absent | no property anywhere in the model |
+| `font.strike` | `w:strike` | absent | ditto |
+| `font.subscript` | `w:vertAlign subscript` | absent | superscript exists only *internally* — `NotesElementFactory.cs:82` builds `VerticalTextAlignment.Superscript` for footnote reference marks; no caller can reach it |
+| `font.highlight_color` | `w:highlight` | absent | ditto |
+| character spacing | `w:spacing` in `rPr` | absent | the Benjamin Leroy template tracks its name with it (§D2.6); CvStudio works around the absence with space-separated letters, a different mechanism that renders differently |
+
+**Paragraph level.** `WordParagraph` (`Model/WordParagraph.cs:85-112`) carries
+`HeadingLevel`, `Bold`, `Italic`, `FontSize`, `FontName`, `Alignment`,
+`SpacingBefore`/`SpacingAfter`, `StyleName`, `Color`.
+
+| python-docx | OOXML | FluentDocx | Where the gap is |
+|---|---|---|---|
+| `paragraph_format.line_spacing` | `w:spacing w:line` + `lineRule` | absent | only `w:spacing` before/after is emitted (`OpenXmlDocxSerializer.cs:558-565`, `:940-959`); no line value ever is |
+| `left_indent` / `first_line_indent` | `w:ind` | absent from the model | `w:ind` appears once, hard-coded for list numbering (`OpenXmlDocxSerializer.cs:1067`) |
+| tab stops | `w:tabs` / `w:tab` | absent | the target template holds 14 `w:tab` (§D2.6), which is why its columns became two-column tables; §D2.6 called tab stops "the obvious next slice" |
+| keep with next / widow control | `w:keepNext`, `w:keepLines`, `w:widowControl` | absent | ditto |
+
+**Table level.** `WordTable` / `WordRow` / `WordCell`.
+
+| python-docx | OOXML | FluentDocx | Where the gap is |
+|---|---|---|---|
+| row height | `w:trHeight` | absent | the target template carries 5 `w:trHeight` (§D2.6) |
+| cell margins | `w:tblCellMar` | absent | ditto |
+| table style | `w:tblStyle` | absent | `WordTable` has no style surface at all |
+| `rowspan` | `w:vMerge` | absent | `WordCell` has `ColSpan` (`WordCell.cs:113`) only; no vertical merge exists |
+
+### D3.1 Run decorations
+
+**Scope.** Underline, strikethrough, subscript — and superscript promoted from
+internal-only to a first-class public property — highlight, and character spacing.
+
+**Decisions.**
+- These land on `WordRun` and surface through `WordRunBuilder` and the paragraph's
+  flat properties, the same path `Bold`/`Italic` took. `WordRun` stays internal
+  (§1.1); the builder is the public surface.
+- The null-means-unset semantics documented on `WordRun.Bold`
+  (`WordRun.cs:14-19`) apply to every new property: a run that did not say
+  inherits from the paragraph, a paragraph that did not say inherits from the
+  style or default. The D2 rebuild showed serializers guessing wrong when
+  "unset" and "off" were conflated; these properties must not repeat that.
+- Character spacing is measured in points, matching the model's unit convention
+  (`FontSize`, `SpacingBefore` are points).
+- The loader reads each property back, so `Load` → `Save` round-trips them.
+- `.pdf` is out of scope here (priority: `.docx` first). Recorded for the last
+  pass: QuestPDF expresses underline, strikethrough, subscript, superscript and a
+  line-height factor (verified against its documentation, 2026-12-07), and a text
+  background covers highlight. Character spacing and tab stops have **no QuestPDF
+  equivalent** — those two stay `.docx`-only, by decision.
+
+**Verified:** a document carrying each property emits the corresponding OOXML
+(`w:u`, `w:strike`, `w:vertAlign`, `w:highlight`, `w:spacing` in `rPr`) and
+round-trips through `Load`; coverage stays ≥ 95%.
+
+### D3.2 Paragraph formatting
+
+**Scope.** Line spacing, indentation, tab stops, keep-with-next / widow control.
+
+**Decisions.**
+- `CT_PPr` is a sequence and the serializer already carries two comments recording
+  that `w:spacing` must precede `w:jc` (`OpenXmlDocxSerializer.cs:558-559`,
+  `:940-944`). New paragraph properties go into that ordering with the tests
+  asserting element *order*, not merely presence — the D2 rebuild produced
+  schema-invalid output that presence-only tests could not see.
+- Line spacing takes a multiple of single spacing (`lineRule="auto"`), the way
+  python-docx's float overload works; an exact-height overload is added only if a
+  consumer needs it, not speculatively.
+- Indentation is `LeftIndent`, plus `FirstLineIndent` / `HangingIndent` as mutually
+  exclusive counterparts, emitted as `w:ind`. The list path's hard-coded `w:ind`
+  (`OpenXmlDocxSerializer.cs:1067`) becomes the first consumer of the model
+  property rather than staying hard-coded.
+- Tab stops close the gap §D2.6 measured at 14 tabs: a `TabStops` collection on
+  `WordParagraph` (`w:tabs`, each stop a position and an alignment) plus a literal
+  tab in run text emitting `w:tab`. This is what lets a CV layout right-align a
+  date against a stop instead of reconstructing columns as tables — the trade §D2
+  recorded as deliberate now has a first-class alternative. QuestPDF has no tab
+  stop; the `.pdf` path degrades to flow and that is recorded, not papered over.
+- `KeepWithNext`, `KeepLines`, `WidowControl` are plain booleans on
+  `WordParagraph`.
+
+**Verified:** each property is asserted against the emitted XML *in sequence
+position*; round-trips through `Load`; a paragraph with tabs produces the same
+`w:tabs`/`w:tab` structure the target template carries.
+
+### D3.3 Table geometry
+
+**Scope.** Row height, cell margins, table style, vertical merge.
+
+**Decisions.**
+- Row height is a *minimum* (`w:trHeight` rule `atLeast`) — what the target
+  template's five `w:trHeight` elements do. A fixed-height rule is not added
+  without a consumer that needs one.
+- Cell margins are per-table, in points like the rest of the model's units,
+  emitted as `w:tblCellMar`.
+- Table style reuses the named-style mechanism (`WordStyle`, `Style(name, …)`)
+  rather than introducing a parallel registry: a table style *is* a named style.
+- Vertical merge is `WordCell.RowSpan`, mirroring `ColSpan`. The serialization-time
+  ragged-row normalization (`WordRow`'s documented contract) must pair
+  `w:vMerge` restart/continue across it — this is the risky part, because the
+  D2 rebuild's padding bug (counting cells rather than the columns they span,
+  §D2.6) is exactly the class of defect a two-axis span introduces.
+
+**Verified:** each property asserted against the emitted XML; round-trips through
+`Load`; a table carrying `ColSpan` on one cell and `RowSpan` on another produces a
+grid the ECMA-376 validator accepts.
+
+---
+
 ## Phase E — Signatures
+
+### E.0 Deterministic serialisation — prerequisite, verified defect
+
+**The defect, reproduced 2026-12-07.** Saving the same logical document twice never
+produces the same bytes. Two independent sources of churn, both verified by unpacking
+four saves of one document:
+
+1. **Random relationship ids.** `DocumentFormat.OpenXml` 3.5.1 (`dotnet/Open-XML-SDK`,
+   Microsoft, MIT) generates `R` + 15 hex chars per relationship on every
+   `AddNewPart<T>()` / `AddExternalRelationship` call. The ids are not only in
+   `_rels/.rels` and `word/_rels/document.xml.rels` — they leak into `document.xml`
+   itself, because `r:id` references in the body point at them. FluentDocx generates
+   none of these ids itself; the serializer simply never passes one (`OpenXmlDocxSerializer.cs:52`,
+   `:110`, `:411`, `:419`, `:1036`, `:1059`).
+2. **Live zip timestamps.** Each entry carries the save-time DOS timestamp, so two
+   saves seconds apart differ in the first local-file header bytes.
+
+Consequences: two saves of one document diff as noise; nothing can be cached or
+deduplicated by content hash; and a signature over a re-serialised document cannot be
+compared across processes. (Signing a file on disk and verifying *that same file* does
+not strictly need determinism — the churn breaks the diff, cache and
+cross-process-verify cases, which is enough.)
+
+**The attack, in two steps, both ours — the SDK exposes what is needed.**
+
+- **Stable relationship ids.** `DocumentFormat.OpenXml` 3.5.1 already offers the
+  control: `AddNewPart<T>(relationshipType, relationshipId)`,
+  `AddExternalRelationship(type, uri, id)`, `AddHyperlinkRelationship(uri, external, id)`
+  and `ChangeIdOfPart(part, id)` (verified by reflection over the 3.5.1 assembly).
+  The serializer assigns ids derived from part kind and creation order — e.g.
+  `rIdStyles`, `rIdNumbering`, `rIdFootnotes`, `rIdImage1…` — so the same document
+  always names its relationships the same way. No SDK fork, no post-hoc rewriting of
+  ids inside XML.
+- **Canonical zip packaging.** The SDK owns the zip writer and exposes no timestamp
+  control, so the saved package is re-packaged through a small internal helper:
+  entries in fixed order, fixed DOS timestamp, fixed compression. This is the only
+  place a byte-level guarantee can come from.
+
+**Verified:** saving the same document twice — in one process and across two processes
+— produces byte-identical files (SHA-256 equal), and the `.docx` still opens and
+round-trips through `Load`. This lands **before** the CMS signatures below: a
+signature is only comparable if the signed bytes are reproducible.
 
 Uses `System.Security.Cryptography.Pkcs` 11.0.0 (MIT, Microsoft first-party). `SignedCms` signs and verifies CMS/PKCS#7 messages; `CmsSigner` and `SignerInfo` configure the signer; RFC 3161 timestamping is available.
 
