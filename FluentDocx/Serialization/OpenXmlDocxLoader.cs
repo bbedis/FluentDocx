@@ -204,6 +204,33 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
     };
 
     /// <summary>
+    /// Maps a <c>w:u</c> value back onto the model's enumeration, or
+    /// <see langword="null"/> when it is not one this library knows.
+    /// </summary>
+    private static WordUnderline? ParseUnderline(string value) => value switch
+    {
+        "none" => WordUnderline.None,
+        "single" => WordUnderline.Single,
+        "words" => WordUnderline.Words,
+        "double" => WordUnderline.Double,
+        "dotted" => WordUnderline.Dotted,
+        "dottedHeavy" => WordUnderline.DottedHeavy,
+        "dashedHeavy" => WordUnderline.DashedHeavy,
+        "dashLong" => WordUnderline.DashLong,
+        "dashLongHeavy" => WordUnderline.DashLongHeavy,
+        "wave" => WordUnderline.Wave,
+        "wavyHeavy" => WordUnderline.WavyHeavy,
+        "wavyDouble" => WordUnderline.WavyDouble,
+        "thick" => WordUnderline.Thick,
+        "dash" => WordUnderline.Dash,
+        "dotDash" => WordUnderline.DotDash,
+        "dotDotDash" => WordUnderline.DotDotDash,
+        "dashDotHeavy" => WordUnderline.DashDotHeavy,
+        "dashDotDotHeavy" => WordUnderline.DashDotDotHeavy,
+        _ => null,
+    };
+
+    /// <summary>
     /// Maps a <c>w:highlight</c> value back onto the model's enumeration, or
     /// <see langword="null"/> when it is not one this library knows.
     /// </summary>
@@ -379,6 +406,21 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         var hasStrike = false;
         WordVerticalTextAlignment? verticalText = null;
         WordHighlight? highlight = null;
+        WordUnderline? underlineStyle = null;
+        var allCaps = false;
+        var smallCaps = false;
+        var doubleStrike = false;
+        var emboss = false;
+        var imprint = false;
+        var hidden = false;
+        var webHidden = false;
+        var noProof = false;
+        var outline = false;
+        var shadow = false;
+        var rightToLeft = false;
+        var complexScript = false;
+        var specVanish = false;
+        var snapToGrid = false;
         double? characterSpacing = null;
         double? fontSize = null;
         string? fontName = null;
@@ -402,12 +444,42 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
                 if (rPr.Bold is Bold) hasBold = true;
                 if (rPr.Italic is Italic) hasItalic = true;
 
-                // w:u with val="none" is an explicit "not underlined", not an underline.
-                if (rPr.Underline is Underline underline &&
-                    underline.Val?.ToString() != "none")
-                    hasUnderline = true;
+                // w:u carries either a plain single line or a named style. "none"
+                // is an explicit clear; any other named value is an underline style.
+                if (rPr.Underline is Underline underline)
+                {
+                    switch (underline.Val?.ToString())
+                    {
+                        case null or "single":
+                            hasUnderline = true;
+                            break;
+                        case "none":
+                            underlineStyle = WordUnderline.None;
+                            break;
+                        default:
+                            underlineStyle = ParseUnderline(underline.Val!.ToString()!);
+                            break;
+                    }
+                }
 
                 if (rPr.Strike is Strike) hasStrike = true;
+
+                // Run decorations (D4.1) — presence reads as stated, the same
+                // granularity the bold/italic read above uses.
+                if (rPr.Caps is not null)           allCaps = true;
+                if (rPr.SmallCaps is not null)       smallCaps = true;
+                if (rPr.DoubleStrike is not null)    doubleStrike = true;
+                if (rPr.Emboss is not null)          emboss = true;
+                if (rPr.Imprint is not null)         imprint = true;
+                if (rPr.Vanish is not null)          hidden = true;
+                if (rPr.WebHidden is not null)       webHidden = true;
+                if (rPr.NoProof is not null)         noProof = true;
+                if (rPr.Outline is not null)         outline = true;
+                if (rPr.Shadow is not null)          shadow = true;
+                if (rPr.RightToLeftText is not null) rightToLeft = true;
+                if (rPr.ComplexScript is not null)   complexScript = true;
+                if (rPr.SpecVanish is not null)      specVanish = true;
+                if (rPr.SnapToGrid is not null)      snapToGrid = true;
 
                 if (rPr.VerticalTextAlignment?.Val?.ToString() is string align)
                     verticalText = align switch
@@ -511,6 +583,21 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         wordParagraph.VerticalText = verticalText;
         wordParagraph.Highlight = highlight;
         wordParagraph.CharacterSpacing = characterSpacing;
+        wordParagraph.UnderlineStyle = underlineStyle;
+        wordParagraph.AllCaps = allCaps ? true : null;
+        wordParagraph.SmallCaps = smallCaps ? true : null;
+        wordParagraph.DoubleStrike = doubleStrike ? true : null;
+        wordParagraph.Emboss = emboss ? true : null;
+        wordParagraph.Imprint = imprint ? true : null;
+        wordParagraph.Hidden = hidden ? true : null;
+        wordParagraph.WebHidden = webHidden ? true : null;
+        wordParagraph.NoProof = noProof ? true : null;
+        wordParagraph.Outline = outline ? true : null;
+        wordParagraph.Shadow = shadow ? true : null;
+        wordParagraph.RightToLeft = rightToLeft ? true : null;
+        wordParagraph.ComplexScript = complexScript ? true : null;
+        wordParagraph.SpecVanish = specVanish ? true : null;
+        wordParagraph.SnapToGrid = snapToGrid ? true : null;
         wordParagraph.FontSize = fontSize;
         wordParagraph.FontName = fontName;
         wordParagraph.HeadingLevel = headingLevel;

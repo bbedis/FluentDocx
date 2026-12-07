@@ -22,6 +22,23 @@ internal sealed record RunFormatting
     public WordHighlight? Highlight { get; init; }
     public WordVerticalTextAlignment? VerticalText { get; init; }
     public double? CharacterSpacing { get; init; }
+    public WordUnderline? UnderlineStyle { get; init; }
+
+    // --- Run decorations (D4.1) ---
+    public bool AllCaps { get; init; }
+    public bool SmallCaps { get; init; }
+    public bool DoubleStrike { get; init; }
+    public bool Emboss { get; init; }
+    public bool Imprint { get; init; }
+    public bool Hidden { get; init; }
+    public bool WebHidden { get; init; }
+    public bool NoProof { get; init; }
+    public bool Outline { get; init; }
+    public bool Shadow { get; init; }
+    public bool RightToLeft { get; init; }
+    public bool ComplexScript { get; init; }
+    public bool SpecVanish { get; init; }
+    public bool SnapToGrid { get; init; }
 }
 
 /// <summary>
@@ -71,13 +88,32 @@ internal static class RunPropertyMapper
         Highlight = run.Highlight ?? paragraph.Highlight,
         VerticalText = run.VerticalText ?? paragraph.VerticalText,
         CharacterSpacing = run.CharacterSpacing ?? paragraph.CharacterSpacing,
+        UnderlineStyle = run.UnderlineStyle ?? paragraph.UnderlineStyle,
+        AllCaps = (run.AllCaps ?? paragraph.AllCaps) is true,
+        SmallCaps = (run.SmallCaps ?? paragraph.SmallCaps) is true,
+        DoubleStrike = (run.DoubleStrike ?? paragraph.DoubleStrike) is true,
+        Emboss = (run.Emboss ?? paragraph.Emboss) is true,
+        Imprint = (run.Imprint ?? paragraph.Imprint) is true,
+        Hidden = (run.Hidden ?? paragraph.Hidden) is true,
+        WebHidden = (run.WebHidden ?? paragraph.WebHidden) is true,
+        NoProof = (run.NoProof ?? paragraph.NoProof) is true,
+        Outline = (run.Outline ?? paragraph.Outline) is true,
+        Shadow = (run.Shadow ?? paragraph.Shadow) is true,
+        RightToLeft = (run.RightToLeft ?? paragraph.RightToLeft) is true,
+        ComplexScript = (run.ComplexScript ?? paragraph.ComplexScript) is true,
+        SpecVanish = (run.SpecVanish ?? paragraph.SpecVanish) is true,
+        SnapToGrid = (run.SnapToGrid ?? paragraph.SnapToGrid) is true,
     };
 
     /// <summary>
     /// Appends run-level formatting to <paramref name="target"/> in the order
     /// <c>CT_RPr</c> requires: <c>w:rFonts</c>, <c>w:b</c>, <c>w:i</c>,
-    /// <c>w:strike</c>, <c>w:color</c>, <c>w:spacing</c>, <c>w:sz</c>,
-    /// <c>w:highlight</c>, <c>w:u</c>, <c>w:vertAlign</c>.
+    /// <c>w:caps</c>, <c>w:smallCaps</c>, <c>w:strike</c>, <c>w:dstrike</c>,
+    /// <c>w:outline</c>, <c>w:shadow</c>, <c>w:emboss</c>, <c>w:imprint</c>,
+    /// <c>w:noProof</c>, <c>w:snapToGrid</c>, <c>w:vanish</c>, <c>w:webHidden</c>,
+    /// <c>w:color</c>, <c>w:spacing</c>, <c>w:sz</c>, <c>w:highlight</c>,
+    /// <c>w:u</c>, <c>w:vertAlign</c>, <c>w:rtl</c>, <c>w:cs</c>,
+    /// <c>w:specVanish</c>.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -104,8 +140,41 @@ internal static class RunPropertyMapper
         if (formatting.Italic)
             target.AppendChild(new Italic());
 
+        if (formatting.AllCaps)
+            target.AppendChild(new Caps());
+
+        if (formatting.SmallCaps)
+            target.AppendChild(new SmallCaps());
+
         if (formatting.Strike)
             target.AppendChild(new Strike());
+
+        if (formatting.DoubleStrike)
+            target.AppendChild(new DoubleStrike());
+
+        if (formatting.Outline)
+            target.AppendChild(new Outline());
+
+        if (formatting.Shadow)
+            target.AppendChild(new Shadow());
+
+        if (formatting.Emboss)
+            target.AppendChild(new Emboss());
+
+        if (formatting.Imprint)
+            target.AppendChild(new Imprint());
+
+        if (formatting.NoProof)
+            target.AppendChild(new NoProof());
+
+        if (formatting.SnapToGrid)
+            target.AppendChild(new SnapToGrid());
+
+        if (formatting.Hidden)
+            target.AppendChild(new Vanish());
+
+        if (formatting.WebHidden)
+            target.AppendChild(new WebHidden());
 
         if (formatting.Color is WordColor ink)
             target.AppendChild(new Color { Val = ink.Hex });
@@ -121,7 +190,11 @@ internal static class RunPropertyMapper
         if (formatting.Highlight is WordHighlight highlight)
             target.AppendChild(new Highlight { Val = ToHighlightColor(highlight) });
 
-        if (formatting.Underline)
+        // A stated underline style wins; otherwise a stated Underline means single.
+        // None is a style like any other — it clears an inherited line.
+        if (formatting.UnderlineStyle is WordUnderline style)
+            target.AppendChild(new Underline { Val = ToUnderline(style) });
+        else if (formatting.Underline)
             target.AppendChild(new Underline { Val = UnderlineValues.Single });
 
         if (formatting.VerticalText is WordVerticalTextAlignment vertical
@@ -129,7 +202,40 @@ internal static class RunPropertyMapper
         {
             target.AppendChild(new VerticalTextAlignment { Val = ToVerticalPosition(vertical) });
         }
+
+        if (formatting.RightToLeft)
+            target.AppendChild(new RightToLeftText());
+
+        if (formatting.ComplexScript)
+            target.AppendChild(new ComplexScript());
+
+        if (formatting.SpecVanish)
+            target.AppendChild(new SpecVanish());
     }
+
+    /// <summary>Maps the model's underline style onto <c>w:u</c>'s enumeration.</summary>
+    private static UnderlineValues ToUnderline(WordUnderline style) => style switch
+    {
+        WordUnderline.None => UnderlineValues.None,
+        WordUnderline.Single => UnderlineValues.Single,
+        WordUnderline.Words => UnderlineValues.Words,
+        WordUnderline.Double => UnderlineValues.Double,
+        WordUnderline.Dotted => UnderlineValues.Dotted,
+        WordUnderline.DottedHeavy => UnderlineValues.DottedHeavy,
+        WordUnderline.DashedHeavy => UnderlineValues.DashedHeavy,
+        WordUnderline.DashLong => UnderlineValues.DashLong,
+        WordUnderline.DashLongHeavy => UnderlineValues.DashLongHeavy,
+        WordUnderline.Wave => UnderlineValues.Wave,
+        WordUnderline.WavyHeavy => UnderlineValues.WavyHeavy,
+        WordUnderline.WavyDouble => UnderlineValues.WavyDouble,
+        WordUnderline.Thick => UnderlineValues.Thick,
+        WordUnderline.Dash => UnderlineValues.Dash,
+        WordUnderline.DotDash => UnderlineValues.DotDash,
+        WordUnderline.DotDotDash => UnderlineValues.DotDotDash,
+        WordUnderline.DashDotHeavy => UnderlineValues.DashDotHeavy,
+        WordUnderline.DashDotDotHeavy => UnderlineValues.DashDotDotHeavy,
+        _ => UnderlineValues.Single,
+    };
 
     /// <summary>Maps the model's highlight onto <c>w:highlight</c>'s enumeration.</summary>
     private static HighlightColorValues ToHighlightColor(WordHighlight highlight) => highlight switch

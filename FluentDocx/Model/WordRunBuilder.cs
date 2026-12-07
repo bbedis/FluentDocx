@@ -75,6 +75,51 @@ public sealed class WordRunBuilder
     /// </summary>
     public WordRunBuilder CharacterSpacing(double points) { _pending.CharacterSpacing = points; return this; }
 
+    /// <summary>Sets the underline style for the next <see cref="Text"/> call.</summary>
+    public WordRunBuilder UnderlineStyle(WordUnderline style) { _pending.UnderlineStyle = style; return this; }
+
+    /// <summary>Capitalises the next <see cref="Text"/> call.</summary>
+    public WordRunBuilder AllCaps() { _pending.AllCaps = true; return this; }
+
+    /// <summary>Sets the next <see cref="Text"/> call in small capitals.</summary>
+    public WordRunBuilder SmallCaps() { _pending.SmallCaps = true; return this; }
+
+    /// <summary>Double-strikes the next <see cref="Text"/> call.</summary>
+    public WordRunBuilder DoubleStrike() { _pending.DoubleStrike = true; return this; }
+
+    /// <summary>Embosses the next <see cref="Text"/> call.</summary>
+    public WordRunBuilder Emboss() { _pending.Emboss = true; return this; }
+
+    /// <summary>Imprints the next <see cref="Text"/> call.</summary>
+    public WordRunBuilder Imprint() { _pending.Imprint = true; return this; }
+
+    /// <summary>Hides the next <see cref="Text"/> call.</summary>
+    public WordRunBuilder Hidden() { _pending.Hidden = true; return this; }
+
+    /// <summary>Hides the next <see cref="Text"/> call on the web.</summary>
+    public WordRunBuilder WebHidden() { _pending.WebHidden = true; return this; }
+
+    /// <summary>Turns spell-check off for the next <see cref="Text"/> call.</summary>
+    public WordRunBuilder NoProof() { _pending.NoProof = true; return this; }
+
+    /// <summary>Draws the next <see cref="Text"/> call as an outline.</summary>
+    public WordRunBuilder Outline() { _pending.Outline = true; return this; }
+
+    /// <summary>Shadows the next <see cref="Text"/> call.</summary>
+    public WordRunBuilder Shadow() { _pending.Shadow = true; return this; }
+
+    /// <summary>Sets the next <see cref="Text"/> call right-to-left.</summary>
+    public WordRunBuilder RightToLeft() { _pending.RightToLeft = true; return this; }
+
+    /// <summary>Sets the next <see cref="Text"/> call as complex-script.</summary>
+    public WordRunBuilder ComplexScript() { _pending.ComplexScript = true; return this; }
+
+    /// <summary>Stops the next <see cref="Text"/> call from printing.</summary>
+    public WordRunBuilder SpecVanish() { _pending.SpecVanish = true; return this; }
+
+    /// <summary>Sets the next <see cref="Text"/> call to snap to the document grid.</summary>
+    public WordRunBuilder SnapToGrid() { _pending.SnapToGrid = true; return this; }
+
     /// <summary>Built the runs into a new <see cref="WordParagraph"/> with the given configuration.</summary>
     internal WordParagraph BuildInto(WordParagraph target)
     {

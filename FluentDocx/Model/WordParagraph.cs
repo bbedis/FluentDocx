@@ -48,6 +48,21 @@ public sealed class WordParagraph : WordElement
         p.VerticalText = VerticalText;
         p.Highlight = Highlight;
         p.CharacterSpacing = CharacterSpacing;
+        p.UnderlineStyle = UnderlineStyle;
+        p.AllCaps = AllCaps;
+        p.SmallCaps = SmallCaps;
+        p.DoubleStrike = DoubleStrike;
+        p.Emboss = Emboss;
+        p.Imprint = Imprint;
+        p.Hidden = Hidden;
+        p.WebHidden = WebHidden;
+        p.NoProof = NoProof;
+        p.Outline = Outline;
+        p.Shadow = Shadow;
+        p.RightToLeft = RightToLeft;
+        p.ComplexScript = ComplexScript;
+        p.SpecVanish = SpecVanish;
+        p.SnapToGrid = SnapToGrid;
         p.LineSpacing = LineSpacing;
         p.LeftIndent = LeftIndent;
         p.FirstLineIndent = FirstLineIndent;
@@ -135,6 +150,56 @@ public sealed class WordParagraph : WordElement
     /// <see langword="null"/> means the paragraph did not say.
     /// </summary>
     public double? CharacterSpacing { get; set; }
+
+    /// <summary>
+    /// The underline style, refining <see cref="Underline"/>.
+    /// <see langword="null"/> means the paragraph did not say.
+    /// </summary>
+    public WordUnderline? UnderlineStyle { get; set; }
+
+    // --- Run decorations (D4.1), the paragraph-level baseline a run refines ---
+
+    /// <summary>Whether the paragraph text is all capitals.</summary>
+    public bool? AllCaps { get; set; }
+
+    /// <summary>Whether the paragraph text is small capitals.</summary>
+    public bool? SmallCaps { get; set; }
+
+    /// <summary>Whether the paragraph text is double-struck.</summary>
+    public bool? DoubleStrike { get; set; }
+
+    /// <summary>Whether the paragraph text is embossed.</summary>
+    public bool? Emboss { get; set; }
+
+    /// <summary>Whether the paragraph text is imprinted.</summary>
+    public bool? Imprint { get; set; }
+
+    /// <summary>Whether the paragraph text is hidden.</summary>
+    public bool? Hidden { get; set; }
+
+    /// <summary>Whether the paragraph text is hidden on the web.</summary>
+    public bool? WebHidden { get; set; }
+
+    /// <summary>Whether spell-check is off for the paragraph text.</summary>
+    public bool? NoProof { get; set; }
+
+    /// <summary>Whether the paragraph text is drawn as an outline.</summary>
+    public bool? Outline { get; set; }
+
+    /// <summary>Whether the paragraph text is shadowed.</summary>
+    public bool? Shadow { get; set; }
+
+    /// <summary>Whether the paragraph text runs right-to-left.</summary>
+    public bool? RightToLeft { get; set; }
+
+    /// <summary>Whether the paragraph text is complex-script.</summary>
+    public bool? ComplexScript { get; set; }
+
+    /// <summary>Whether the paragraph text never prints.</summary>
+    public bool? SpecVanish { get; set; }
+
+    /// <summary>Whether the paragraph text snaps to the document grid.</summary>
+    public bool? SnapToGrid { get; set; }
 
     /// <summary>
     /// Line spacing as a multiple of single spacing — <c>1.5</c> is one and a

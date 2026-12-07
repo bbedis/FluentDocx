@@ -48,6 +48,59 @@ internal sealed class WordRun
     /// </summary>
     public double? CharacterSpacing { get; set; }
 
+    /// <summary>
+    /// The underline style, refining <see cref="Underline"/>. <see langword="null"/>
+    /// means the run did not say — a stated <see cref="Underline"/> then means
+    /// <see cref="WordUnderline.Single"/>.
+    /// </summary>
+    public WordUnderline? UnderlineStyle { get; set; }
+
+    // --- Run decorations (D4.1) ---
+    // Each is a presence flag: null means "the run did not say", so the paragraph
+    // answers. They mirror the OOXML run properties python-docx carries.
+
+    /// <summary>Whether the text is all capitals (<c>w:caps</c>).</summary>
+    public bool? AllCaps { get; set; }
+
+    /// <summary>Whether the text is small capitals (<c>w:smallCaps</c>).</summary>
+    public bool? SmallCaps { get; set; }
+
+    /// <summary>Whether the text is double-struck (<c>w:dstrike</c>).</summary>
+    public bool? DoubleStrike { get; set; }
+
+    /// <summary>Whether the text is embossed (<c>w:emboss</c>).</summary>
+    public bool? Emboss { get; set; }
+
+    /// <summary>Whether the text is imprinted (<c>w:imprint</c>).</summary>
+    public bool? Imprint { get; set; }
+
+    /// <summary>Whether the text is hidden (<c>w:vanish</c>).</summary>
+    public bool? Hidden { get; set; }
+
+    /// <summary>Whether the text is hidden on the web (<c>w:webHidden</c>).</summary>
+    public bool? WebHidden { get; set; }
+
+    /// <summary>Whether spell-check is turned off for the text (<c>w:noProof</c>).</summary>
+    public bool? NoProof { get; set; }
+
+    /// <summary>Whether the text is displayed as an outline (<c>w:outline</c>).</summary>
+    public bool? Outline { get; set; }
+
+    /// <summary>Whether the text is displayed with a shadow (<c>w:shadow</c>).</summary>
+    public bool? Shadow { get; set; }
+
+    /// <summary>Whether the text runs right-to-left (<c>w:rtl</c>).</summary>
+    public bool? RightToLeft { get; set; }
+
+    /// <summary>Whether the text is complex-script (<c>w:cs</c>).</summary>
+    public bool? ComplexScript { get; set; }
+
+    /// <summary>Whether the text never prints (<c>w:specVanish</c>).</summary>
+    public bool? SpecVanish { get; set; }
+
+    /// <summary>Whether the text snaps to the document grid (<c>w:snapToGrid</c>).</summary>
+    public bool? SnapToGrid { get; set; }
+
     internal WordRun(string text) => Text = text;
 
     /// <summary>
@@ -58,7 +111,12 @@ internal sealed class WordRun
         Bold.HasValue || Italic.HasValue || FontSize.HasValue ||
         FontName is not null || Color is not null || HyperlinkUrl is not null ||
         Underline.HasValue || Strike.HasValue || VerticalText.HasValue ||
-        Highlight.HasValue || CharacterSpacing.HasValue;
+        Highlight.HasValue || CharacterSpacing.HasValue || UnderlineStyle.HasValue ||
+        AllCaps.HasValue || SmallCaps.HasValue || DoubleStrike.HasValue ||
+        Emboss.HasValue || Imprint.HasValue || Hidden.HasValue ||
+        WebHidden.HasValue || NoProof.HasValue || Outline.HasValue ||
+        Shadow.HasValue || RightToLeft.HasValue || ComplexScript.HasValue ||
+        SpecVanish.HasValue || SnapToGrid.HasValue;
 
     /// <summary>
     /// Copies every formatting value <paramref name="source"/> states onto this run.
@@ -77,6 +135,21 @@ internal sealed class WordRun
         if (source.VerticalText.HasValue)   VerticalText = source.VerticalText;
         if (source.Highlight is not null)   Highlight = source.Highlight;
         if (source.CharacterSpacing.HasValue) CharacterSpacing = source.CharacterSpacing;
+        if (source.UnderlineStyle.HasValue) UnderlineStyle = source.UnderlineStyle;
+        if (source.AllCaps.HasValue)        AllCaps = source.AllCaps;
+        if (source.SmallCaps.HasValue)      SmallCaps = source.SmallCaps;
+        if (source.DoubleStrike.HasValue)   DoubleStrike = source.DoubleStrike;
+        if (source.Emboss.HasValue)         Emboss = source.Emboss;
+        if (source.Imprint.HasValue)         Imprint = source.Imprint;
+        if (source.Hidden.HasValue)          Hidden = source.Hidden;
+        if (source.WebHidden.HasValue)       WebHidden = source.WebHidden;
+        if (source.NoProof.HasValue)         NoProof = source.NoProof;
+        if (source.Outline.HasValue)         Outline = source.Outline;
+        if (source.Shadow.HasValue)          Shadow = source.Shadow;
+        if (source.RightToLeft.HasValue)     RightToLeft = source.RightToLeft;
+        if (source.ComplexScript.HasValue)   ComplexScript = source.ComplexScript;
+        if (source.SpecVanish.HasValue)      SpecVanish = source.SpecVanish;
+        if (source.SnapToGrid.HasValue)      SnapToGrid = source.SnapToGrid;
     }
 
     /// <summary>A copy of this run carrying the same text and every formatting value.</summary>
@@ -95,6 +168,21 @@ internal sealed class WordRun
             VerticalText = VerticalText,
             Highlight = Highlight,
             CharacterSpacing = CharacterSpacing,
+            UnderlineStyle = UnderlineStyle,
+            AllCaps = AllCaps,
+            SmallCaps = SmallCaps,
+            DoubleStrike = DoubleStrike,
+            Emboss = Emboss,
+            Imprint = Imprint,
+            Hidden = Hidden,
+            WebHidden = WebHidden,
+            NoProof = NoProof,
+            Outline = Outline,
+            Shadow = Shadow,
+            RightToLeft = RightToLeft,
+            ComplexScript = ComplexScript,
+            SpecVanish = SpecVanish,
+            SnapToGrid = SnapToGrid,
         };
         return clone;
     }
