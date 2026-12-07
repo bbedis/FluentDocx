@@ -379,7 +379,7 @@ public class CoverageTests
     }
 
     [Fact]
-    public void RoundTrip_TableBorderNone_EmitsNoneBorders()
+    public void RoundTrip_TableBorderNone_EmitsNilBorders()
     {
         var bytes = RenderDocx(WordDocument.Create()
             .AddTable(t => t.AddRow("A").Borders(WordBorder.None)));
@@ -390,7 +390,7 @@ public class CoverageTests
             .FirstOrDefault();
 
         Assert.NotNull(tblBorders);
-        Assert.Equal("none", tblBorders!.TopBorder!.Val.ToString().ToLowerInvariant());
+        Assert.Equal("nil", tblBorders!.TopBorder!.Val.ToString().ToLowerInvariant());
     }
 
     [Fact]

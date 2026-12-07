@@ -277,6 +277,29 @@ public sealed class WordDocument : IDisposable
         return this;
     }
 
+    /// <summary>
+    /// Adds a horizontal rule — a line that divides the document.
+    /// </summary>
+    /// <param name="weight">The line's weight in points.</param>
+    /// <param name="color">The line's colour; <see langword="null"/> means black.</param>
+    public WordDocument AddRule(double weight = WordRule.DefaultWeightPt, WordColor? color = null)
+    {
+        _model.Add(new WordRule { Weight = weight, Color = color });
+        return this;
+    }
+
+    /// <summary>
+    /// Adds a horizontal rule, configured through the lambda.
+    /// </summary>
+    public WordDocument AddRule(Action<WordRule> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        var rule = new WordRule();
+        configure(rule);
+        _model.Add(rule);
+        return this;
+    }
+
     #endregion
 
     #region Header / Footer

@@ -117,6 +117,19 @@ public sealed class QuestPdfExporter : IPdfExporter
         public void Visit(WordTable table, IRenderTarget? target)
             => Container(target).Table(tbl => RenderTableBody(tbl, table));
 
+        public void Visit(WordRule rule, IRenderTarget? target)
+        {
+            // A line, drawn at the rule's own weight and colour — not a bordered table,
+            // which would inherit that table's geometry and padding.
+            var color = rule.Color is WordColor ink
+                ? Color.FromRGB(ink.R, ink.G, ink.B)
+                : Color.FromRGB(0, 0, 0);
+
+            Container(target)
+                .LineHorizontal((float)rule.Weight, Unit.Point)
+                .LineColor(color);
+        }
+
         public void Visit(WordSection section, IRenderTarget? target)
             => ElementExtensions.PageBreak(Container(target));
 
@@ -379,9 +392,10 @@ public sealed class QuestPdfExporter : IPdfExporter
                 if (cell?.ShadeColor is { } shade)
                     cellContainer = cellContainer.Background(Color.FromRGB(shade.R, shade.G, shade.B));
 
-                // Per-cell border: Single → solid line, Thick → 3pt line.
-                if (cell?.CellBorder is WordBorder cb && cb != WordBorder.None)
-                    cellContainer = ApplyCellBorder(cellContainer, cb, cell.CellBorderColor);
+                // Per-cell border, resolved side by side — a side with no line is left
+                // undecorated rather than drawn like the rest.
+                if (cell is not null)
+                    cellContainer = ApplyCellBorder(cellContainer, cell);
 
                 // Render nested elements if present, otherwise fall back to text.
                 if (cell?.Elements.Count > 0)
@@ -410,16 +424,75 @@ public sealed class QuestPdfExporter : IPdfExporter
         }
     }
 
-    /// <summary>Applies per-cell borders to a table cell container.</summary>
-    private static IContainer ApplyCellBorder(IContainer cell, WordBorder border, WordColor? borderColor)
-    {
-        var thickness = border == WordBorder.Thick ? 3f : 1f;
+    /// <summary>The four sides of a cell, in the order <c>CT_TcBorders</c> names them.</summary>
+    private static readonly WordBorderSide[] CellSides =
+    [
+        WordBorderSide.Top,
+        WordBorderSide.Left,
+        WordBorderSide.Bottom,
+        WordBorderSide.Right,
+    ];
 
-        return cell
-            .BorderTop(thickness)
-            .BorderBottom(thickness)
-            .BorderLeft(thickness)
-            .BorderRight(thickness);
+    /// <summary>
+    /// The line weight a border is drawn at, in points — the same weight the <c>.docx</c>
+    /// path uses, so a border does not arrive at a different thickness in the two outputs.
+    /// </summary>
+    private static float BorderPoints(WordBorder style) => style switch
+    {
+        WordBorder.None => 0f,
+        WordBorder.Thick => 1.5f,
+        _ => 0.5f,
+    };
+
+    /// <summary>
+    /// Applies a cell's borders to its container, side by side.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A side with no line is left undecorated. It used to draw the same border on all four
+    /// whenever <c>CellBorder</c> was set, so a cell carrying a rule on one side arrived
+    /// boxed.
+    /// </para>
+    /// <para>
+    /// QuestPDF decorates a cell with one border colour, so a cell whose sides ask for
+    /// different colours gets the first one it has. That is a limit of the box decoration,
+    /// not of the model.
+    /// </para>
+    /// </remarks>
+    private static IContainer ApplyCellBorder(IContainer cell, WordCell model)
+    {
+        var decorated = cell;
+        var drawn = false;
+
+        foreach (var side in CellSides)
+        {
+            var border = model.ResolveBorder(side);
+            if (border.Style == WordBorder.None)
+                continue;
+
+            var thickness = BorderPoints(border.Style);
+            decorated = side switch
+            {
+                WordBorderSide.Top => decorated.BorderTop(thickness),
+                WordBorderSide.Left => decorated.BorderLeft(thickness),
+                WordBorderSide.Bottom => decorated.BorderBottom(thickness),
+                _ => decorated.BorderRight(thickness),
+            };
+
+            drawn = true;
+        }
+
+        if (!drawn)
+            return decorated;
+
+        var ink = CellSides
+            .Select(model.ResolveBorder)
+            .FirstOrDefault(border => border.Color is not null)
+            .Color;
+
+        return ink is WordColor colour
+            ? decorated.BorderColor(Color.FromRGB(colour.R, colour.G, colour.B))
+            : decorated;
     }
 
     private static void RenderNestedInCell(IContainer container, WordElement element)

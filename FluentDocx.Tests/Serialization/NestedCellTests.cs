@@ -104,4 +104,44 @@ public class NestedCellTests
         Assert.NotEmpty(bytes);
         Assert.Equal((byte)0x25, bytes[0]); // %PDF magic
     }
+
+    /// <summary>
+    /// A paragraph inside a cell carries its alignment. It used to be dropped entirely, so
+    /// a right-aligned date put in a cell arrived left-aligned.
+    /// </summary>
+    [Fact]
+    public void RoundTrip_NestedCellParagraphAlignment_EmitsJustification()
+    {
+        var doc = WordDocument.Create();
+        doc.AddTable(t => t.AddRow(row => row.AddCell(c =>
+            c.Elements.Add(new WordParagraph("2010 – 2012") { Alignment = WordAlignment.Right }))));
+
+        using var package = WordprocessingDocument.Open(new MemoryStream(Render(doc)), false);
+        var cell = package.MainDocumentPart!.Document!.Body!
+            .Descendants<TableCell>().Single();
+
+        var justification = cell.Descendants<Paragraph>().Single()
+            .ParagraphProperties!.Justification!;
+
+        Assert.Equal(JustificationValues.Right, (JustificationValues)justification.Val!);
+    }
+
+    /// <summary>
+    /// Spacing inside a cell is measured in twips, the unit the body uses. It used to be
+    /// written in hundredths of a line — a different unit for the same property.
+    /// </summary>
+    [Fact]
+    public void RoundTrip_NestedCellParagraphSpacing_EmitsTwips()
+    {
+        var doc = WordDocument.Create();
+        doc.AddTable(t => t.AddRow(row => row.AddCell(c =>
+            c.Elements.Add(new WordParagraph("spaced") { SpacingBefore = 6, SpacingAfter = 3 }))));
+
+        using var package = WordprocessingDocument.Open(new MemoryStream(Render(doc)), false);
+        var spacing = package.MainDocumentPart!.Document!.Body!
+            .Descendants<SpacingBetweenLines>().Single();
+
+        Assert.Equal("120", spacing.Before!.Value);
+        Assert.Equal("60", spacing.After!.Value);
+    }
 }

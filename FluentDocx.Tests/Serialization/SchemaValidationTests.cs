@@ -74,4 +74,126 @@ public class SchemaValidationTests
 
         Assert.Empty(Validate(doc));
     }
+
+    [Fact]
+    public void DocumentWithRule_IsSchemaValid()
+    {
+        var doc = WordDocument.Create();
+        doc.AddParagraph("above").AddRule(1.5, WordColor.GrayDark).AddParagraph("below");
+
+        Assert.Empty(Validate(doc));
+    }
+
+    [Fact]
+    public void DocumentWithPerSideTableBorders_IsSchemaValid()
+    {
+        var doc = WordDocument.Create();
+        doc.AddTable(t => t
+            .AddRow("A", "B")
+            .Borders(WordBorderSide.Top, WordBorder.Single)
+            .Borders(WordBorderSide.Bottom, WordBorder.Double, WordColor.Blue));
+
+        Assert.Empty(Validate(doc));
+    }
+
+    /// <summary>
+    /// <c>CT_PPr</c> is a sequence: <c>w:spacing</c> precedes <c>w:jc</c> in it.
+    /// </summary>
+    /// <remarks>
+    /// This combination was emitted in the wrong order and the validator accepted the
+    /// document only because no earlier test put the two on one paragraph.
+    /// </remarks>
+    [Fact]
+    public void DocumentWithSpacingAndAlignment_IsSchemaValid()
+    {
+        var doc = WordDocument.Create();
+        doc.AddParagraph(p =>
+        {
+            p.Text = "spaced and centred";
+            p.Alignment = WordAlignment.Center;
+            p.SpacingBefore = 12;
+            p.SpacingAfter = 6;
+        });
+
+        Assert.Empty(Validate(doc));
+    }
+
+    /// <summary>
+    /// <c>CT_RPr</c> is a sequence: <c>w:rFonts</c>, <c>w:b</c>, <c>w:i</c>, <c>w:color</c>
+    /// and <c>w:sz</c> come in that order and no other.
+    /// </summary>
+    /// <remarks>
+    /// Run properties were appended in three different orders, none of them the schema's, so
+    /// every styled document the library wrote was one the validator rejects. Word opens it
+    /// anyway — which is why no earlier test noticed.
+    /// </remarks>
+    [Fact]
+    public void DocumentWithStyledRuns_IsSchemaValid()
+    {
+        var doc = WordDocument.Create();
+
+        doc.Style("Accent", s =>
+        {
+            s.Bold = true;
+            s.Italic = true;
+            s.FontSize = 12;
+            s.FontName = "Arial";
+            s.Color = WordColor.Red;
+        });
+
+        doc.AddParagraph(r => r
+            .FontName("Calibri")
+            .Bold()
+            .Italic()
+            .Color(WordColor.Blue)
+            .FontSize(14)
+            .Text("styled run"));
+
+        doc.AddParagraph(p =>
+        {
+            p.Text = "paragraph level";
+            p.Bold = true;
+            p.Italic = true;
+            p.FontSize = 11;
+            p.FontName = "Georgia";
+            p.Color = WordColor.Gray;
+        });
+
+        doc.AddTable(t => t.AddRow(r => r
+            .AddCell(c =>
+            {
+                c.Text = "cell text";
+                c.Bold = true;
+                c.FontSize = 10;
+                c.Color = WordColor.GrayDark;
+            })
+            .AddCell(c => c.Elements.Add(new WordParagraph("nested")
+            {
+                Bold = true,
+                FontName = "Arial",
+                FontSize = 9,
+                Color = WordColor.Red,
+            }))));
+
+        Assert.Empty(Validate(doc));
+    }
+
+    /// <summary>
+    /// <c>CT_PPr</c> allows exactly one <c>w:pStyle</c>. A heading level and a named style
+    /// both name one, so emitting both produced a document the schema rejects.
+    /// </summary>
+    [Fact]
+    public void DocumentWithHeadingLevelAndStyleName_IsSchemaValid()
+    {
+        var doc = WordDocument.Create();
+        doc.Style("Accent", s => s.Bold = true);
+        doc.AddParagraph(p =>
+        {
+            p.Text = "both";
+            p.HeadingLevel = 2;
+            p.StyleName = "Accent";
+        });
+
+        Assert.Empty(Validate(doc));
+    }
 }

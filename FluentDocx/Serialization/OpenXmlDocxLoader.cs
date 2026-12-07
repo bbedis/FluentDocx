@@ -406,6 +406,38 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
     #region Table Parsing
 
     /// <summary>
+    /// Maps an OOXML border value onto the model's, or <see langword="null"/> when it is
+    /// not one this library knows.
+    /// </summary>
+    private static WordBorder? ParseBorderStyle(string? value) => value switch
+    {
+        "single" => WordBorder.Single,
+        "double" => WordBorder.Double,
+        "dashSmallGap" => WordBorder.Dashed,
+        "dotDash" => WordBorder.Dotted,
+        "thick" => WordBorder.Thick,
+        _ => null,
+    };
+
+    /// <summary>
+    /// Reads a border colour, falling back to black when it is not a hex triplet.
+    /// </summary>
+    /// <remarks>
+    /// Word writes <c>w:color="auto"</c> on borders it did not colour. Parsing that as a
+    /// hex colour would throw, and the throw would cost the whole table — the load is
+    /// best-effort per element, so an unparseable colour must not take the content with it.
+    /// </remarks>
+    private static WordColor ReadBorderColour(string? value)
+    {
+        var hex = value?.TrimStart('#');
+        return hex is { Length: 6 } &&
+               long.TryParse(hex, System.Globalization.NumberStyles.HexNumber,
+                   System.Globalization.CultureInfo.InvariantCulture, out _)
+            ? WordColor.FromHex(hex!)
+            : WordColor.Black;
+    }
+
+    /// <summary>
     /// Extracts a table from OOXML, producing WordTable with rows, cells, and metadata.
     /// </summary>
     private static void ExtractTable(WordDocument target, Table table)
@@ -416,24 +448,31 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         var tblProps = table.Descendants<TableProperties>().FirstOrDefault();
         if (tblProps != null)
         {
-            // Border detection via TableBorders child.
+            // Border detection via TableBorders child — read side by side, because a
+            // table can name one side at a time and reading only the top would report a
+            // bottom-only rule as an unbordered table.
             var tblBorders = tblProps.Descendants<TableBorders>().FirstOrDefault();
-            if (tblBorders?.TopBorder != null)
+            if (tblBorders != null)
             {
-                var borderVal = tblBorders.TopBorder.Val?.ToString();
-                if (!string.IsNullOrEmpty(borderVal))
+                (WordBorderSide, BorderType?)[] sides =
+                [
+                    (WordBorderSide.Top, tblBorders.TopBorder),
+                    (WordBorderSide.Left, tblBorders.LeftBorder),
+                    (WordBorderSide.Bottom, tblBorders.BottomBorder),
+                    (WordBorderSide.Right, tblBorders.RightBorder),
+                    (WordBorderSide.InsideHorizontal, tblBorders.InsideHorizontalBorder),
+                    (WordBorderSide.InsideVertical, tblBorders.InsideVerticalBorder),
+                ];
+
+                foreach (var (side, border) in sides)
                 {
-                    wordTable.BorderStyle = borderVal switch
-                    {
-                        "single" => WordBorder.Single,
-                        "double" => WordBorder.Double,
-                        "dashSmallGap" => WordBorder.Dashed,
-                        "dotDash" => WordBorder.Dotted,
-                        "thick" => WordBorder.Thick,
-                        _ => (WordBorder?)null
-                    };
-                    wordTable.BorderColor = WordColor.FromHex(
-                        tblBorders.TopBorder.Color?.ToString() ?? "000000");
+                    if (border is null) continue;
+
+                    var style = ParseBorderStyle(border.Val?.ToString());
+                    if (style is null) continue;
+
+                    wordTable.BorderSides[side] = new SideBorder(
+                        style.Value, ReadBorderColour(border.Color?.ToString()));
                 }
             }
 

@@ -53,9 +53,9 @@ public class LoaderInterfaceTests
 
         var tables = target.Elements.OfType<WordTable>().ToList();
         Assert.Equal(4, tables.Count);
-        Assert.Equal(WordBorder.Double, tables[0].BorderStyle);
-        Assert.Equal(WordBorder.Dashed, tables[1].BorderStyle);
-        Assert.Equal(WordBorder.Dotted, tables[2].BorderStyle);
-        Assert.Equal(WordBorder.Thick, tables[3].BorderStyle);
+        Assert.Equal(WordBorder.Double, tables[0].BorderSides[WordBorderSide.Top].Style);
+        Assert.Equal(WordBorder.Dashed, tables[1].BorderSides[WordBorderSide.Top].Style);
+        Assert.Equal(WordBorder.Dotted, tables[2].BorderSides[WordBorderSide.Top].Style);
+        Assert.Equal(WordBorder.Thick, tables[3].BorderSides[WordBorderSide.Top].Style);
     }
 }

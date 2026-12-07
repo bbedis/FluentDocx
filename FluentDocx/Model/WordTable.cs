@@ -24,11 +24,28 @@ public sealed class WordTable : WordElement
 
     private readonly List<WordRow> _rows;
 
-    /// <summary>Border style for the entire table (default null = no border).</summary>
-    internal WordBorder? BorderStyle { get; set; }
+    /// <summary>
+    /// The border drawn on each side, keyed by side. A side absent from this map has no
+    /// line. Per-side rather than one style for the whole table, because a section divider
+    /// is a line and not a box.
+    /// </summary>
+    internal IDictionary<WordBorderSide, SideBorder> BorderSides => _borders;
 
-    /// <summary>Border color (default black if not specified).</summary>
-    internal WordColor? BorderColor { get; set; }
+    private readonly Dictionary<WordBorderSide, SideBorder> _borders = new();
+
+    /// <summary>
+    /// The sides this enum names individually. <see cref="WordBorderSide.All"/> is a
+    /// combination of them rather than a side of its own, so it is not listed here.
+    /// </summary>
+    private static readonly WordBorderSide[] DrawnSides =
+    [
+        WordBorderSide.Top,
+        WordBorderSide.Left,
+        WordBorderSide.Bottom,
+        WordBorderSide.Right,
+        WordBorderSide.InsideHorizontal,
+        WordBorderSide.InsideVertical,
+    ];
 
     /// <summary>Column widths in points. Empty = equal-width columns.</summary>
     internal IReadOnlyList<double> ColumnWidthValues => _columnWidths.AsReadOnly();
@@ -84,11 +101,45 @@ public sealed class WordTable : WordElement
         return this;
     }
 
-    /// <summary>Sets the border style for all cells in the table.</summary>
+    /// <summary>
+    /// Sets the same border on every side of the table — the boxed case, and the common
+    /// one. Equivalent to passing <see cref="WordBorderSide.All"/>.
+    /// </summary>
     public WordTable Borders(WordBorder style, WordColor? color = null)
+        => Borders(WordBorderSide.All, style, color);
+
+    /// <summary>
+    /// Sets the border on the named sides only, leaving the sides not named as they were.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Pass <see cref="WordBorder.None"/> as the style to draw no line on those sides —
+    /// that is how a side is cleared once it has been drawn.
+    /// </para>
+    /// <para>
+    /// The sides not named are untouched, so a table can be ruled one side at a time:
+    /// <c>t.Borders(WordBorderSide.Top, WordBorder.Single).Borders(WordBorderSide.Bottom, WordBorder.Single)</c>
+    /// draws two rules and nothing between them.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="sides"/> names no side, or carries a bit that is not a side.
+    /// </exception>
+    public WordTable Borders(WordBorderSide sides, WordBorder style, WordColor? color = null)
     {
-        BorderStyle = style;
-        BorderColor = color;
+        if (sides == WordBorderSide.None)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(sides), sides,
+                "Name the sides to draw. WordBorderSide.None is not one of them.");
+        }
+
+        foreach (var side in DrawnSides)
+        {
+            if (sides.HasFlag(side))
+                _borders[side] = new SideBorder(style, color);
+        }
+
         return this;
     }
 }

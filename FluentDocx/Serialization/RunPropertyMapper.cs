@@ -1,4 +1,6 @@
+using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Wordprocessing;
+using FluentDocx.Model;
 
 namespace FluentDocx.Serialization;
 
@@ -29,4 +31,45 @@ internal static class RunPropertyMapper
         EastAsia = fontName,
         ComplexScript = fontName,
     };
+
+    /// <summary>
+    /// Appends run-level formatting to <paramref name="target"/> in the order
+    /// <c>CT_RPr</c> requires: <c>w:rFonts</c>, <c>w:b</c>, <c>w:i</c>, <c>w:color</c>,
+    /// <c>w:sz</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <c>CT_RPr</c> is a sequence, so a child appended out of order makes a document the
+    /// schema rejects. Word opens it anyway, and so did the tests — which is why the order
+    /// is written down here rather than left to whoever edits a call site next.
+    /// </para>
+    /// <para>
+    /// One helper serves the three places that build run properties: a style's, a
+    /// paragraph's runs and a cell's runs. They each appended in their own order, and none
+    /// of them matched the schema.
+    /// </para>
+    /// </remarks>
+    public static void AppendRunFormatting(
+        OpenXmlCompositeElement target,
+        bool bold,
+        bool italic,
+        double? fontSize,
+        string? fontName,
+        WordColor? color)
+    {
+        if (!string.IsNullOrEmpty(fontName))
+            target.AppendChild(BuildRunFonts(fontName));
+
+        if (bold)
+            target.AppendChild(new Bold());
+
+        if (italic)
+            target.AppendChild(new Italic());
+
+        if (color is WordColor ink)
+            target.AppendChild(new Color { Val = ink.Hex });
+
+        if (fontSize is double size)
+            target.AppendChild(new FontSize { Val = FontSizeHalfPoints(size) });
+    }
 }

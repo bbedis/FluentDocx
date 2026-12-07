@@ -13,6 +13,7 @@ internal interface IElementVisitor
 {
     void Visit(WordParagraph paragraph, IRenderTarget? target);
     void Visit(WordTable table, IRenderTarget? target);
+    void Visit(WordRule rule, IRenderTarget? target);
     void Visit(WordSection section, IRenderTarget? target);
     void Visit(WordImage image, IRenderTarget? target);
     void Visit(WordHyperlink hyperlink, IRenderTarget? target);

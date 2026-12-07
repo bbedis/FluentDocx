@@ -63,16 +63,14 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
                 styleElement.Append(name);
 
                 var styleRunProperties = new DocumentFormat.OpenXml.Wordprocessing.StyleRunProperties();
-                if (style.Value.Bold == true)  styleRunProperties.Append(new Bold());
-                if (style.Value.Italic == true) styleRunProperties.Append(new Italic());
-                if (style.Value.FontSize is double fontSize)
-                    styleRunProperties.Append(new FontSize { Val = RunPropertyMapper.FontSizeHalfPoints(fontSize) });
-                if (!string.IsNullOrEmpty(style.Value.FontName))
-                    styleRunProperties.Append(RunPropertyMapper.BuildRunFonts(style.Value.FontName!));
-                if (style.Value.Color is WordColor color)
-                {
-                    styleRunProperties.Append(new DocumentFormat.OpenXml.Wordprocessing.Color { Val = color.Hex });
-                }
+                RunPropertyMapper.AppendRunFormatting(
+                    styleRunProperties,
+                    style.Value.Bold == true,
+                    style.Value.Italic == true,
+                    style.Value.FontSize,
+                    style.Value.FontName,
+                    style.Value.Color);
+
                 if (styleRunProperties.ChildElements.Count > 0)
                 {
                     styleElement.Append(styleRunProperties);
@@ -243,6 +241,9 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         public void Visit(WordTable table, IRenderTarget? _)
             => _body.AppendChild(ToTable(table));
+
+        public void Visit(WordRule rule, IRenderTarget? _)
+            => _body.AppendChild(ToRule(rule));
 
         public void Visit(WordSection section, IRenderTarget? _)
             => _body.AppendChild(ToSectionBreakParagraph(_headerId, _footerId, _orientation));
@@ -542,34 +543,20 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         var paragraph = new Paragraph();
         var pPr = new ParagraphProperties();
 
-        // Heading level → w:pStyle "HeadingN" (already in existing code via HeadingLevel).
-        if (p.HeadingLevel is int level)
-        {
-            pPr.AppendChild(new ParagraphStyleId { Val = $"Heading{level}" });
-        }
+        // Style → w:pStyle. CT_PPr allows exactly one, so a named style stands in for the
+        // one a heading level implies rather than being appended beside it: both are style
+        // names, and the caller's is the more specific of the two. Emitting both produced
+        // a paragraph the schema rejects.
+        var styleId = !string.IsNullOrEmpty(p.StyleName)
+            ? p.StyleName
+            : p.HeadingLevel is int level ? $"Heading{level}"
+            : null;
 
-        // StyleName reference → w:pStyle.
-        if (!string.IsNullOrEmpty(p.StyleName))
-        {
-            pPr.AppendChild(new ParagraphStyleId { Val = p.StyleName! });
-        }
+        if (styleId is not null)
+            pPr.AppendChild(new ParagraphStyleId { Val = styleId });
 
-        // Alignment → w:jc.
-        if (p.Alignment is WordAlignment alignment && alignment != WordAlignment.Left)
-        {
-            pPr.AppendChild(new Justification
-            {
-                Val = alignment switch
-                {
-                    WordAlignment.Center => JustificationValues.Center,
-                    WordAlignment.Right => JustificationValues.Right,
-                    WordAlignment.Justify => JustificationValues.Both,
-                    _ => JustificationValues.Left,
-                },
-            });
-        }
-
-        // Spacing → w:spacing (before/after in twips = points × 20).
+        // Spacing → w:spacing (before/after in twips = points × 20). Appended before the
+        // alignment because CT_PPr is a sequence and w:spacing precedes w:jc in it.
         if (p.SpacingBefore is double spacingBefore || p.SpacingAfter is double spacingAfter)
         {
             var spacing = new SpacingBetweenLines();
@@ -577,6 +564,10 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             if (p.SpacingAfter is double after)   spacing.After  = ((int)Math.Round(after  * 20)).ToString();
             pPr.AppendChild(spacing);
         }
+
+        // Alignment → w:jc.
+        if (p.Alignment is WordAlignment alignment && alignment != WordAlignment.Left)
+            pPr.AppendChild(new Justification { Val = ToJustification(alignment) });
 
         paragraph.AppendChild(pPr);
 
@@ -591,22 +582,13 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         foreach (var run in p.Runs)
         {
             var rPr = new RunProperties();
-
-            if ((run.Bold ?? p.Bold) is true)
-                rPr.AppendChild(new Bold());
-
-            if ((run.Italic ?? p.Italic) is true)
-                rPr.AppendChild(new Italic());
-
-            if ((run.FontSize ?? p.FontSize) is double fontSize)
-                rPr.AppendChild(new FontSize { Val = RunPropertyMapper.FontSizeHalfPoints(fontSize) });
-
-            var fontName = string.IsNullOrEmpty(run.FontName) ? p.FontName : run.FontName;
-            if (!string.IsNullOrEmpty(fontName))
-                rPr.AppendChild(RunPropertyMapper.BuildRunFonts(fontName!));
-
-            if ((run.Color ?? p.Color) is WordColor color)
-                rPr.AppendChild(new DocumentFormat.OpenXml.Wordprocessing.Color { Val = color.Hex });
+            RunPropertyMapper.AppendRunFormatting(
+                rPr,
+                (run.Bold ?? p.Bold) is true,
+                (run.Italic ?? p.Italic) is true,
+                run.FontSize ?? p.FontSize,
+                string.IsNullOrEmpty(run.FontName) ? p.FontName : run.FontName,
+                run.Color ?? p.Color);
 
             var runElement = new Run();
             if (rPr.ChildElements.Count > 0) runElement.AppendChild(rPr);
@@ -619,28 +601,10 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
     private static Run ToRun(string text, bool bold, bool italic, double? fontSize, string? fontName, WordColor? color = null)
     {
-        var run = new Run();
-
         var props = new RunProperties();
-        if (bold)
-        {
-            props.Bold = new Bold();
-        }
+        RunPropertyMapper.AppendRunFormatting(props, bold, italic, fontSize, fontName, color);
 
-        if (italic)
-        {
-            props.Italic = new Italic();
-        }
-
-        if (fontSize is double size)
-            props.FontSize = new FontSize { Val = RunPropertyMapper.FontSizeHalfPoints(size) };
-
-        if (!string.IsNullOrEmpty(fontName))
-            props.RunFonts = RunPropertyMapper.BuildRunFonts(fontName!);
-
-        if (color is WordColor colorVal)
-            props.AppendChild(new DocumentFormat.OpenXml.Wordprocessing.Color { Val = colorVal.Hex });
-
+        var run = new Run();
         if (props.ChildElements.Count > 0)
         {
             run.AppendChild(props);
@@ -648,6 +612,177 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         run.AppendChild(new Text(text ?? string.Empty) { Space = SpaceProcessingModeValues.Preserve });
         return run;
+    }
+
+    /// <summary>The size a rule's paragraph mark is drawn at, in points.</summary>
+    private const double RuleMarkPoints = 1;
+
+    /// <summary>
+    /// Maps the model's border style onto the OOXML one. A side with no line is
+    /// <c>nil</c> — the value ECMA-376 uses for "no border" — rather than omitted, because
+    /// an omitted side inherits from the table style instead.
+    /// </summary>
+    private static BorderValues ToBorderValues(WordBorder style) => style switch
+    {
+        WordBorder.Single => BorderValues.Single,
+        WordBorder.Double => BorderValues.Double,
+        WordBorder.Dashed => BorderValues.DashSmallGap,
+        WordBorder.Dotted => BorderValues.DotDash,
+        WordBorder.Thick => BorderValues.Thick,
+        _ => BorderValues.Nil,
+    };
+
+    /// <summary>
+    /// The line weight a border is drawn at, in eighths of a point. A side with no line is
+    /// zero-weight; <see cref="WordBorder.Thick"/> is drawn heavier than the rest, which is
+    /// what "thick" asks for.
+    /// </summary>
+    private static uint BorderEighths(WordBorder style) => style switch
+    {
+        WordBorder.None => 0,
+        WordBorder.Thick => 12,
+        _ => 4,
+    };
+
+    /// <summary>
+    /// Builds one side's border element. A side with no line comes out as <c>nil</c> rather
+    /// than absent — an absent side inherits from the table or cell style, which is not the
+    /// same answer.
+    /// </summary>
+    private static T ToBorderElement<T>(SideBorder border)
+        where T : BorderType, new()
+        => new T
+        {
+            Val = ToBorderValues(border.Style),
+            Size = BorderEighths(border.Style),
+            Color = border.Color?.Hex ?? "000000",
+        };
+
+    /// <summary>Builds one side of a table's borders.</summary>
+    private static T ToSideBorder<T>(WordTable table, WordBorderSide side)
+        where T : BorderType, new()
+        => ToBorderElement<T>(table.BorderSides.TryGetValue(side, out var border) ? border : default);
+
+    /// <summary>
+    /// The cell's <c>w:tcBorders</c>, resolved side by side, or <see langword="null"/> when
+    /// no side of it carries a line.
+    /// </summary>
+    /// <remarks>
+    /// <c>CT_TcBorders</c> is a sequence: top, left, bottom, right.
+    /// </remarks>
+    private static TableCellBorders? ToCellBorders(WordCell cell)
+    {
+        (WordBorderSide Side, SideBorder Border)[] sides =
+        [
+            (WordBorderSide.Top, cell.ResolveBorder(WordBorderSide.Top)),
+            (WordBorderSide.Left, cell.ResolveBorder(WordBorderSide.Left)),
+            (WordBorderSide.Bottom, cell.ResolveBorder(WordBorderSide.Bottom)),
+            (WordBorderSide.Right, cell.ResolveBorder(WordBorderSide.Right)),
+        ];
+
+        if (sides.All(entry => entry.Border.Style == WordBorder.None))
+            return null;
+
+        var borders = new TableCellBorders();
+        borders.TopBorder = ToBorderElement<TopBorder>(sides[0].Border);
+        borders.LeftBorder = ToBorderElement<LeftBorder>(sides[1].Border);
+        borders.BottomBorder = ToBorderElement<BottomBorder>(sides[2].Border);
+        borders.RightBorder = ToBorderElement<RightBorder>(sides[3].Border);
+
+        return borders;
+    }
+
+    /// <summary>Maps the model's vertical alignment onto <c>w:vAlign</c>.</summary>
+    private static TableVerticalAlignmentValues ToVerticalAlignment(WordVerticalAlignment alignment) => alignment switch
+    {
+        WordVerticalAlignment.Top => TableVerticalAlignmentValues.Top,
+        WordVerticalAlignment.Center => TableVerticalAlignmentValues.Center,
+        _ => TableVerticalAlignmentValues.Bottom,
+    };
+
+    /// <summary>
+    /// The cell's <c>w:tcPr</c>, or <see langword="null"/> when it carries none of the four.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A cell carries exactly one <c>w:tcPr</c>, whose children follow <c>CT_TcPr</c>'s
+    /// sequence: <c>w:gridSpan</c>, <c>w:tcBorders</c>, <c>w:shd</c>, <c>w:vAlign</c>. It
+    /// used to prepend up to three separate ones — one for the span and the alignment, one
+    /// for the shading and one for the borders — so a cell carrying all three was a document
+    /// the schema rejects.
+    /// </para>
+    /// <para>
+    /// A border is resolved per side. A side the cell named wins, a side it did not falls
+    /// back to <see cref="WordCell.CellBorder"/>, and a side neither named is <c>nil</c> —
+    /// an absent side would inherit from the table style instead.
+    /// </para>
+    /// </remarks>
+    private static TableCellProperties? ToCellProperties(WordCell cell)
+    {
+        var borders = ToCellBorders(cell);
+
+        if (cell.ColSpan <= 1 && borders is null && cell.ShadeColor is null && !cell.VerticalAlignment.HasValue)
+            return null;
+
+        var properties = new TableCellProperties();
+
+        if (cell.ColSpan > 1)
+            properties.AppendChild(new GridSpan { Val = cell.ColSpan });
+
+        if (borders is not null)
+            properties.AppendChild(borders);
+
+        if (cell.ShadeColor is WordColor shade)
+            properties.AppendChild(new Shading { Val = ShadingPatternValues.Clear, Fill = shade.Hex });
+
+        if (cell.VerticalAlignment.HasValue)
+            properties.AppendChild(new TableCellVerticalAlignment
+            {
+                Val = ToVerticalAlignment(cell.VerticalAlignment.Value),
+            });
+
+        return properties;
+    }
+
+    /// <summary>
+    /// Builds the paragraph that carries a rule.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A rule is a bottom border on a paragraph (§17.3.1.9 — <c>w:pBdr</c>), not a table
+    /// with one side drawn. The paragraph mark is sized down so that the line lands where
+    /// the caller put it: at the default size the rule would arrive a whole empty line
+    /// below the content above it, which is not what a divider is for.
+    /// </para>
+    /// <para>
+    /// <c>CT_PPr</c> is a sequence, so the order these are appended in matters —
+    /// <c>w:pBdr</c> comes long before <c>w:rPr</c>.
+    /// </para>
+    /// </remarks>
+    private static Paragraph ToRule(WordRule rule)
+    {
+        var bottom = new BottomBorder
+        {
+            Val = BorderValues.Single,
+            Size = (uint)Math.Max(1, Math.Round(rule.Weight * 8)),
+            Space = 1,
+            Color = rule.Color?.Hex ?? "000000",
+        };
+
+        var borders = new ParagraphBorders();
+        borders.BottomBorder = bottom;
+
+        // ParagraphMarkRunProperties IS the w:rPr — its children are the run properties
+        // themselves. Wrapping them in a RunProperties nested a second w:rPr inside it,
+        // which the schema rejects.
+        var mark = new ParagraphMarkRunProperties();
+        mark.AppendChild(new FontSize { Val = RunPropertyMapper.FontSizeHalfPoints(RuleMarkPoints) });
+
+        var properties = new ParagraphProperties();
+        properties.AppendChild(borders);
+        properties.AppendChild(mark);
+
+        return new Paragraph(properties);
     }
 
     private static Table ToTable(WordTable table)
@@ -665,35 +800,29 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             tableGrid.AppendChild(new GridColumn { Width = ((int)Math.Round(finalWidths[i])).ToString() });
 
         // --- Borders ---
-        BorderValues borderVal = table.BorderStyle switch
+        // The four edges are always emitted: an omitted side inherits from the table
+        // style, so a caller who named three sides would get a line on the fourth.
+        // The inside lines are emitted only where the caller named them, because "no
+        // inside line" and "an inside line the table style supplies" are different
+        // answers and only the caller knows which one it meant.
+        var tblBorders = new TableBorders
         {
-            WordBorder.Single => BorderValues.Single,
-            WordBorder.Double => BorderValues.Double,
-            WordBorder.Dashed => BorderValues.DashSmallGap,
-            WordBorder.Dotted => BorderValues.DotDash,
-            WordBorder.Thick => BorderValues.Thick,
-            _ => BorderValues.None,
+            TopBorder = ToSideBorder<TopBorder>(table, WordBorderSide.Top),
+            LeftBorder = ToSideBorder<LeftBorder>(table, WordBorderSide.Left),
+            BottomBorder = ToSideBorder<BottomBorder>(table, WordBorderSide.Bottom),
+            RightBorder = ToSideBorder<RightBorder>(table, WordBorderSide.Right),
         };
-        string borderClr = table.BorderColor?.Hex ?? "000000";
 
-        TableBorders tblBorders;
-        if (borderVal != BorderValues.None)
+        if (table.BorderSides.ContainsKey(WordBorderSide.InsideHorizontal))
         {
-            tblBorders = new TableBorders();
-            tblBorders.TopBorder    = new TopBorder    { Val = borderVal, Size = 4, Color = borderClr };
-            tblBorders.RightBorder  = new RightBorder  { Val = borderVal, Size = 4, Color = borderClr };
-            tblBorders.BottomBorder = new BottomBorder { Val = borderVal, Size = 4, Color = borderClr };
-            tblBorders.LeftBorder   = new LeftBorder   { Val = borderVal, Size = 4, Color = borderClr };
-            tblBorders.InsideHorizontalBorder = new InsideHorizontalBorder { Val = borderVal, Size = 4, Color = borderClr };
-            tblBorders.InsideVerticalBorder   = new InsideVerticalBorder   { Val = borderVal, Size = 4, Color = borderClr };
+            tblBorders.InsideHorizontalBorder =
+                ToSideBorder<InsideHorizontalBorder>(table, WordBorderSide.InsideHorizontal);
         }
-        else
+
+        if (table.BorderSides.ContainsKey(WordBorderSide.InsideVertical))
         {
-            tblBorders = new TableBorders();
-            tblBorders.TopBorder    = new TopBorder    { Val = BorderValues.None, Size = 0 };
-            tblBorders.RightBorder  = new RightBorder  { Val = BorderValues.None, Size = 0 };
-            tblBorders.BottomBorder = new BottomBorder { Val = BorderValues.None, Size = 0 };
-            tblBorders.LeftBorder   = new LeftBorder   { Val = BorderValues.None, Size = 0 };
+            tblBorders.InsideVerticalBorder =
+                ToSideBorder<InsideVerticalBorder>(table, WordBorderSide.InsideVertical);
         }
 
         // --- Column widths (points → twips) if specified, else reuse tableGrid ---
@@ -741,39 +870,13 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             }
 
             foreach (var cell in row.Cells)
-            {
-                var ooxmlCell = ToCell(cell, maxColumns);
+                ooxmlRow.AppendChild(ToCell(cell, maxColumns));
 
-                if (cell.ColSpan > 1 || cell.VerticalAlignment.HasValue)
-                {
-                    var cellProps = new DocumentFormat.OpenXml.Wordprocessing.TableCellProperties();
-                    if (cell.ColSpan > 1) cellProps.AppendChild(new GridSpan { Val = cell.ColSpan });
-                    if (cell.VerticalAlignment.HasValue)
-                    {
-                        // Use string-based approach; the OOXML schema accepts strings for vertical alignment.
-                        var vert = cell.VerticalAlignment.Value switch
-                        {
-                            WordVerticalAlignment.Top => "top",
-                            WordVerticalAlignment.Center => "center",
-                            _ => "bottom",
-                        };
-                        // Use TableCellVerticalAlignment with typed enum values.
-                        var va = new DocumentFormat.OpenXml.Wordprocessing.TableCellVerticalAlignment();
-                        va.Val = cell.VerticalAlignment.Value switch
-                        {
-                            WordVerticalAlignment.Top => DocumentFormat.OpenXml.Wordprocessing.TableVerticalAlignmentValues.Top,
-                            WordVerticalAlignment.Center => DocumentFormat.OpenXml.Wordprocessing.TableVerticalAlignmentValues.Center,
-                            _ => DocumentFormat.OpenXml.Wordprocessing.TableVerticalAlignmentValues.Bottom,
-                        };
-                        cellProps.AppendChild(va);
-                    }
-                    ooxmlCell.PrependChild(cellProps);
-                }
-
-                ooxmlRow.AppendChild(ooxmlCell);
-            }
-
-            for (var i = row.Cells.Count; i < maxColumns; i++)
+            // Pad a short row up to the grid, counting the columns each cell already spans.
+            // Counting cells instead padded a row whose single cell spans the whole grid past
+            // the grid — an extra empty cell after one that already covered every column.
+            var consumed = row.Cells.Sum(cell => Math.Max(1, cell.ColSpan));
+            for (var i = consumed; i < maxColumns; i++)
                 ooxmlRow.AppendChild(ToCell(new WordCell(string.Empty), 0));
 
             ooxmlTable.AppendChild(ooxmlRow);
@@ -806,43 +909,10 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             tableCell.AppendChild(paragraph);
         }
 
-        // Shading must be on the cell's tcPr, not on the paragraph.
-        if (cell.ShadeColor is WordColor shadeColor)
-        {
-            var shdProp = new DocumentFormat.OpenXml.Wordprocessing.TableCellProperties();
-            shdProp.AppendChild(new Shading
-            {
-                Val = ShadingPatternValues.Clear,
-                Fill = shadeColor.Hex,
-            });
-            tableCell.PrependChild(shdProp);
-        }
-
-        // Per-cell borders and per-cell text color for card-style designs.
-        if (cell.CellBorder is WordBorder cellBorder && cellBorder != WordBorder.None)
-        {
-            var tcPr = new DocumentFormat.OpenXml.Wordprocessing.TableCellProperties();
-            BorderValues borderVal = cellBorder switch
-            {
-                WordBorder.Single => BorderValues.Single,
-                WordBorder.Double => BorderValues.Double,
-                WordBorder.Dashed => BorderValues.DashSmallGap,
-                WordBorder.Dotted => BorderValues.DotDash,
-                WordBorder.Thick => BorderValues.Thick,
-                _ => BorderValues.None,
-            };
-            string borderClr = cell.CellBorderColor?.Hex ?? "000000";
-            
-            var szVal = cellBorder == WordBorder.Thick ? 12 : 4;
-            tcPr.InnerXml += $@"<w:tcBorders xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main"">
-              <w:top w:val=""{borderVal}"" w:size=""{szVal}"" w:color=""{borderClr}""/>
-              <w:right w:val=""{borderVal}"" w:size=""{szVal}"" w:color=""{borderClr}""/>
-              <w:bottom w:val=""{borderVal}"" w:size=""{szVal}"" w:color=""{borderClr}""/>
-              <w:left w:val=""{borderVal}"" w:size=""{szVal}"" w:color=""{borderClr}""/>
-            </w:tcBorders>";
-            
-            tableCell.PrependChild(tcPr);
-        }
+        // Shading, borders, the span and the alignment all live on the cell's one w:tcPr —
+        // prepending a separate one for each produced a cell the schema rejects.
+        if (ToCellProperties(cell) is { } properties)
+            tableCell.PrependChild(properties);
 
         return tableCell;
     }
@@ -860,9 +930,42 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         };
     }
 
+    /// <summary>
+    /// Builds the paragraph a cell holds when the cell carries nested elements.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A paragraph in a cell carries the same formatting as one in the body. It used to
+    /// drop <see cref="WordParagraph.Alignment"/> entirely, so a right-aligned date put in
+    /// a cell arrived left-aligned, and it measured spacing in hundredths of a line rather
+    /// than in twips — a different unit from the body's, for the same property.
+    /// </para>
+    /// <para>
+    /// <c>CT_PPr</c> is a sequence and <c>w:spacing</c> precedes <c>w:jc</c>, so both go
+    /// into one <c>w:pPr</c> in that order rather than one being prepended after the other.
+    /// </para>
+    /// </remarks>
     private static Paragraph ToCellParagraph(WordParagraph p)
     {
+        var properties = new DocumentFormat.OpenXml.Wordprocessing.ParagraphProperties();
+
+        if (p.SpacingBefore.HasValue || p.SpacingAfter.HasValue)
+        {
+            var spacing = new DocumentFormat.OpenXml.Wordprocessing.SpacingBetweenLines();
+            if (p.SpacingBefore.HasValue)
+                spacing.Before = ((int)Math.Round(p.SpacingBefore.Value * 20)).ToString();
+            if (p.SpacingAfter.HasValue)
+                spacing.After = ((int)Math.Round(p.SpacingAfter.Value * 20)).ToString();
+            properties.AppendChild(spacing);
+        }
+
+        if (p.Alignment is WordAlignment alignment && alignment != WordAlignment.Left)
+            properties.AppendChild(new Justification { Val = ToJustification(alignment) });
+
         var paragraph = new Paragraph();
+        if (properties.ChildElements.Count > 0)
+            paragraph.PrependChild(properties);
+
         foreach (var run in p.Runs)
         {
             // Same rule as the body: the paragraph is the baseline, a run refines it.
@@ -875,18 +978,18 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
                 run.Color ?? p.Color);
             paragraph.AppendChild(ooxmlRun);
         }
-        // Apply paragraph spacing
-        if (p.SpacingBefore.HasValue || p.SpacingAfter.HasValue)
-        {
-            var pPr = new DocumentFormat.OpenXml.Wordprocessing.ParagraphProperties();
-            var spacing = new DocumentFormat.OpenXml.Wordprocessing.SpacingBetweenLines();
-            if (p.SpacingBefore.HasValue) spacing.BeforeLines = new Int32Value((int)(p.SpacingBefore.Value * 72));
-            if (p.SpacingAfter.HasValue) spacing.AfterLines = new Int32Value((int)(p.SpacingAfter.Value * 72));
-            pPr.AppendChild(spacing);
-            paragraph.PrependChild(pPr);
-        }
+
         return paragraph;
     }
+
+    /// <summary>Maps the model's alignment onto <c>w:jc</c>.</summary>
+    private static JustificationValues ToJustification(WordAlignment alignment) => alignment switch
+    {
+        WordAlignment.Center => JustificationValues.Center,
+        WordAlignment.Right => JustificationValues.Right,
+        WordAlignment.Justify => JustificationValues.Both,
+        _ => JustificationValues.Left,
+    };
 
     private static Paragraph ToCellImage(WordImage img)
     {

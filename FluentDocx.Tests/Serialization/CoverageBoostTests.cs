@@ -286,7 +286,7 @@ public class CoverageBoostTests
         new OpenXmlDocxLoader().Load(target, new MemoryStream(RenderDocx(src)));
 
         var table = target.Elements.OfType<WordTable>().Single();
-        Assert.Equal(WordBorder.Single, table.BorderStyle);
+        Assert.Equal(WordBorder.Single, table.BorderSides[WordBorderSide.Top].Style);
         Assert.True(table.HasRepeatHeader);
         Assert.Single(table.Rows);
         var row = table.Rows[0];

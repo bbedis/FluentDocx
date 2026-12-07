@@ -222,6 +222,36 @@ public sealed class WordParagraph : WordElement
     {
     }
 
+    /// <summary>
+    /// Builds a paragraph whose runs are configured by <paramref name="configure"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <see cref="WordDocument.AddParagraph(Action{WordRunBuilder})"/> covers a document;
+    /// this covers an <em>element</em>. A layout that accumulates <see cref="WordElement"/>s
+    /// had no way to make a paragraph with more than one run, because <c>WordRun</c> is
+    /// internal and nothing public attached one to a paragraph.
+    /// </para>
+    /// <para>
+    /// Formatting is configured before the <see cref="WordRunBuilder.Text(string)"/> call it
+    /// applies to and resets after it, so each run states what it needs:
+    /// <c>FromRuns(r =&gt; r.Bold().FontSize(26).Text("First ")
+    /// .FontSize(26).Text("Last"))</c>.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="configure"/> is <see langword="null"/>.</exception>
+    public static WordParagraph FromRuns(Action<WordRunBuilder> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+
+        var builder = new WordRunBuilder();
+        configure(builder);
+
+        var paragraph = new WordParagraph();
+        builder.BuildInto(paragraph);
+        return paragraph;
+    }
+
     internal void EnsureRun()
     {
         if (_runs.Count == 0)

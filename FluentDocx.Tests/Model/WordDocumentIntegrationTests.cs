@@ -255,7 +255,7 @@ public class WordDocumentIntegrationTests
     }
 
     [Fact]
-    public void RoundTrip_TableWithNoBorders_ProducesNoneBorderValues()
+    public void RoundTrip_TableWithNoBorders_ProducesNilBorderValues()
     {
         var bytes = Render(WordDocument.Create()
             .AddTable(t => t.AddRow("A", "B").Borders(WordBorder.None)));
@@ -266,7 +266,7 @@ public class WordDocumentIntegrationTests
 
         Assert.NotEmpty(borders);
         var firstBorder = Assert.Single(borders);
-        Assert.Equal("none", firstBorder.TopBorder.Val.ToString().ToLowerInvariant());
+        Assert.Equal("nil", firstBorder.TopBorder.Val.ToString().ToLowerInvariant());
     }
 
     #endregion
