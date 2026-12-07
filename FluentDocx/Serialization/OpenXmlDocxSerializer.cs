@@ -2,7 +2,6 @@ using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
 using FluentDocx.Model;
-using QuestPDF.Infrastructure;
 
 namespace FluentDocx.Serialization;
 
@@ -65,11 +64,14 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
                 var styleRunProperties = new DocumentFormat.OpenXml.Wordprocessing.StyleRunProperties();
                 RunPropertyMapper.AppendRunFormatting(
                     styleRunProperties,
-                    style.Value.Bold == true,
-                    style.Value.Italic == true,
-                    style.Value.FontSize,
-                    style.Value.FontName,
-                    style.Value.Color);
+                    new RunFormatting
+                    {
+                        Bold = style.Value.Bold == true,
+                        Italic = style.Value.Italic == true,
+                        FontSize = style.Value.FontSize,
+                        FontName = style.Value.FontName,
+                        Color = style.Value.Color,
+                    });
 
                 if (styleRunProperties.ChildElements.Count > 0)
                 {
@@ -451,7 +453,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             switch (item)
             {
                 case WordTextItem text:
-                    paragraph.AppendChild(ToRun(text.Text, bold: false, italic: false, fontSize: null, fontName: null));
+                    paragraph.AppendChild(ToRun(text.Text, new RunFormatting()));
                     break;
 
                 case WordFieldItem field:
@@ -582,13 +584,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         foreach (var run in p.Runs)
         {
             var rPr = new RunProperties();
-            RunPropertyMapper.AppendRunFormatting(
-                rPr,
-                (run.Bold ?? p.Bold) is true,
-                (run.Italic ?? p.Italic) is true,
-                run.FontSize ?? p.FontSize,
-                string.IsNullOrEmpty(run.FontName) ? p.FontName : run.FontName,
-                run.Color ?? p.Color);
+            RunPropertyMapper.AppendRunFormatting(rPr, RunPropertyMapper.Resolve(run, p));
 
             var runElement = new Run();
             if (rPr.ChildElements.Count > 0) runElement.AppendChild(rPr);
@@ -599,10 +595,10 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         return paragraph;
     }
 
-    private static Run ToRun(string text, bool bold, bool italic, double? fontSize, string? fontName, WordColor? color = null)
+    private static Run ToRun(string text, RunFormatting formatting)
     {
         var props = new RunProperties();
-        RunPropertyMapper.AppendRunFormatting(props, bold, italic, fontSize, fontName, color);
+        RunPropertyMapper.AppendRunFormatting(props, formatting);
 
         var run = new Run();
         if (props.ChildElements.Count > 0)
@@ -904,8 +900,11 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             // Legacy single-text mode.
             var paragraph = new Paragraph();
             bool needsParaColor = cell.ShadeColor is not null && cell.Color is not null;
-            paragraph.AppendChild(ToRun(cell.Text, cell.Bold, italic: false, fontSize: null,
-                fontName: null, color: needsParaColor ? cell.Color : null));
+            paragraph.AppendChild(ToRun(cell.Text, new RunFormatting
+            {
+                Bold = cell.Bold,
+                Color = needsParaColor ? cell.Color : null,
+            }));
             tableCell.AppendChild(paragraph);
         }
 
@@ -969,14 +968,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         foreach (var run in p.Runs)
         {
             // Same rule as the body: the paragraph is the baseline, a run refines it.
-            var ooxmlRun = ToRun(
-                run.Text,
-                run.Bold ?? p.Bold,
-                run.Italic ?? p.Italic,
-                run.FontSize ?? p.FontSize,
-                string.IsNullOrEmpty(run.FontName) ? p.FontName : run.FontName,
-                run.Color ?? p.Color);
-            paragraph.AppendChild(ooxmlRun);
+            paragraph.AppendChild(ToRun(run.Text, RunPropertyMapper.Resolve(run, p)));
         }
 
         return paragraph;

@@ -31,17 +31,7 @@ public sealed class WordParagraph : WordElement
     {
         var p = new WordParagraph();
         foreach (var run in _runs)
-        {
-            p.AddRun(new WordRun(run.Text)
-            {
-                Bold = run.Bold,
-                Italic = run.Italic,
-                FontSize = run.FontSize,
-                FontName = run.FontName,
-                Color = run.Color,
-                HyperlinkUrl = run.HyperlinkUrl,
-            });
-        }
+            p.AddRun(run.CloneWithFormatting());
 
         p.Bold = Bold;
         p.Italic = Italic;
@@ -53,6 +43,11 @@ public sealed class WordParagraph : WordElement
         p.SpacingAfter = SpacingAfter;
         p.StyleName = StyleName;
         p.Color = Color;
+        p.Underline = Underline;
+        p.Strike = Strike;
+        p.VerticalText = VerticalText;
+        p.Highlight = Highlight;
+        p.CharacterSpacing = CharacterSpacing;
         target.Add(p);
     }
 
@@ -110,6 +105,27 @@ public sealed class WordParagraph : WordElement
 
     /// <summary>Text color for this paragraph (applied to all runs). null = default/black.</summary>
     public WordColor? Color { get; set; }
+
+    /// <summary>Whether the paragraph text is underlined. A run that said otherwise wins.</summary>
+    public bool Underline { get; set; }
+
+    /// <summary>Whether the paragraph text is struck through. A run that said otherwise wins.</summary>
+    public bool Strike { get; set; }
+
+    /// <summary>
+    /// Where the text sits relative to the line (sub/superscript).
+    /// <see langword="null"/> means the paragraph did not say.
+    /// </summary>
+    public WordVerticalTextAlignment? VerticalText { get; set; }
+
+    /// <summary>The highlight colour for this paragraph. <see langword="null"/> means no highlight.</summary>
+    public WordHighlight? Highlight { get; set; }
+
+    /// <summary>
+    /// Character spacing (letter tracking) in points for this paragraph.
+    /// <see langword="null"/> means the paragraph did not say.
+    /// </summary>
+    public double? CharacterSpacing { get; set; }
 
     private readonly List<WordRun> _runs = new();
 
@@ -190,7 +206,8 @@ public sealed class WordParagraph : WordElement
     internal void CollapseFlatFormatting()
     {
         var hasFlatFormatting =
-            Bold || Italic || FontSize.HasValue ||
+            Bold || Italic || Underline || Strike || FontSize.HasValue ||
+            VerticalText.HasValue || Highlight.HasValue || CharacterSpacing.HasValue ||
             !string.IsNullOrEmpty(FontName) || !string.IsNullOrEmpty(Text);
         if (!hasFlatFormatting)
             return;

@@ -5,14 +5,17 @@ namespace FluentDocx.Model;
 /// captures the current formatting state and starts a new run with that formatting.
 /// Formatting setters configure the state *before* the next Text() call.
 /// </summary>
+/// <remarks>
+/// <para>
+/// The pending state is a single <see cref="WordRun"/> rather than one field per
+/// property: adding a formatting property then adds one setter, not a field, a
+/// copy line and a reset line in three places that had to be kept in step by hand.
+/// </para>
+/// </remarks>
 public sealed class WordRunBuilder
 {
-    private bool? _bold;
-    private bool? _italic;
-    private double? _fontSize;
-    private string? _fontName;
-    private WordColor? _color;
-    private string? _hyperlinkUrl;
+    /// <summary>The formatting configured since the last <see cref="Text"/> call.</summary>
+    private WordRun _pending = new(string.Empty);
 
     internal List<WordRun> Runs { get; } = new();
 
@@ -21,73 +24,73 @@ public sealed class WordRunBuilder
     {
         if (text is null) text = string.Empty;
 
-        // Before committing this run, apply hyperlink from prior builder call.
-        var run = new WordRun(text)
-        {
-            Bold = _bold,
-            Italic = _italic,
-            FontSize = _fontSize,
-            FontName = _fontName,
-            Color = _color,
-            HyperlinkUrl = _hyperlinkUrl,
-        };
+        // The run takes the pending formatting as it stands, then the state resets —
+        // so each Text() call states what it needs and nothing more.
+        var run = new WordRun(text);
+        run.ApplyFormattingFrom(_pending);
         Runs.Add(run);
 
-        // Reset per-run state for the next Text() call.
-        _bold = null;
-        _italic = null;
-        _fontSize = null;
-        _fontName = null;
-        _color = null;
-        _hyperlinkUrl = null;
+        _pending = new WordRun(string.Empty);
         return this;
     }
 
-    public WordRunBuilder Bold()  { _bold = true;   return this; }
-    public WordRunBuilder Italic() { _italic = true; return this; }
+    public WordRunBuilder Bold()   { _pending.Bold = true;   return this; }
+    public WordRunBuilder Italic() { _pending.Italic = true; return this; }
 
     /// <summary>Sets the font size in points for the next <see cref="Text"/> call.</summary>
-    public WordRunBuilder FontSize(double pts) { _fontSize = pts; return this; }
+    public WordRunBuilder FontSize(double pts) { _pending.FontSize = pts; return this; }
 
     /// <summary>Sets the font family name for the next <see cref="Text"/> call.</summary>
-    public WordRunBuilder FontName(string name) { _fontName = name ?? string.Empty; return this; }
+    public WordRunBuilder FontName(string name) { _pending.FontName = name ?? string.Empty; return this; }
 
     /// <summary>Sets the foreground colour for the next <see cref="Text"/> call.</summary>
-    public WordRunBuilder Color(WordColor color) { _color = color; return this; }
+    public WordRunBuilder Color(WordColor color) { _pending.Color = color; return this; }
 
     /// <summary>Makes the next <see cref="Text"/> call a hyperlink to <paramref name="url"/>.</summary>
     public WordRunBuilder Hyperlink(string url)
     {
         ArgumentNullException.ThrowIfNull(url);
-        _hyperlinkUrl = url;
+        _pending.HyperlinkUrl = url;
         return this;
     }
+
+    /// <summary>Underlines the next <see cref="Text"/> call.</summary>
+    public WordRunBuilder Underline() { _pending.Underline = true; return this; }
+
+    /// <summary>Strikes through the next <see cref="Text"/> call.</summary>
+    public WordRunBuilder Strike() { _pending.Strike = true; return this; }
+
+    /// <summary>Sets the next <see cref="Text"/> call as subscript text.</summary>
+    public WordRunBuilder Subscript() { _pending.VerticalText = WordVerticalTextAlignment.Subscript; return this; }
+
+    /// <summary>Sets the next <see cref="Text"/> call as superscript text.</summary>
+    public WordRunBuilder Superscript() { _pending.VerticalText = WordVerticalTextAlignment.Superscript; return this; }
+
+    /// <summary>Highlights the next <see cref="Text"/> call with <paramref name="color"/>.</summary>
+    public WordRunBuilder Highlight(WordHighlight color) { _pending.Highlight = color; return this; }
+
+    /// <summary>
+    /// Sets the character spacing (letter tracking) in points for the next
+    /// <see cref="Text"/> call.
+    /// </summary>
+    public WordRunBuilder CharacterSpacing(double points) { _pending.CharacterSpacing = points; return this; }
 
     /// <summary>Built the runs into a new <see cref="WordParagraph"/> with the given configuration.</summary>
     internal WordParagraph BuildInto(WordParagraph target)
     {
         // Flush any pending formatting state (set after last Text()) into the last run with content.
-        if (Runs.Count > 0 && (_bold.HasValue || _italic.HasValue || _fontSize.HasValue || _fontName != null || _color != null || _hyperlinkUrl != null))
+        if (Runs.Count > 0 && _pending.HasFormatting)
         {
             // Find the last run with non-empty text to attach pending state.
             var lastContentRun = Runs.Where(r => !string.IsNullOrEmpty(r.Text)).LastOrDefault();
             if (lastContentRun is not null)
-            {
-                if (_bold.HasValue)   lastContentRun.Bold   = _bold;
-                if (_italic.HasValue) lastContentRun.Italic = _italic;
-                if (_fontSize.HasValue) lastContentRun.FontSize = _fontSize.Value;
-                if (_fontName != null) lastContentRun.FontName = _fontName;
-                if (_color != null)   lastContentRun.Color     = _color;
-                if (_hyperlinkUrl != null) lastContentRun.HyperlinkUrl = _hyperlinkUrl;
-            }
+                lastContentRun.ApplyFormattingFrom(_pending);
             else
             {
                 // No content run — add a trailing empty run with the pending state.
-                Runs.Add(new WordRun(string.Empty)
-                {
-                    Bold = _bold, Italic = _italic, FontSize = _fontSize,
-                    FontName = _fontName, Color = _color, HyperlinkUrl = _hyperlinkUrl,
-                });
+                var trailing = new WordRun(string.Empty);
+                trailing.ApplyFormattingFrom(_pending);
+                Runs.Add(trailing);
             }
         }
 

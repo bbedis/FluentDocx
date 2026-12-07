@@ -177,6 +177,30 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
 
     #region Paragraph Parsing
 
+    /// <summary>
+    /// Maps a <c>w:highlight</c> value back onto the model's enumeration, or
+    /// <see langword="null"/> when it is not one this library knows.
+    /// </summary>
+    private static WordHighlight? ParseHighlight(string value) => value switch
+    {
+        "black" => WordHighlight.Black,
+        "blue" => WordHighlight.Blue,
+        "cyan" => WordHighlight.Cyan,
+        "darkBlue" => WordHighlight.DarkBlue,
+        "darkCyan" => WordHighlight.DarkCyan,
+        "darkGreen" => WordHighlight.DarkGreen,
+        "darkMagenta" => WordHighlight.DarkMagenta,
+        "darkRed" => WordHighlight.DarkRed,
+        "darkYellow" => WordHighlight.DarkYellow,
+        "green" => WordHighlight.Green,
+        "lightGray" => WordHighlight.LightGray,
+        "magenta" => WordHighlight.Magenta,
+        "red" => WordHighlight.Red,
+        "white" => WordHighlight.White,
+        "yellow" => WordHighlight.Yellow,
+        _ => null,
+    };
+
     private static void ExtractListParagraph(WordDocument target, Paragraph paragraph, bool isNumbered = true)
     {
         var textBuilder = new System.Text.StringBuilder();
@@ -325,6 +349,11 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         var textBuilder = new System.Text.StringBuilder();
         var hasBold   = false;
         var hasItalic = false;
+        var hasUnderline = false;
+        var hasStrike = false;
+        WordVerticalTextAlignment? verticalText = null;
+        WordHighlight? highlight = null;
+        double? characterSpacing = null;
         double? fontSize = null;
         string? fontName = null;
         int? headingLevel = null;
@@ -338,6 +367,29 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
             {
                 if (rPr.Bold is Bold) hasBold = true;
                 if (rPr.Italic is Italic) hasItalic = true;
+
+                // w:u with val="none" is an explicit "not underlined", not an underline.
+                if (rPr.Underline is Underline underline &&
+                    underline.Val?.ToString() != "none")
+                    hasUnderline = true;
+
+                if (rPr.Strike is Strike) hasStrike = true;
+
+                if (rPr.VerticalTextAlignment?.Val?.ToString() is string align)
+                    verticalText = align switch
+                    {
+                        "subscript" => WordVerticalTextAlignment.Subscript,
+                        "superscript" => WordVerticalTextAlignment.Superscript,
+                        _ => verticalText,
+                    };
+
+                if (rPr.Highlight?.Val?.ToString() is string highlightName)
+                    highlight = ParseHighlight(highlightName) ?? highlight;
+
+                // rPr w:spacing is character spacing in twentieths of a point.
+                if (rPr.Spacing?.Val is { Value: int spacingTwips })
+                    characterSpacing = spacingTwips / 20.0;
+
                 if (rPr.FontSize is FontSize fontSizeElem &&
                     fontSizeElem.Val != null &&
                     int.TryParse(fontSizeElem.Val.ToString(), out var halfPoints))
@@ -389,6 +441,11 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         var wordParagraph = new WordParagraph(text);
         if (hasBold)   wordParagraph.Bold   = true;
         if (hasItalic) wordParagraph.Italic = true;
+        if (hasUnderline) wordParagraph.Underline = true;
+        if (hasStrike) wordParagraph.Strike = true;
+        wordParagraph.VerticalText = verticalText;
+        wordParagraph.Highlight = highlight;
+        wordParagraph.CharacterSpacing = characterSpacing;
         wordParagraph.FontSize = fontSize;
         wordParagraph.FontName = fontName;
         wordParagraph.HeadingLevel = headingLevel;
