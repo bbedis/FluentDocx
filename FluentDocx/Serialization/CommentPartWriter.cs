@@ -33,6 +33,9 @@ internal sealed class CommentPartWriter
         if (_part is null)
         {
             _part = main.AddNewPart<WordprocessingCommentsPart>();
+            // A deterministic relationship id, so the same document always names
+            // this part the same way (E.0 — deterministic serialisation).
+            main.ChangeIdOfPart(_part, "rIdComments");
             _part.Comments = new Comments();
         }
 

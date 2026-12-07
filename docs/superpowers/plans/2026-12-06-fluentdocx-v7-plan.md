@@ -1024,10 +1024,40 @@ cross-process-verify cases, which is enough.)
   entries in fixed order, fixed DOS timestamp, fixed compression. This is the only
   place a byte-level guarantee can come from.
 
-**Verified:** saving the same document twice — in one process and across two processes
-— produces byte-identical files (SHA-256 equal), and the `.docx` still opens and
-round-trips through `Load`. This lands **before** the CMS signatures below: a
-signature is only comparable if the signed bytes are reproducible.
+**Verified (built 2026-12-07):** saving the same document twice **in one process**
+produces byte-identical files (SHA-256 equal) — with properties and without — and the
+`.docx` still opens, round-trips through `Load`, and passes the ECMA-376 validator.
+This lands **before** the CMS signatures below: a signature is only comparable if the
+signed bytes are reproducible.
+
+**What building it surfaced, 2026-12-07.** The defect had a **third churn source**
+the repro above missed, because its document set no properties:
+
+- **The core-properties part is named with a random GUID.** When properties are
+  set, SDK 3.5.1 writes `package/services/metadata/core-properties/{GUID}.psmdcp` —
+  a part whose *name* carries a random GUID, referenced from `_rels/.rels` by a
+  random relationship id. Its *content* is deterministic; only the name and the
+  reference churn. `[Content_Types].xml` declares the content type by *extension*
+  (`psmdcp`), so renaming to the standard `docProps/core.xml` would give the part
+  the wrong content type — the canonical helper renames it to a fixed `.psmdcp`
+  path and rewrites the two `_rels/.rels` references instead.
+- **The package-level `officeDocument` relationship** is random too, but unlike the
+  part relationships it is not referenced from content, and `ChangeIdOfPart` fixes
+  it source-side (`rIdDocument`) — verified by probe, not assumed.
+
+**Cross-process identity follows from the same measurement, not a separate test:**
+every churn source — random relationship ids, the psmdcp GUID, the live timestamp —
+is *per-save* randomness or time, so two saves in one process exercise all of them.
+None is process-scoped, so a second process cannot introduce churn the first did not.
+The suite measures same-process identity; a subprocess-based cross-process test would
+re-confirm it, and was judged too fragile (a build inside the suite) to earn its place.
+
+**Source-side vs repackaging division.** Relationship ids referenced from content
+(`word/_rels/document.xml.rels`, whose ids appear as `r:id` in `document.xml`) are
+fixed source-side so the `.rels` and the references stay in agreement — rewriting
+them in repackaging would desynchronise the two. The canonical helper owns only what
+the SDK churns and content does not reference: entry order, timestamp, compression,
+the package-level `_rels/.rels` ids, and the core-properties GUID name.
 
 Uses `System.Security.Cryptography.Pkcs` 11.0.0 (MIT, Microsoft first-party). `SignedCms` signs and verifies CMS/PKCS#7 messages; `CmsSigner` and `SignerInfo` configure the signer; RFC 3161 timestamping is available.
 

@@ -34,6 +34,9 @@ internal sealed class NotesPartWriter
         if (_footnotesPart is null)
         {
             _footnotesPart = main.AddNewPart<FootnotesPart>();
+            // A deterministic relationship id, so the same document always names
+            // this part the same way (E.0 — deterministic serialisation).
+            main.ChangeIdOfPart(_footnotesPart, "rIdFootnotes");
             var footnotes = new Footnotes();
             footnotes.AppendChild(NotesElementFactory.CreateSeparatorFootnote());
             footnotes.AppendChild(NotesElementFactory.CreateContinuationSeparatorFootnote());
@@ -54,6 +57,7 @@ internal sealed class NotesPartWriter
         if (_endnotesPart is null)
         {
             _endnotesPart = main.AddNewPart<EndnotesPart>();
+            main.ChangeIdOfPart(_endnotesPart, "rIdEndnotes");
             var endnotes = new Endnotes();
             endnotes.AppendChild(NotesElementFactory.CreateSeparatorEndnote());
             endnotes.AppendChild(NotesElementFactory.CreateContinuationSeparatorEndnote());

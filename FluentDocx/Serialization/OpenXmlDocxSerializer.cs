@@ -20,9 +20,17 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         ArgumentNullException.ThrowIfNull(target);
         var model = doc.Model;
 
-        // WordprocessingDocument.Create owns the target stream; disposing flushes it.
-        using var wordDoc = WordprocessingDocument.Create(target, WordprocessingDocumentType.Document);
+        // The SDK builds the package into an intermediate stream; the canonical
+        // repackaging (E.0) then writes the deterministic bytes to target. The
+        // caller owns target — it is written and flushed here, never disposed.
+        using var package = new MemoryStream();
+        using var wordDoc = WordprocessingDocument.Create(package, WordprocessingDocumentType.Document);
         var mainDocument = wordDoc.AddMainDocumentPart();
+
+        // A deterministic id for the package-level officeDocument relationship
+        // (E.0). Its id is not referenced from content, so naming it is safe;
+        // the SDK would otherwise generate a random one per save.
+        ((OpenXmlPartContainer)wordDoc).ChangeIdOfPart(mainDocument, "rIdDocument");
 
         // A freshly created MainDocumentPart has no Document and no Body. Assign both back
         // to the part (not to a local) so the content we build is the content that gets saved.
@@ -58,6 +66,9 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
                 .ToHashSet();
 
             stylesPart = mainDocument.AddNewPart<StyleDefinitionsPart>();
+            // A deterministic relationship id (E.0), so the same document always
+            // names this part the same way.
+            mainDocument.ChangeIdOfPart(stylesPart, "rIdStyles");
             var stylesDoc = new DocumentFormat.OpenXml.Wordprocessing.Styles();
             foreach (var style in model.Styles)
             {
@@ -204,6 +215,15 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         }
 
         wordDoc.Save();
+
+        // Save() has flushed the package into `package`. Repackage it into
+        // canonical bytes on target: fixed entry order, fixed timestamps, fixed
+        // compression, and the core-properties part normalised (E.0). The two
+        // together are the only place a byte-level guarantee can come from — the
+        // SDK owns the zip writer and exposes no timestamp or id control.
+        package.Seek(0, System.IO.SeekOrigin.Begin);
+        CanonicalPackage.Repackage(package, target);
+        target.Flush();
     }
 
     /// <summary>
@@ -228,6 +248,10 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         // Same, for tracked changes awaiting a decision.
         private int _revisionIdCounter;
+
+        // Monotonic counter for hyperlink relationship ids, so the same document
+        // always names its links the same way (E.0 — deterministic serialisation).
+        private int _hyperlinkIdCounter;
 
         // Notes (footnotes/endnotes) need their own package parts and id space, so
         // that lifecycle is delegated rather than inlined here.
@@ -275,7 +299,11 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         }
 
         public void Visit(WordHyperlink hl, IRenderTarget? _)
-            => _body.AppendChild(BuildHyperlinkElement(_main, hl));
+        {
+            var relationshipId = "rIdHyperlink"
+                + _hyperlinkIdCounter++.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            _body.AppendChild(BuildHyperlinkElement(_main, hl, relationshipId));
+        }
 
         public void Visit(WordListItem listItem, IRenderTarget? _)
         {
@@ -427,6 +455,9 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
     private static HeaderPart BuildHeaderPart(MainDocumentPart main, WordPageContent content)
     {
         var part = main.AddNewPart<HeaderPart>();
+        // A deterministic relationship id (E.0), so the same document always
+        // names this part the same way.
+        main.ChangeIdOfPart(part, "rIdHeader");
         var header = part.Header ??= new Header();
         header.AppendChild(ToPageContentParagraph(content));
         return part;
@@ -435,6 +466,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
     private static FooterPart BuildFooterPart(MainDocumentPart main, WordPageContent content)
     {
         var part = main.AddNewPart<FooterPart>();
+        main.ChangeIdOfPart(part, "rIdFooter");
         var footer = part.Footer ??= new Footer();
         footer.AppendChild(ToPageContentParagraph(content));
         return part;
@@ -1280,7 +1312,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         return new Paragraph(xml);
     }
 
-    private static Paragraph BuildHyperlinkElement(MainDocumentPart mainDoc, WordHyperlink hl)
+    private static Paragraph BuildHyperlinkElement(MainDocumentPart mainDoc, WordHyperlink hl, string relationshipId)
     {
         var relUri = new System.Uri(hl.Url);
 
@@ -1288,8 +1320,10 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         // is what r:id must name. Interpolating the object wrote its type name
         // ("DocumentFormat.OpenXml.Packaging.ExternalRelationship") as the id,
         // so every hyperlink referenced a relationship that did not exist and
-        // the link was lost on both save and load.
-        var relId = mainDoc.AddExternalRelationship("http://www.w3.org/1999/xlink", relUri).Id;
+        // the link was lost on both save and load. The id passed in is
+        // deterministic (E.0), derived from the link's position in the document.
+        var relId = mainDoc.AddExternalRelationship(
+            "http://www.w3.org/1999/xlink", relUri, relationshipId).Id;
 
         var xml = $@"<w:p xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main"">
   <w:hyperlink r:id=""{relId}"" xmlns:r=""http://schemas.openxmlformats.org/officeDocument/2006/relationships"">
@@ -1318,6 +1352,9 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
     private static string? BuildNumberingPart(MainDocumentPart main, bool hasBullets, bool hasNumbers)
     {
         var numberingPart = main.AddNewPart<NumberingDefinitionsPart>();
+        // A deterministic relationship id (E.0), so the same document always
+        // names this part the same way.
+        main.ChangeIdOfPart(numberingPart, "rIdNumbering");
         
         // Bullet abstractNum with bullet style
         var xml = @"<?xml version=""1.0"" encoding=""utf-8""?>
