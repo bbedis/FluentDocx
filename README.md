@@ -385,7 +385,34 @@ document.SaveAs("second.docx");   // SHA-256(first.docx) == SHA-256(second.docx)
 ```
 
 This is the prerequisite for digital signatures: a signature is only comparable if
-the signed bytes are reproducible. The signatures themselves are not built yet.
+the signed bytes are reproducible — and with deterministic output, it is.
+
+### Digital Signatures
+
+A detached CMS/PKCS#7 signature (SHA-256) over the package bytes, via
+`System.Security.Cryptography.Pkcs` (v7 §E). The signature covers the document as
+saved, so it lives beside the `.docx`, not inside it; an embedded signature would
+have to cover the package that contains it, which only partial (XAdES-style)
+signatures solve — out of scope by decision.
+
+```csharp
+using System.Security.Cryptography.X509Certificates;
+using FluentDocx.Operations;
+
+using var cert = X509Certificate2Loader.Load("signer.pfx", "password");
+
+document.SaveAs("contract.docx");
+
+var signature = DocumentSignature.SignFile("contract.docx", cert);
+File.WriteAllBytes("contract.docx.cms", signature);
+
+DocumentSignature.VerifyFile("contract.docx", "contract.docx.cms");   // true
+```
+
+Verification checks that the content and the signature agree; whether the signer's
+certificate is *trusted* is the caller's decision. Because saving is deterministic,
+a signature made over one save verifies against any other save of the same logical
+document — in this process or another.
 
 ## Engine configuration
 
@@ -468,7 +495,7 @@ Aspose.Words.
 - **v7 D–D2**: Template engine (loops, conditionals, schema), CV template fidelity (complete).
 - **v7 D3–D4**: python-docx formatting parity — run decorations, underline styles, paragraph formatting, table geometry, core properties (complete).
 - **v7 E.0**: Deterministic serialisation — the prerequisite for signatures (complete).
-- **v7 E**: CMS/PKCS#7 signatures via `System.Security.Cryptography.Pkcs` (next).
+- **v7 E**: CMS/PKCS#7 signatures via `System.Security.Cryptography.Pkcs` (complete).
 - **v7 F–H**: Conversion (HTML/Markdown, PDF→DOCX), PDF & image work (last), quality (pending).
 
 ### Known limitations
@@ -481,7 +508,7 @@ Aspose.Words.
 - The v7 §D3/§D4 formatting is **`.docx`-only for now**; the `.pdf` equivalents are scheduled last (v7 §G). Character spacing and tab stops have no QuestPDF equivalent and stay `.docx`-only by decision.
 - Run-level `WordRunBuilder.Hyperlink(...)` is **not yet serialized** — a decorated run is written as plain text. Body-level `AddHyperlink` works and round-trips (v7 §D4.5).
 - The hyperlink relationship type is `http://www.w3.org/1999/xlink`, not the OPC hyperlink type; the round-trip is unaffected, but whether Word renders the link as clickable is a fidelity question still open (v7 §D4.5).
-- Signatures are not built yet; the deterministic-output prerequisite (§E.0) has landed.
+- Signatures are **detached** CMS/PKCS#7 messages over the package bytes (§E); OOXML-embedded (XAdES-style) signatures are out of scope.
 
 ## Develop
 

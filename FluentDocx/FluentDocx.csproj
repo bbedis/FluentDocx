@@ -13,6 +13,10 @@
     <Description>A fluent, Office-free .NET library to create Word .docx files and export PDF, from an in-memory document model.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+    <!-- System.Security.Cryptography.Pkcs 11.0.0 (v7 Phase E) does not list net9.0 as
+         tested; the Pkcs types it wraps ship in-box on every TFM we target, so the
+         warning is noise. See CLAUDE.md's dependency table. -->
+    <SuppressTfmSupportBuildWarnings>true</SuppressTfmSupportBuildWarnings>
   </PropertyGroup>
 
   <ItemGroup>
@@ -20,6 +24,8 @@
          DocumentFormat.OpenXml (MIT) and QuestPDF (community license, free under $1M annual revenue). -->
     <PackageReference Include="DocumentFormat.OpenXml" Version="3.5.1" />
     <PackageReference Include="QuestPDF" Version="2026.9.2" />
+    <!-- v7 Phase E: CMS/PKCS#7 digital signatures (MIT, Microsoft first-party). -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="11.0.0" />
   </ItemGroup>
 
   <ItemGroup>

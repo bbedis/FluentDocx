@@ -1065,6 +1065,8 @@ Uses `System.Security.Cryptography.Pkcs` 11.0.0 (MIT, Microsoft first-party). `S
 
 **Verified:** a signed document verifies; a tampered document fails verification; unit tests cover both paths.
 
+**Verified (built 2026-12-07).** `FluentDocx.Operations.DocumentSignature` signs and verifies a detached CMS/PKCS#7 message (SHA-256, `SignedCms`/`CmsSigner`, `System.Security.Cryptography.Pkcs` 11.0.0) over the package bytes: `Sign`/`Verify` on bytes, `SignFile`/`VerifyFile` on paths. Eight tests in `SignatureTests` cover both acceptance paths plus the E.0 payoff — a signature made over one save verifies against a *fresh* save of the same document, and signing the same content twice yields identical signature bytes (PKCS#1 v1.5 is deterministic; no time attribute is added). Verification reports agreement between content and signature only; certificate trust is the caller's decision. Samples drives the public surface from outside with no IVT: "Signed verifies: True, tamper detected: True."
+
 ---
 
 ## Phase F — Conversion without new dependencies
