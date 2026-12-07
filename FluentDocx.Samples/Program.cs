@@ -636,6 +636,25 @@ Console.WriteLine(
     $"tamper detected: {!DocumentSignature.Verify(Tamper(freshBytes), signature)}.");
 
 // ---------------------------------------------------------------------------
+//  26. Conversion — HTML and Markdown from the same document (v7 Phase F)
+// ---------------------------------------------------------------------------
+var convertible = WordDocument.Create();
+convertible.Properties(p => { p.Title = "Converted"; p.Author = "Samples"; });
+convertible.AddHeading("Converted", 1);
+convertible.AddParagraph(r => { r.Bold().Text("bold"); r.Text(" and plain"); });
+convertible.AddTable(t => t.AddRow("a", "b"));
+convertible.AddBullet("bullet");
+convertible.AddNumber("one");
+convertible.AddHyperlink("a link", "https://example.com");
+
+doc.AddHeading("Conversion (v7 Phase F)", 2);
+var html = convertible.ToHtml();
+var markdown = convertible.ToMarkdown();
+File.WriteAllText(Out("converted.html"), html);
+File.WriteAllText(Out("converted.md"), markdown);
+Console.WriteLine($"Conversion: HTML {html.Length} chars, Markdown {markdown.Length} chars — written to disk.");
+
+// ---------------------------------------------------------------------------
 //  Done. `using` disposes every document above.
 // ---------------------------------------------------------------------------
 bare.Dispose();

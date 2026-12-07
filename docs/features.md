@@ -63,8 +63,9 @@ Two things FluentDocx is *not*:
 | **Save** | `Save()`, `SaveAs(path)`, `SavePdf(path)` and async variants, routed by extension |
 | **Output** | `.docx` and `.pdf` |
 | **Determinism** | two saves of one document are byte-identical (SHA-256) — relationship ids, entry order, timestamps and the core-properties part are canonical (v7 §E.0) |
+| **Conversion** | `ToHtml()` — standalone HTML5; `ToMarkdown()` — CommonMark/GFM (v7 §F). Semantic where the format allows, inline markers where it does not |
 
-**Test state:** 874 tests pass (828 core + 46 CvStudio), 0 failures. Line coverage 99.55% (`FluentDocx`) — measured 2026-12-07 after v7 §E. Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2 + `System.Security.Cryptography.Pkcs` 11.0.0, nothing else. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
+**Test state:** 888 tests pass (842 core + 46 CvStudio), 0 failures. Line coverage 97.67% (`FluentDocx`) — measured 2026-12-08 after v7 §F. Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2 + `System.Security.Cryptography.Pkcs` 11.0.0, nothing else. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
 
 **python-docx formatting parity (v7 §D3/§D4) and deterministic output (§E.0) landed.** D3 closed the run-, paragraph- and table-level formatting gaps the python-docx comparison measured; D4 closed the tail (underline *styles*, the fourteen run decorations, right indent, page-break-before, the line-spacing rule, cell width, table alignment, autofit, tab leaders, core properties) and fixed the loader hyperlink defect D3's comparison surfaced. E.0 — the prerequisite for signatures — makes two saves of one document byte-identical by SHA-256; building it surfaced a third churn source the original repro missed (the core-properties part is named with a random GUID), recorded in the v7 plan. The measured comparison is `docs/features-gap-python-docx.md`.
 
@@ -188,7 +189,7 @@ Ordered by what the library is *for*. Full detail in `docs/superpowers/plans/`.
 3. **DOM completion** — ✅ mostly done (§C.1): table of contents and content controls landed; legacy form fields were declined — see the note under §3.1.
 4. **Document operations** — ✅ mostly done. Split, compare and tracked changes are built; merge moved into `Operations/`. Redaction's strategies stay in `Serialization/` — see the note under §3.1.
 5. **CV template fidelity** — ✅ built (§D2), inserted before signatures at the product owner's request. Per-side borders and a rule primitive (§D2.1), the CvStudio layout for the supplied "Benjamin Leroy" template (§D2.2) and the layout for the supplied "Alexandre Richard" template (§D2.5) are all done — CvStudio produces both. Bundling a font (§D2.3) is **deferred to §G.4** of the v7 plan — it is PDF work, and nothing is bundled yet, so there is no unbundled-font rule to enforce. Absolute positioning is recorded as declined (§D2.4): the second supplied template is one anchored group holding 120 shapes, 80 text boxes and 40 vector paths, which this engine cannot express. What §D2.5 offers instead is the same design in flow, not the same file.
-6. **Conversion** — DOCX → HTML, DOCX → Markdown (no new dependency), then PDF → DOCX via `PdfPig`.
+6. **Conversion** — ◑ partial. DOCX → HTML and DOCX → Markdown are built (§F): `WordDocument.ToHtml()` / `ToMarkdown()`, no new dependency, 14 tests. PDF → DOCX via `PdfPig` remains (§G.1).
 7. **Signatures** — ✅ built (§E). `DocumentSignature.Sign`/`Verify` produce and check a detached CMS/PKCS#7 message (SHA-256) over the package bytes, via `System.Security.Cryptography.Pkcs` 11.0.0. Because §E.0 makes two saves byte-identical, a signature made over one save verifies against any other save of the same logical document. XAdES / OOXML-strict remains out of scope.
 8. **DOCX → image** — last. Via `SkiaSharp`.
 9. **Quality** — integration tests, benchmarks.
