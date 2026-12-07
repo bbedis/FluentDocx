@@ -557,20 +557,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         if (styleId is not null)
             pPr.AppendChild(new ParagraphStyleId { Val = styleId });
 
-        // Spacing → w:spacing (before/after in twips = points × 20). Appended before the
-        // alignment because CT_PPr is a sequence and w:spacing precedes w:jc in it.
-        if (p.SpacingBefore is double spacingBefore || p.SpacingAfter is double spacingAfter)
-        {
-            var spacing = new SpacingBetweenLines();
-            if (p.SpacingBefore is double before) spacing.Before = ((int)Math.Round(before * 20)).ToString();
-            if (p.SpacingAfter is double after)   spacing.After  = ((int)Math.Round(after  * 20)).ToString();
-            pPr.AppendChild(spacing);
-        }
-
-        // Alignment → w:jc.
-        if (p.Alignment is WordAlignment alignment && alignment != WordAlignment.Left)
-            pPr.AppendChild(new Justification { Val = ToJustification(alignment) });
-
+        AppendParagraphProperties(pPr, p);
         paragraph.AppendChild(pPr);
 
         // Walk runs — at least one always exists (degenerate single-run).
@@ -588,11 +575,121 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
             var runElement = new Run();
             if (rPr.ChildElements.Count > 0) runElement.AppendChild(rPr);
-            runElement.AppendChild(new Text(run.Text ?? string.Empty) { Space = SpaceProcessingModeValues.Preserve });
+            AppendRunText(runElement, run.Text ?? string.Empty);
             paragraph.AppendChild(runElement);
         }
 
         return paragraph;
+    }
+
+    /// <summary>Points to the twips string OOXML's length attributes carry.</summary>
+    private static string Twips(double points) => ((int)Math.Round(points * 20)).ToString();
+
+    /// <summary>
+    /// Appends the paragraph's layout properties to <paramref name="pPr"/> in the
+    /// order <c>CT_PPr</c> requires: <c>w:keepNext</c>, <c>w:keepLines</c>,
+    /// <c>w:widowControl</c>, <c>w:tabs</c>, <c>w:spacing</c>, <c>w:ind</c>,
+    /// <c>w:jc</c>.
+    /// </summary>
+    /// <remarks>
+    /// One place owns the sequence, and both the body's and a cell's paragraph
+    /// path go through it — a property added here reaches both outputs without
+    /// either call site knowing, and the order cannot drift between them.
+    /// </remarks>
+    private static void AppendParagraphProperties(ParagraphProperties pPr, WordParagraph p)
+    {
+        if (p.KeepWithNext)
+            pPr.AppendChild(new KeepNext());
+
+        if (p.KeepLines)
+            pPr.AppendChild(new KeepLines());
+
+        if (p.WidowControl)
+            pPr.AppendChild(new WidowControl());
+
+        if (p.TabStops.Count > 0)
+        {
+            var tabs = new Tabs();
+            foreach (var stop in p.TabStops)
+            {
+                tabs.AppendChild(new TabStop
+                {
+                    Val = ToTabStopValue(stop.Alignment),
+                    Position = (int)Math.Round(stop.Position * 20),
+                });
+            }
+
+            pPr.AppendChild(tabs);
+        }
+
+        // Spacing → w:spacing (before/after in twips; line in 240ths of a line
+        // when the rule is auto). One element carries all three — CT_PPr allows one.
+        if (p.SpacingBefore is double || p.SpacingAfter is double || p.LineSpacing is double)
+        {
+            var spacing = new SpacingBetweenLines();
+            if (p.SpacingBefore is double before) spacing.Before = Twips(before);
+            if (p.SpacingAfter is double after)   spacing.After  = Twips(after);
+            if (p.LineSpacing is double multiple)
+            {
+                spacing.Line = ((int)Math.Round(multiple * 240)).ToString();
+                spacing.LineRule = LineSpacingRuleValues.Auto;
+            }
+
+            pPr.AppendChild(spacing);
+        }
+
+        if (BuildIndentation(p.LeftIndent, p.FirstLineIndent, p.HangingIndent) is { } indentation)
+            pPr.AppendChild(indentation);
+
+        // Alignment → w:jc.
+        if (p.Alignment is WordAlignment alignment && alignment != WordAlignment.Left)
+            pPr.AppendChild(new Justification { Val = ToJustification(alignment) });
+    }
+
+    /// <summary>
+    /// Builds <c>w:ind</c> from the model's indentation in points, or
+    /// <see langword="null"/> when the paragraph states none. A first-line and a
+    /// hanging indent are counterparts — the model clears one when the other is
+    /// set, so at most one is ever emitted.
+    /// </summary>
+    private static Indentation? BuildIndentation(double? left, double? firstLine, double? hanging)
+    {
+        if (left is null && firstLine is null && hanging is null)
+            return null;
+
+        var indentation = new Indentation();
+        if (left is double l)          indentation.Left     = Twips(l);
+        if (firstLine is double first) indentation.FirstLine = Twips(first);
+        else if (hanging is double h)  indentation.Hanging   = Twips(h);
+        return indentation;
+    }
+
+    /// <summary>Maps the model's tab alignment onto <c>w:tab</c>'s enumeration.</summary>
+    private static TabStopValues ToTabStopValue(WordTabAlignment alignment) => alignment switch
+    {
+        WordTabAlignment.Left => TabStopValues.Left,
+        WordTabAlignment.Center => TabStopValues.Center,
+        WordTabAlignment.Right => TabStopValues.Right,
+        WordTabAlignment.Decimal => TabStopValues.Decimal,
+        WordTabAlignment.Bar => TabStopValues.Bar,
+        _ => TabStopValues.Left,
+    };
+
+    /// <summary>
+    /// Appends a run's text, splitting on <c>'\t'</c>: each tab becomes a
+    /// <c>w:tab</c> between the text segments, which is what advances to the
+    /// next tab stop.
+    /// </summary>
+    private static void AppendRunText(OpenXmlCompositeElement run, string text)
+    {
+        var segments = (text ?? string.Empty).Split('\t');
+        for (var i = 0; i < segments.Length; i++)
+        {
+            if (i > 0)
+                run.AppendChild(new TabChar());
+
+            run.AppendChild(new Text(segments[i]) { Space = SpaceProcessingModeValues.Preserve });
+        }
     }
 
     private static Run ToRun(string text, RunFormatting formatting)
@@ -606,7 +703,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             run.AppendChild(props);
         }
 
-        run.AppendChild(new Text(text ?? string.Empty) { Space = SpaceProcessingModeValues.Preserve });
+        AppendRunText(run, text);
         return run;
     }
 
@@ -934,32 +1031,17 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
     /// </summary>
     /// <remarks>
     /// <para>
-    /// A paragraph in a cell carries the same formatting as one in the body. It used to
-    /// drop <see cref="WordParagraph.Alignment"/> entirely, so a right-aligned date put in
-    /// a cell arrived left-aligned, and it measured spacing in hundredths of a line rather
-    /// than in twips — a different unit from the body's, for the same property.
-    /// </para>
-    /// <para>
-    /// <c>CT_PPr</c> is a sequence and <c>w:spacing</c> precedes <c>w:jc</c>, so both go
-    /// into one <c>w:pPr</c> in that order rather than one being prepended after the other.
+    /// A paragraph in a cell carries the same formatting as one in the body — the
+    /// same <see cref="AppendParagraphProperties"/> builds it, so a property added
+    /// to the model reaches a cell without this path knowing. It used to drop
+    /// <see cref="WordParagraph.Alignment"/> entirely, so a right-aligned date put
+    /// in a cell arrived left-aligned.
     /// </para>
     /// </remarks>
     private static Paragraph ToCellParagraph(WordParagraph p)
     {
         var properties = new DocumentFormat.OpenXml.Wordprocessing.ParagraphProperties();
-
-        if (p.SpacingBefore.HasValue || p.SpacingAfter.HasValue)
-        {
-            var spacing = new DocumentFormat.OpenXml.Wordprocessing.SpacingBetweenLines();
-            if (p.SpacingBefore.HasValue)
-                spacing.Before = ((int)Math.Round(p.SpacingBefore.Value * 20)).ToString();
-            if (p.SpacingAfter.HasValue)
-                spacing.After = ((int)Math.Round(p.SpacingAfter.Value * 20)).ToString();
-            properties.AppendChild(spacing);
-        }
-
-        if (p.Alignment is WordAlignment alignment && alignment != WordAlignment.Left)
-            properties.AppendChild(new Justification { Val = ToJustification(alignment) });
+        AppendParagraphProperties(properties, p);
 
         var paragraph = new Paragraph();
         if (properties.ChildElements.Count > 0)
@@ -1038,7 +1120,12 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
     private static Paragraph BuildListItemParagraph(bool isNumbered, string text)
     {
         var pPr = new DocumentFormat.OpenXml.Wordprocessing.ParagraphProperties();
-        pPr.AppendChild(new Indentation { Left = "720", FirstLine = "720" });
+
+        // The list's fixed indent, expressed in the model's unit (points) and
+        // built by the same helper the paragraph path uses — 720 twips is 36
+        // points, and the conversion lives in one place.
+        if (BuildIndentation(36, 36, null) is { } indentation)
+            pPr.AppendChild(indentation);
 
         var para = new Paragraph();
         para.PrependChild(pPr);

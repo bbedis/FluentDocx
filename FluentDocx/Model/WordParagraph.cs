@@ -48,6 +48,15 @@ public sealed class WordParagraph : WordElement
         p.VerticalText = VerticalText;
         p.Highlight = Highlight;
         p.CharacterSpacing = CharacterSpacing;
+        p.LineSpacing = LineSpacing;
+        p.LeftIndent = LeftIndent;
+        p.FirstLineIndent = FirstLineIndent;
+        p.HangingIndent = HangingIndent;
+        foreach (var stop in TabStops)
+            p.TabStops.Add(new WordTabStop(stop.Position, stop.Alignment));
+        p.KeepWithNext = KeepWithNext;
+        p.KeepLines = KeepLines;
+        p.WidowControl = WidowControl;
         target.Add(p);
     }
 
@@ -126,6 +135,89 @@ public sealed class WordParagraph : WordElement
     /// <see langword="null"/> means the paragraph did not say.
     /// </summary>
     public double? CharacterSpacing { get; set; }
+
+    /// <summary>
+    /// Line spacing as a multiple of single spacing — <c>1.5</c> is one and a
+    /// half. Emitted as <c>w:spacing w:line</c> with <c>lineRule="auto"</c>, the
+    /// way python-docx's float overload works. <see langword="null"/> means the
+    /// paragraph did not say.
+    /// </summary>
+    public double? LineSpacing { get; set; }
+
+    /// <summary>
+    /// The space left before the paragraph text, in points. Emitted as
+    /// <c>w:ind w:left</c>. <see langword="null"/> means no indent.
+    /// </summary>
+    public double? LeftIndent
+    {
+        get => _leftIndent;
+        set => _leftIndent = value;
+    }
+
+    private double? _leftIndent;
+
+    /// <summary>
+    /// How far the paragraph's first line is indented past
+    /// <see cref="LeftIndent"/>, in points. A first-line indent and a hanging
+    /// indent are counterparts: setting one clears the other, because OOXML's
+    /// <c>w:ind</c> carries one or the other, never both.
+    /// </summary>
+    public double? FirstLineIndent
+    {
+        get => _firstLineIndent;
+        set
+        {
+            _firstLineIndent = value;
+            if (value.HasValue) _hangingIndent = null;
+        }
+    }
+
+    private double? _firstLineIndent;
+
+    /// <summary>
+    /// How far the paragraph's first line hangs back past
+    /// <see cref="LeftIndent"/>, in points — a bullet's hanging indent. Setting
+    /// it clears <see cref="FirstLineIndent"/>, the two being counterparts.
+    /// </summary>
+    public double? HangingIndent
+    {
+        get => _hangingIndent;
+        set
+        {
+            _hangingIndent = value;
+            if (value.HasValue) _firstLineIndent = null;
+        }
+    }
+
+    private double? _hangingIndent;
+
+    /// <summary>
+    /// The paragraph's tab stops, in order. A literal <c>'\t'</c> in run text
+    /// advances to the next stop; a stop's position is in points.
+    /// </summary>
+    public IList<WordTabStop> TabStops => _tabStops;
+
+    private readonly List<WordTabStop> _tabStops = new();
+
+    /// <summary>
+    /// Whether the paragraph stays on the same page as the next one
+    /// (<c>w:keepNext</c>). Default <see langword="false"/> — Word's own default.
+    /// </summary>
+    public bool KeepWithNext { get; set; }
+
+    /// <summary>
+    /// Whether the paragraph's lines stay together on one page
+    /// (<c>w:keepLines</c>). Default <see langword="false"/>.
+    /// </summary>
+    public bool KeepLines { get; set; }
+
+    /// <summary>
+    /// Whether Word may orphan a line of this paragraph at a page boundary
+    /// (<c>w:widowControl</c>). Word's default is on; setting this
+    /// <see langword="true"/> states it explicitly, and leaving it
+    /// <see langword="false"/> emits nothing — the reader's default answers.
+    /// </summary>
+    public bool WidowControl { get; set; }
 
     private readonly List<WordRun> _runs = new();
 

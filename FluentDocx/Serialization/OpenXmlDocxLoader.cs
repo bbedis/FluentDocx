@@ -178,6 +178,32 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
     #region Paragraph Parsing
 
     /// <summary>
+    /// Reads a twips value carried as a string attribute, or reports that it is
+    /// absent or unparseable — the load is best-effort per element, so an odd
+    /// attribute must not take the content with it.
+    /// </summary>
+    private static bool TryTwips(StringValue? value, out int twips)
+    {
+        twips = 0;
+        return value?.Value != null &&
+               int.TryParse(value.Value.ToString(), out twips);
+    }
+
+    /// <summary>
+    /// Maps a <c>w:tab</c> value back onto the model's enumeration, defaulting
+    /// to <see cref="WordTabAlignment.Left"/> for a stop this library does not
+    /// know — a stop whose alignment is unreadable is still a stop.
+    /// </summary>
+    private static WordTabAlignment ParseTabAlignment(string? value) => value switch
+    {
+        "center" => WordTabAlignment.Center,
+        "right" => WordTabAlignment.Right,
+        "decimal" => WordTabAlignment.Decimal,
+        "bar" => WordTabAlignment.Bar,
+        _ => WordTabAlignment.Left,
+    };
+
+    /// <summary>
     /// Maps a <c>w:highlight</c> value back onto the model's enumeration, or
     /// <see langword="null"/> when it is not one this library knows.
     /// </summary>
@@ -360,6 +386,14 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         WordAlignment? alignment = null;
         double? spacingBefore = null;
         double? spacingAfter = null;
+        double? lineSpacing = null;
+        double? leftIndent = null;
+        double? firstLineIndent = null;
+        double? hangingIndent = null;
+        var tabStops = new List<WordTabStop>();
+        var keepWithNext = false;
+        var keepLines = false;
+        var widowControl = false;
 
         foreach (Run run in paragraph.Elements<Run>())
         {
@@ -398,9 +432,15 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
                     fontName = runFonts.Ascii.ToString();
             }
 
-            foreach (Text textElement in run.Elements<Text>())
-                if (!string.IsNullOrEmpty(textElement.Text))
+            // Read the run's children in document order: a w:tab is a literal
+            // tab in the text, so a re-save reproduces the same paragraph.
+            foreach (OpenXmlElement child in run.Elements())
+            {
+                if (child is Text textElement && !string.IsNullOrEmpty(textElement.Text))
                     textBuilder.Append(textElement.Text);
+                else if (child is TabChar)
+                    textBuilder.Append('\t');
+            }
         }
 
         var text = textBuilder.ToString();
@@ -435,7 +475,32 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
                 if (spacing.After is StringValue after && after.Value != null &&
                     int.TryParse(after.Value.ToString(), out var afterTwips))
                     spacingAfter = afterTwips / 20.0;
+
+                // The line value is a multiple of single spacing only under the
+                // auto rule — under exact/atLeast it is a height, a different answer.
+                if (spacing.Line is StringValue line && line.Value != null &&
+                    (spacing.LineRule?.ToString() is null or "auto") &&
+                    int.TryParse(line.Value.ToString(), out var lineValue))
+                    lineSpacing = lineValue / 240.0;
             }
+
+            if (pPr.Indentation is Indentation indentation)
+            {
+                if (TryTwips(indentation.Left, out var left))      leftIndent = left / 20.0;
+                if (TryTwips(indentation.FirstLine, out var first)) firstLineIndent = first / 20.0;
+                else if (TryTwips(indentation.Hanging, out var hanging)) hangingIndent = hanging / 20.0;
+            }
+
+            if (pPr.Tabs is Tabs tabs)
+                foreach (TabStop stop in tabs.Elements<TabStop>())
+                    // w:tab's position is an integer twips value, unlike the
+                    // string-carried lengths on w:ind.
+                    if (stop.Position?.Value is int position)
+                        tabStops.Add(new WordTabStop(position / 20.0, ParseTabAlignment(stop.Val?.ToString())));
+
+            if (pPr.KeepNext is not null)  keepWithNext = true;
+            if (pPr.KeepLines is not null) keepLines = true;
+            if (pPr.WidowControl is not null) widowControl = true;
         }
 
         var wordParagraph = new WordParagraph(text);
@@ -452,6 +517,15 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         wordParagraph.Alignment = alignment;
         wordParagraph.SpacingBefore = spacingBefore;
         wordParagraph.SpacingAfter = spacingAfter;
+        wordParagraph.LineSpacing = lineSpacing;
+        wordParagraph.LeftIndent = leftIndent;
+        wordParagraph.FirstLineIndent = firstLineIndent;
+        wordParagraph.HangingIndent = hangingIndent;
+        foreach (var stop in tabStops)
+            wordParagraph.TabStops.Add(stop);
+        wordParagraph.KeepWithNext = keepWithNext;
+        wordParagraph.KeepLines = keepLines;
+        wordParagraph.WidowControl = widowControl;
 
         target.AddElement(wordParagraph);
         ExtractNoteReferences(target, paragraph, notes);
