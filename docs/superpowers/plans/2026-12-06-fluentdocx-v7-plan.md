@@ -805,6 +805,134 @@ grid the ECMA-376 validator accepts.
 
 ---
 
+## Phase D4 — python-docx formatting tail
+
+*Inserted 2026-12-07, after D3, at the product owner's request. It closes the
+formatting gaps `docs/features-gap-python-docx.md` measured but D3 did not scope.
+Numbered D4 rather than E so the E–H references elsewhere stay valid.*
+
+**Status, 2026-12-07:** not built. The OOXML surface every task below needs was
+**measured against `DocumentFormat.OpenXml` 3.5.1**, not asserted: each element
+class was located and its serialization verified (`w:caps`, `w:smallCaps`,
+`w:dstrike`, `w:emboss`, `w:imprint`, `w:vanish`, `w:webHidden`, `w:noProof`,
+`w:outline`, `w:shadow`, `w:rtl`, `w:cs`, `w:specVanish`, `w:snapToGrid`,
+`w:u`, `w:tab w:leader`, `w:tcW`, `w:tblLayout`, `w:jc` in `tblPr`,
+`w:pageBreakBefore`, `w:ind w:right`, `w:spacing w:lineRule`). The one python-docx
+run property with **no** reachable element is `font.math` (OMML), which the
+out-of-scope table already excludes. No new dependency: every element is OOXML the
+SDK covers.
+
+**Priority, as D3: `.docx` first, PDF last.** The `.pdf` equivalents are scheduled
+with all other PDF work per §0 and §G. QuestPDF expresses underline, strikethrough
+and a line-height factor but not the decoration set, tab leaders, cell width or
+table layout — those stay `.docx`-only, by decision, as D3 recorded for character
+spacing and tab stops.
+
+### D4.1 Run decorations and underline styles
+
+**Scope.** Promote `Underline` from a single-line bool to a style, and add the
+fourteen presence decorations python-docx carries: all-caps, small-caps, double
+strike, emboss, imprint, hidden (vanish), web-hidden, no-proof, outline, shadow,
+right-to-left, complex-script, spec-vanish, snap-to-grid.
+
+**Decisions.**
+- `Underline` (bool) stays — it is the common case and already shipped. A new
+  `WordUnderline` enum and an `UnderlineStyle` property refine it: when a style is
+  stated it is emitted, otherwise a stated `Underline` emits `single`. Additive,
+  not a breaking change.
+- The fourteen decorations are plain `bool?` on `WordRun`, surfaced through
+  `WordRunBuilder` and the paragraph's flat properties, the same path D3.1 took.
+  `null` means "the run did not say", so the paragraph answers — the D2 lesson
+  carried forward.
+- `font.math` is **not** added: it is OMML, already out of scope.
+
+**Verified:** each property emits its element (`w:caps`, …, `w:u w:val="wave"`),
+`CT_RPr` sequence order still holds (asserted by test, not presence), each
+round-trips through `Load`, coverage ≥ 95%.
+
+### D4.2 Paragraph formatting additions
+
+**Scope.** Right indent, page-break-before, and the line-spacing rule.
+
+**Decisions.**
+- `RightIndent` joins `LeftIndent`, emitted as `w:ind w:right`. The two are
+  independent, unlike the first-line/hanging counterparts.
+- `PageBreakBefore` is a plain bool (`w:pageBreakBefore`), placed in `CT_PPr`'s
+  sequence between `w:widowControl` and `w:numPr` — the test asserts the position.
+- `LineSpacingRule` (`WordLineSpacingRule`: Single/Multiple/Exactly/AtLeast)
+  refines `LineSpacing`. D3.2 shipped the multiple rule only, "an exact-height
+  overload is added only if a consumer needs it, not speculatively" — the consumer
+  now exists (parity), so the rule is added. A stated rule is emitted as
+  `w:lineRule`; the multiple rule stays the default when no rule is stated.
+
+**Verified:** each property asserted against the emitted XML *in sequence
+position*; round-trips through `Load`.
+
+### D4.3 Table formatting additions
+
+**Scope.** Cell width, table alignment, autofit, and tab-stop leaders.
+
+**Decisions.**
+- `WordCell.Width` (points) emits `w:tcW`, the per-cell width python-docx carries
+  and the model lacks. It is distinct from the table-level `ColumnWidths`.
+- `WordTable.Alignment` (`WordTableAlignment`: Left/Center/Right) emits `w:jc` in
+  `tblPr`, placed after `w:tblBorders` per `CT_TblPr`'s sequence.
+- `WordTable.Autofit` (bool) emits `w:tblLayout` (`fixed` when off, `autofit` when
+  on), after the alignment.
+- `WordTabStop.Leader` (`WordTabLeader`: None/Dot/Heavy/Hyphen/MiddleDot/
+  Underscore) refines the stop, emitted as `w:tab w:leader`. D3.2 shipped stops
+  without a leader; this closes it.
+
+**Verified:** each property asserted against the emitted XML; a table carrying
+width, alignment and autofit together is schema-valid; round-trips through `Load`.
+
+### D4.4 Core properties
+
+**Scope.** Widen `WordProperties` toward python-docx's core-properties object.
+
+**Decisions.**
+- Add the metadata fields a `.docx` package actually carries and python-docx
+  exposes: category, comments (abstract), last-modified-by, revision, version.
+  Each maps to an OPC package property; the serializer already writes six, this
+  widens it. Units and null semantics follow the existing six.
+
+**Verified:** each field round-trips through `Load` → `Save` → `Load`.
+
+### D4.5 Loader hyperlink defect — verified, fix it
+
+**The defect, measured 2026-12-07.** `OpenXmlDocxLoader.cs:10` says it "Parses
+paragraphs, headings, tables, images, **hyperlinks**, lists, and document
+properties", but the loader has no hyperlink extraction: a `w:hyperlink` in the
+body is neither rebuilt as a `WordHyperlink` nor has its text recovered, so a
+load → save of a hyperlinked document silently drops the link. The serializer
+*writes* hyperlinks (`AddHyperlink`); the loader does not *read* them back.
+
+**Decision.** Fix it: extract `w:hyperlink` runs into `WordHyperlink` elements on
+load, so the round-trip the docstring already promises is real. This is a defect
+fix, not a feature, and it is in D4 because the comparison surfaced it.
+
+**Verified:** a document carrying a hyperlink round-trips through `Load` → `Save`
+with the link and its text intact; the existing loader tests still pass.
+
+### Deferred — recorded, not scheduled
+
+These are model-architecture changes, not formatting properties. Each is recorded
+so absence is a decision rather than an oversight, and each is a candidate slice
+on its own:
+
+- **Section depth** — per-section margins, orientation, page size, first-page and
+  even-page headers/footers, section start type. `WordSection` is currently an
+  empty section-break marker; giving it geometry is a model-hierarchy change that
+  deserves its own slice, not a property added here.
+- **Style depth** — a style hierarchy (based-on) and style types beyond the
+  paragraph/table inference D3.3 added. The named-style registry is flat; making
+  it hierarchical is an architecture change.
+- **Comment range anchoring** — python-docx 1.2.0 anchors a comment to a *run
+  range* with a rich-text body; FluentDocx anchors to a position with plain text.
+  Changing the comment model is a slice of its own.
+
+---
+
 ## Phase E — Signatures
 
 ### E.0 Deterministic serialisation — prerequisite, verified defect
