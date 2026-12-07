@@ -85,9 +85,22 @@ document.AddParagraph(r =>
     r.Bold().Text("Bold text");
     r.Italic().FontSize(12).Text(" Italic, smaller");
     r.Color(WordColor.Red).Text(" and red");
-    r.Hyperlink("https://example.com").Text("a link");
+
+    // Decorations and tracking (v7 §D3/§D4 — emitted in .docx)
+    r.Underline().Text(" underlined");
+    r.UnderlineStyle(WordUnderline.Wave).Text(" wavy");
+    r.Strike().Text(" struck");
+    r.Superscript().Text("2");
+    r.Highlight(WordHighlight.Yellow).Text(" noted");
+    r.CharacterSpacing(1.5).Text(" tracked");
 });
 ```
+
+Run-level formatting also covers `AllCaps`, `SmallCaps`, `DoubleStrike`, `Emboss`,
+`Imprint`, `Hidden`, `WebHidden`, `NoProof`, `Outline`, `Shadow`, `RightToLeft`,
+`ComplexScript`, `SpecVanish` and `SnapToGrid` — the decoration set python-docx
+carries (v7 §D4.1). Body-level links use `AddHyperlink` below; the run-level
+`Hyperlink(...)` is **not yet serialized** and is recorded as a known limitation.
 
 ### Tables
 
@@ -108,8 +121,19 @@ document.AddTable(table =>
 
     // Table-level options
     table.ColumnWidths(150, 200);           // column widths in points
-    table.Borders(WordBorder.Single);       // border style (None/Single/Double/Dashed/Dotted/Thick)
-    table.RepeatHeader();                   // repeat first row on each page (PDF)
+    table.Borders(WordBorder.Single);       // all four sides + inside lines
+    table.Borders(WordBorderSide.Bottom, WordBorder.Single);  // one side only (v7 §D2.1)
+    table.RepeatHeader();                   // repeat first row on each page
+    table.StyleName = "Boxed";              // a named table style (v7 §D3.3)
+    table.Alignment = WordTableAlignment.Center;              // v7 §D4.3
+    table.Autofit = false;                  // fixed layout (v7 §D4.3)
+    table.CellMargins = new WordCellMargins { Top = 6, Bottom = 6, Left = 10.8, Right = 10.8 };
+
+    // Row & cell geometry (v7 §D3.3 / §D4.3)
+    table.AddRow(row => { row.RowHeight = 20; row.AddCell("tall"); });
+    table.AddRow(row => row
+        .AddCell(c => { c.Text = "spans down"; c.RowSpan = 2; })
+        .AddCell(c => { c.Text = "wide"; c.ColSpan = 2; c.Width = 72; }));
 });
 ```
 
@@ -149,6 +173,9 @@ Supported formats: PNG, JPEG, GIF, BMP, WebP.
 document.AddHyperlink("Visit our website", "https://example.com");
 ```
 
+Body-level hyperlinks round-trip through `Load` — the link and its text survive a
+save → load → save (v7 §D4.5).
+
 ### Lists
 
 ```csharp
@@ -157,6 +184,42 @@ document.AddBullet("Second bullet point");
 document.AddNumber("First numbered item");
 document.AddNumber("Second numbered item");
 ```
+
+### Rules & Watermarks
+
+```csharp
+document.AddRule();                                        // hairline divider, black
+document.AddRule(weight: 2.5, color: WordColor.Blue);      // a weighted, coloured rule
+document.AddRule(r => { r.Weight = 1.5; r.Color = WordColor.Gray; });
+
+document.SetWatermark("DRAFT", WordColor.Gray, fontSize: 60);
+document.ClearWatermark();
+```
+
+A rule is a first-class element — a line, not a bordered table — so it is the same
+thing in `.docx` (`w:pBdr`) and `.pdf` (v7 §D2.1).
+
+### Notes, Comments & Extended Elements
+
+```csharp
+document.AddFootnote("Some explanatory text");
+document.AddEndnote("Some end-of-document text");
+document.AddComment("Looks good to me");
+document.AddComment(c => { c.Text = "Please review"; c.Author = "Jane"; c.Initials = "J"; });
+
+// Fields, bookmarks, content controls, TOC and tracked changes are elements —
+// they join the document through AddElements([...]).
+document.AddElements([
+    new WordField(WordFieldKind.Page),
+    new WordBookmark("anchor", "anchored text"),
+    new WordContentControl("field-tag") { Text = "fillable" },
+    new WordTableOfContents { MaxLevel = 3 },
+    new WordRevision(WordRevisionKind.Insertion, "inserted text"),
+]);
+```
+
+Each carries its own OOXML part or run sequence; see `docs/features.md` §3.1 for
+the full element list.
 
 ### Styles
 
@@ -190,8 +253,17 @@ document.Properties(p =>
     p.Keywords = "finance, annual, report";
     p.Created = new DateTime(2026, 1, 1);
     p.Modified = DateTime.Now;
+
+    // v7 §D4.4 — the rest of the OPC core-properties object
+    p.Category = "Reports";
+    p.Comments = "An abstract of the document";   // the OPC description
+    p.LastModifiedBy = "Editor";
+    p.Revision = "7";
+    p.Version = "1.2";
 });
 ```
+
+Every field round-trips through `Load` → `Save` → `Load`.
 
 ### Template Engine (Replace Tokens)
 
@@ -202,6 +274,30 @@ document.Replace("Name", "Jane Doe");
 document.Replace("Year", "2026");
 document.Save();
 ```
+
+### Template Blocks & Schema
+
+`ApplyTemplate` fills `{{Token}}`, `{{#each}}` and `{{#if}}` from a data object;
+`InspectTemplate` reports what a template contains before you render it (v7 §D.2/§D.4).
+
+```csharp
+var data = new
+{
+    Name = "Jane Doe",
+    Rows = new[] { new { Item = "first" }, new { Item = "second" } },
+};
+
+// "Report for {{Name}}" with a "{{#each Rows}}" block over the data
+document.AddParagraph("Report for {{Name}}");
+document.AddParagraph("{{#each Rows}}Item: {{Item}}{{/each}}");
+document.ApplyTemplate(data);
+
+var schema = document.InspectTemplate();
+// schema.Tokens, schema.Loops, schema.Conditionals — validate your data first
+```
+
+An unbound token stays visible rather than vanishing, and a block whose opener and
+closer share one paragraph is left as written rather than half-expanded.
 
 ### Merge Documents from Data
 
@@ -232,6 +328,28 @@ await template.MergeAsync(records, (rec, doc) =>
 // Produces: output/docs/0.docx, output/docs/1.docx, …
 ```
 
+### Document Operations
+
+```csharp
+// Merge several .docx files into one (loads each, appends in order)
+var merged = WordDocument.Merge("part1.docx", "part2.docx");
+await WordDocument.MergeAsync("part1.docx", "part2.docx");
+
+// One document per section break — content only, no styles or page content
+IReadOnlyList<WordDocument> parts = document.SplitBySection();
+
+// A positional report of what differs between two documents
+DocumentComparison diff = document.CompareWith(other);
+// diff.IsIdentical, diff.Added, diff.Removed, diff.Changed
+
+// Resolve every tracked change
+document.AcceptTrackedChanges();    // insertions become content, deletions vanish
+document.RejectTrackedChanges();    // insertions vanish, deletions become content
+
+// Remove text matching a predicate
+document.Redact(text => text.Contains("confidential"));
+```
+
 ### Saving
 
 #### Synchronous
@@ -253,6 +371,21 @@ await document.SavePdfAsync("output.pdf"); // forces PDF export, async
 ```
 
 Async save methods return `Task` so they can be awaited in async contexts (ASP.NET pipelines, file operations, etc.). They use a MemoryStream internally to ensure the serializer gets a seekable stream, then write the buffer to disk asynchronously.
+
+### Deterministic Output
+
+Saving the same document twice produces **byte-identical files** — relationship ids,
+zip entry order, timestamps and the core-properties part are all canonical, so two
+saves of one document are equal by SHA-256, in one process or across two (v7 §E.0).
+
+```csharp
+// The same logical document, saved twice — identical bytes, not just identical content
+document.SaveAs("first.docx");
+document.SaveAs("second.docx");   // SHA-256(first.docx) == SHA-256(second.docx)
+```
+
+This is the prerequisite for digital signatures: a signature is only comparable if
+the signed bytes are reproducible. The signatures themselves are not built yet.
 
 ## Engine configuration
 
@@ -283,6 +416,12 @@ document's strategies are fixed when it is constructed and cannot change underne
 
 PDF export uses QuestPDF under the hood and supports paragraphs, headings, tables (with border styling), images, hyperlinks, lists, headers/footers (including page numbers), and section breaks. Route by file extension (`SaveAs`) or force PDF (`SavePdf`).
 
+The formatting added in v7 §D3/§D4 (run decorations, underline styles, line-spacing
+rules, tab stops and leaders, table geometry) is **`.docx`-only for now** — the `.pdf`
+equivalents are scheduled last with all other PDF work (v7 §G). QuestPDF can express
+most of that surface, but not character spacing or tab stops, which stay `.docx`-only
+by decision.
+
 ```csharp
 document.SaveAs("rapport.pdf");   // .pdf -> QuestPDF
 document.SavePdf("output.pdf");    // always PDF, regardless of extension
@@ -300,9 +439,24 @@ There is **no** LibreOffice/`soffice`, **no** Word/COM, **no** paid package. "Ze
 means no *install-time* system binary; a bundled font (QuestPDF ships Lato) is an allowed
 package resource.
 
-## Status — v3.2 (current)
+## Status
 
-The library supports: paragraphs, headings (levels 1–9), tables with cell-level formatting and borders (including col-span, repeat header, shading), per-paragraph/cell formatting (bold / italic / font size / font name / color / alignment / spacing), header/footer with PAGE/NUMPAGES fields, section breaks, images, hyperlinks, bulleted & numbered lists, named styles, document properties, template token replacement, and multi-document merge — across both `.docx` and `.pdf`.
+The engine covers document creation, manipulation and export across `.docx` and
+`.pdf`: paragraphs, headings (1–9), tables (per-side borders, shading, col-span,
+vertical merge, row height, cell margins, table style, alignment, autofit, per-cell
+width), rules, watermarks, fields, bookmarks, footnotes/endnotes, comments, content
+controls, table of contents, section breaks, images, hyperlinks, lists, named
+styles, document properties, a template engine (token replace, `{{#each}}`/`{{#if}}`
+blocks, schema inspection, batch merge), document operations (merge, split, compare,
+tracked changes, redaction), and **deterministic output**. The python-docx
+formatting-property gaps are closed (v7 §D3/§D4) — the measured comparison, and the
+architectural tail it deliberately deferred, are in `docs/features-gap-python-docx.md`
+— and saves are byte-reproducible (v7 §E.0).
+
+`docs/features.md` is the verified feature specification; `docs/superpowers/plans/`
+holds the governing design document; `docs/features-gap-python-docx.md` and
+`docs/features-gap.md` are the measured comparisons against python-docx and
+Aspose.Words.
 
 ### Roadmap
 
@@ -310,14 +464,24 @@ The library supports: paragraphs, headings (levels 1–9), tables with cell-leve
 - **v2.1**: Section breaks, document-global header/footer, PAGE/NUMPAGES fields (complete).
 - **v3.1**: Rich multi-run text (`WordRunBuilder`), named styles, metadata properties, per-element alignment/spacing (complete).
 - **v3.2**: Tables v2 — borders, shading, column widths, repeat header, cell col-span (complete).
+- **v7 A–C**: Solution collapse, engine hardening, DOM completion, document operations (complete).
+- **v7 D–D2**: Template engine (loops, conditionals, schema), CV template fidelity (complete).
+- **v7 D3–D4**: python-docx formatting parity — run decorations, underline styles, paragraph formatting, table geometry, core properties (complete).
+- **v7 E.0**: Deterministic serialisation — the prerequisite for signatures (complete).
+- **v7 E**: CMS/PKCS#7 signatures via `System.Security.Cryptography.Pkcs` (next).
+- **v7 F–H**: Conversion (HTML/Markdown, PDF→DOCX), PDF & image work (last), quality (pending).
 
 ### Known limitations
 
-- Header/footer is **document-global** (no per-section distinct header/footer).
+- Header/footer is **document-global** (no per-section distinct header/footer, no first-page/even-page variants).
 - **One alignment** per header/footer block (no mixed left/right on the same line).
 - Header/footer content supports only plain text + PAGE/NUMPAGES fields (no bold / italic / font size inside them).
 - Lists are single-level only (nested lists deferred).
-- Tables: ragged rows are normalized to the widest row; no per-cell merging via col-span in v1.
+- Tables: ragged rows are normalized to the widest row.
+- The v7 §D3/§D4 formatting is **`.docx`-only for now**; the `.pdf` equivalents are scheduled last (v7 §G). Character spacing and tab stops have no QuestPDF equivalent and stay `.docx`-only by decision.
+- Run-level `WordRunBuilder.Hyperlink(...)` is **not yet serialized** — a decorated run is written as plain text. Body-level `AddHyperlink` works and round-trips (v7 §D4.5).
+- The hyperlink relationship type is `http://www.w3.org/1999/xlink`, not the OPC hyperlink type; the round-trip is unaffected, but whether Word renders the link as clickable is a fidelity question still open (v7 §D4.5).
+- Signatures are not built yet; the deterministic-output prerequisite (§E.0) has landed.
 
 ## Develop
 

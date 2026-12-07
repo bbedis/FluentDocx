@@ -6,6 +6,12 @@ element types" — against a `CLAUDE.md` gate of **≥95%**, 524 passing tests, 
 types. It also described `FluentDocx.Abstractions` and `FluentDocx.Internal` as live assemblies;
 both are deleted. Every figure below was measured on the current tree, not carried forward.
 
+> **Status note (2026-12-07).** This is a dated audit of the tree after v7 Phase B; its figures
+> (559 tests, 99.60% line) are a record of that moment, not the current state, and are left intact.
+> The tree has moved since — v7 §D3/§D4 (python-docx formatting parity) and §E.0 (deterministic
+> serialisation) have landed. For the current feature state see `docs/features.md`; for current test
+> and coverage figures, run `dotnet test --collect:"XPlat Code Coverage"`.
+
 ---
 
 ## Verification baseline
