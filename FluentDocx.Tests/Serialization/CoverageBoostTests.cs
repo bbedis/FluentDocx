@@ -165,7 +165,8 @@ public class CoverageBoostTests
             doc.PackageProperties.Creator = "Jane Doe";
             doc.PackageProperties.Title = "My Title";
             doc.PackageProperties.Subject = "Subject X";
-            doc.PackageProperties.Description = "k1;k2";
+            doc.PackageProperties.Keywords = "k1;k2";
+            doc.PackageProperties.Description = "an abstract";
             doc.PackageProperties.Created = new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc);
             doc.Save();
         }
@@ -176,6 +177,7 @@ public class CoverageBoostTests
         Assert.Equal("My Title", props.Title);
         Assert.Equal("Subject X", props.Subject);
         Assert.Equal("k1;k2", props.Keywords);
+        Assert.Equal("an abstract", props.Comments);
         Assert.NotNull(props.Created);
     }
 

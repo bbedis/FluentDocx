@@ -102,6 +102,11 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         if (!string.IsNullOrEmpty(model.Properties.Keywords)) pkgProps.Keywords = model.Properties.Keywords;
         if (model.Properties.Created.HasValue)  pkgProps.Created = DateTime.SpecifyKind(model.Properties.Created.Value, DateTimeKind.Utc);
         if (model.Properties.Modified.HasValue) pkgProps.Modified = DateTime.SpecifyKind(model.Properties.Modified.Value, DateTimeKind.Utc);
+        if (!string.IsNullOrEmpty(model.Properties.Category))       pkgProps.Category = model.Properties.Category;
+        if (!string.IsNullOrEmpty(model.Properties.Comments))       pkgProps.Description = model.Properties.Comments;
+        if (!string.IsNullOrEmpty(model.Properties.LastModifiedBy)) pkgProps.LastModifiedBy = model.Properties.LastModifiedBy;
+        if (!string.IsNullOrEmpty(model.Properties.Revision))       pkgProps.Revision = model.Properties.Revision;
+        if (!string.IsNullOrEmpty(model.Properties.Version))        pkgProps.Version = model.Properties.Version;
 
         // Build image dedup map: MD5 hash -> relationship ID
         var hasImages = model.Elements.Any(e => e is WordImage);

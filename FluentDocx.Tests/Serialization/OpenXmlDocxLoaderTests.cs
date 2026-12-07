@@ -70,11 +70,14 @@ public class OpenXmlDocxLoaderTests
             var mainPart = doc.AddMainDocumentPart();
             mainPart.Document = new Document(new Body());
 
-            // Set document properties before save.
+            // Set document properties before save. Keywords is read from the OPC
+            // keywords field the serializer writes it to; Description is the
+            // abstract, which D4.4 reads as Comments.
             doc.PackageProperties.Creator = "Test Author";
             doc.PackageProperties.Title = "Test Title";
             doc.PackageProperties.Subject = "Test Subject";
-            doc.PackageProperties.Description = "kw1;kw2";
+            doc.PackageProperties.Keywords = "kw1;kw2";
+            doc.PackageProperties.Description = "an abstract";
 
             mainPart.Document.Save();
         }
@@ -191,6 +194,7 @@ public class OpenXmlDocxLoaderTests
         Assert.Equal("Test Title", props.Title);
         Assert.Equal("Test Subject", props.Subject);
         Assert.Equal("kw1;kw2", props.Keywords);
+        Assert.Equal("an abstract", props.Comments);
     }
 
     [Fact]

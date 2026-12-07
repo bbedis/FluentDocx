@@ -97,8 +97,18 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
             Author   = doc.PackageProperties.Creator,
             Title    = doc.PackageProperties.Title,
             Subject  = doc.PackageProperties.Subject,
-            Keywords = doc.PackageProperties.Description,
+            // Keywords reads back from the OPC keywords field it was written to.
+            // It used to read from Description, which the serializer never wrote
+            // to — an asymmetry that lost keywords on every round-trip and would
+            // collide with the Comments field below.
+            Keywords = doc.PackageProperties.Keywords,
+            Comments = doc.PackageProperties.Description,
+            Category = doc.PackageProperties.Category,
+            LastModifiedBy = doc.PackageProperties.LastModifiedBy,
+            Revision = doc.PackageProperties.Revision,
+            Version  = doc.PackageProperties.Version,
             Created  = doc.PackageProperties.Created as DateTime?,
+            Modified = doc.PackageProperties.Modified as DateTime?,
         };
     }
 
