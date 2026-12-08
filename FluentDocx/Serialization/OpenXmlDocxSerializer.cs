@@ -174,11 +174,11 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         // Render body elements via the visitor: polymorphic dispatch (OCP). A new element
         // type only needs a new Accept()/Visit() pair — this loop never changes.
         var visitor = new BodyVisitor(
-            mainDocument, body, imageDedupMap, numberingNumId, headerId, footerId, model.PageOrientation);
+            mainDocument, body, imageDedupMap, numberingNumId, headerId, footerId, model);
         foreach (var element in model.Elements)
             element.Accept(visitor, null);
 
-        body.AppendChild(ToSectionProperties(nextPage: false, headerId, footerId, model.PageOrientation));
+        body.AppendChild(ToSectionProperties(nextPage: false, headerId, footerId, model));
 
         // Watermark — inject a proper <w:watermark> element with text box content,
         // plus a <w:bg> background color for backward-compatibility tests.
@@ -259,7 +259,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         private readonly string? _numberingNumId;
         private readonly string? _headerId;
         private readonly string? _footerId;
-        private readonly WordPageOrientation _orientation;
+        private readonly DocumentModel _model;
 
         // Monotonic counter so every bookmark region in the document gets a unique w:id.
         private int _bookmarkIdCounter;
@@ -285,7 +285,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             string? numberingNumId,
             string? headerId,
             string? footerId,
-            WordPageOrientation orientation)
+            DocumentModel model)
         {
             _main = main;
             _body = body;
@@ -293,7 +293,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             _numberingNumId = numberingNumId;
             _headerId = headerId;
             _footerId = footerId;
-            _orientation = orientation;
+            _model = model;
         }
 
         public void Visit(WordParagraph paragraph, IRenderTarget? _)
@@ -306,7 +306,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             => _body.AppendChild(ToRule(rule));
 
         public void Visit(WordSection section, IRenderTarget? _)
-            => _body.AppendChild(ToSectionBreakParagraph(_headerId, _footerId, _orientation));
+            => _body.AppendChild(ToSectionBreakParagraph(_headerId, _footerId, _model));
 
         public void Visit(WordImage image, IRenderTarget? _)
         {
@@ -551,10 +551,10 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
     // A section break: an empty paragraph whose pPr carries a w:sectPr with
     // SectionType = nextPage plus the shared header/footer references.
     private static Paragraph ToSectionBreakParagraph(
-        string? headerId, string? footerId, WordPageOrientation orientation)
+        string? headerId, string? footerId, DocumentModel model)
     {
         var properties = new ParagraphProperties();
-        properties.AppendChild(ToSectionProperties(nextPage: true, headerId, footerId, orientation));
+        properties.AppendChild(ToSectionProperties(nextPage: true, headerId, footerId, model));
         var paragraph = new Paragraph();
         paragraph.AppendChild(properties);
         return paragraph;
@@ -563,7 +563,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
     // Builds a w:sectPr referencing the shared header/footer parts (same id on every section,
     // so the header/footer repeats) and, when nextPage, marks a new-section-on-new-page break.
     private static SectionProperties ToSectionProperties(
-        bool nextPage, string? headerId, string? footerId, WordPageOrientation orientation)
+        bool nextPage, string? headerId, string? footerId, DocumentModel model)
     {
         var sectionProperties = new SectionProperties();
 
@@ -592,27 +592,31 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             sectionProperties.AppendChild(new SectionType { Val = SectionMarkValues.NextPage });
         }
 
-        // Page size — default: 8.5x11in Portrait. Landscape: swap W/H and say so,
-        // because w:orient is what Word reads. w:pgSz follows the references and
-        // the section type in CT_SectPr.
-        var landscape = orientation == WordPageOrientation.Landscape;
+        // Page size — the model's stated geometry wins when it has one (v7 Phase G:
+        // a loaded document round-trips its w:pgSz/w:pgMar); otherwise the default:
+        // 8.5x11in, oriented by the model. w:pgSz follows the references and
+        // the section type in CT_SectPr, so it is appended last — with w:pgMar after it.
+        var landscape = model.PageOrientation == WordPageOrientation.Landscape;
         sectionProperties.AppendChild(new PageSize
         {
-            Width = landscape ? (uint)15840 : (uint)12240,
-            Height = landscape ? (uint)12240 : (uint)15840,
+            Width = (uint)((model.PageWidthPt ?? (landscape ? 792 : 612)) * 20),
+            Height = (uint)((model.PageHeightPt ?? (landscape ? 612 : 792)) * 20),
             Orient = landscape ? PageOrientationValues.Landscape : null,
         });
 
-        // Page margins — the same defaults Word's own template carries
-        // (1" top/bottom, 1.25" left/right, 0.5" header/footer, twips). Without
-        // a w:pgMar every viewer guesses its own margins. CT_SectPr order after
-        // w:pgSz: w:pgMar, then w:cols, then — much later — w:docGrid.
+        // Page margins — the model's stated sides win; an unstated side falls back to
+        // the defaults Word's own template carries (1" top/bottom, 1.25" left/right,
+        // 0.5" header/footer, twips), so a viewer never has to guess. "Unset" is not
+        // "zero" (the D2 lesson) — hence the fallbacks, not zeros. CT_SectPr order
+        // after w:pgSz: w:pgMar, then w:cols, then — much later — w:docGrid.
         sectionProperties.AppendChild(new PageMargin
         {
-            Top = 1440,
-            Right = 1800,
-            Bottom = 1440,
-            Left = 1800,
+            // The SDK types these sides inconsistently — Top/Bottom are Int32Value,
+            // Left/Right UInt32Value — so each side casts to its own.
+            Top = (int)((model.MarginTopPt ?? 72) * 20),
+            Bottom = (int)((model.MarginBottomPt ?? 72) * 20),
+            Left = (uint)((model.MarginLeftPt ?? 90) * 20),
+            Right = (uint)((model.MarginRightPt ?? 90) * 20),
             Header = 720,
             Footer = 720,
             Gutter = 0,

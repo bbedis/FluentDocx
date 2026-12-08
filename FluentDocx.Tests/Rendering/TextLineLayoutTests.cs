@@ -1,0 +1,366 @@
+using FluentDocx.Model;
+using FluentDocx.Rendering;
+
+namespace FluentDocx.Tests.Rendering;
+
+/// <summary>
+/// The line wrapper's geometry, measured against a deterministic text measurer so the
+/// expected break positions are exact rather than "close to". The real Skia measurer is
+/// exercised by <see cref="SkiaTextMeasurerTests"/>; these tests pin the *rules*, which
+/// are what a future text engine has to reproduce.
+/// </summary>
+public sealed class TextLineLayoutTests
+{
+    /// <summary>
+    /// Half an em per character: a 10 pt face advances 5 pt a character, so
+    /// "hello world" is 55 pt and breaks at the space when the width is under it.
+    /// </summary>
+    private static readonly ITextMeasurer Fixed = new FixedWidthMeasurer(0.5);
+
+    private static readonly TextLineLayout Layout = new(Fixed);
+
+    private static FontSpec Font(double size = 10, double tracking = 0) =>
+        new(FamilyName: null, Bold: false, Italic: false, SizePt: size, Tracking: tracking);
+
+    private static ResolvedRun Run(string text, FontSpec? font = null) =>
+        new() { Text = text, Font = font ?? Font() };
+
+    private static TextLayoutOptions Options(double width = 100) =>
+        new() { Width = width };
+
+    // --- Wrapping ---
+
+    [Fact]
+    public void Wrap_keeps_text_that_fits_on_one_line()
+    {
+        var lines = Layout.LayOut([Run("hello world")], Options(width: 100));
+
+        Assert.Single(lines);
+        Assert.Equal("hello world", string.Concat(lines[0].Fragments.Select(f => f.Text)));
+    }
+
+    [Fact]
+    public void Wrap_breaks_at_a_space_that_does_not_fit()
+    {
+        // 11 characters at 5 pt = 55 pt; "hello world" needs 55, "hello" is 25 and
+        // " world" is 30. At 50 pt the second word cannot follow on the first line.
+        var lines = Layout.LayOut([Run("hello world")], Options(width: 50));
+
+        Assert.Equal(2, lines.Count);
+        Assert.Equal("hello", string.Concat(lines[0].Fragments.Select(f => f.Text)));
+        Assert.Equal("world", string.Concat(lines[1].Fragments.Select(f => f.Text)));
+    }
+
+    [Fact]
+    public void Wrap_splits_a_single_word_that_is_too_long_for_the_width()
+    {
+        // No space to break at: "aaaaaaaaaa" (50 pt) must still be cut at the width.
+        var lines = Layout.LayOut([Run("aaaaaaaaaa")], Options(width: 25));
+
+        Assert.Equal(2, lines.Count);
+        Assert.Equal("aaaaa", string.Concat(lines[0].Fragments.Select(f => f.Text)));
+        Assert.Equal("aaaaa", string.Concat(lines[1].Fragments.Select(f => f.Text)));
+    }
+
+    [Fact]
+    public void Wrap_keeps_a_run_that_spans_a_break_split_across_two_lines()
+    {
+        // Two runs of five characters each, 25 pt wide: the break falls between them.
+        var lines = Layout.LayOut(
+            [Run("aaaaa"), Run("bbbbb")], Options(width: 25));
+
+        Assert.Equal(2, lines.Count);
+        Assert.Equal("aaaaa", string.Concat(lines[0].Fragments.Select(f => f.Text)));
+        Assert.Equal("bbbbb", string.Concat(lines[1].Fragments.Select(f => f.Text)));
+    }
+
+    [Fact]
+    public void Wrap_does_not_lead_a_line_with_the_space_it_broke_on()
+    {
+        // The space a wrap consumed must not reappear at the head of the next line,
+        // or every wrapped line after the first starts 5 pt late.
+        var lines = Layout.LayOut(
+            [Run("aa bb cc dd")], Options(width: 25));
+
+        Assert.Equal(2, lines.Count);
+        Assert.Equal("aa bb", string.Concat(lines[0].Fragments.Select(f => f.Text)));
+        Assert.Equal("cc dd", string.Concat(lines[1].Fragments.Select(f => f.Text)));
+    }
+
+    // --- Tracking ---
+
+    [Fact]
+    public void Tracking_widens_the_advance_so_text_wraps_earlier()
+    {
+        // Four characters at 10 pt with 5 pt of tracking: each advances 10 pt, so
+        // "abcd" is 40 pt and will not fit a 30 pt line.
+        var tracked = Font(size: 10, tracking: 5);
+        var lines = Layout.LayOut([Run("abcd", tracked)], Options(width: 30));
+
+        Assert.Equal(2, lines.Count);
+    }
+
+    [Fact]
+    public void Tracking_does_not_change_the_width_of_text_that_already_fits()
+    {
+        var tracked = Font(size: 10, tracking: 5);
+        var lines = Layout.LayOut([Run("ab", tracked)], Options(width: 100));
+
+        Assert.Single(lines);
+        Assert.Equal(0, lines[0].Fragments[0].X);
+    }
+
+    // --- Super/subscript ---
+
+    [Fact]
+    public void Superscript_scales_the_size_and_raises_the_baseline()
+    {
+        var run = new ResolvedRun
+        {
+            Text = "x",
+            Font = Font(size: 20),
+            VerticalText = WordVerticalTextAlignment.Superscript,
+        };
+
+        var line = Layout.LayOut([run], Options()).Single();
+        var fragment = line.Fragments.Single();
+
+        Assert.Equal(13, fragment.Font.SizePt, precision: 6);          // 20 * 0.65
+        Assert.Equal(-20 / 3.0, fragment.Baseline, precision: 6);     // a third of an em up
+    }
+
+    [Fact]
+    public void Subscript_lowers_the_baseline()
+    {
+        var run = new ResolvedRun
+        {
+            Text = "x",
+            Font = Font(size: 20),
+            VerticalText = WordVerticalTextAlignment.Subscript,
+        };
+
+        var line = Layout.LayOut([run], Options()).Single();
+
+        Assert.Equal(20 / 5.0, line.Fragments.Single().Baseline, precision: 6);
+    }
+
+    [Fact]
+    public void Normal_text_sits_on_the_baseline()
+    {
+        var line = Layout.LayOut([Run("x")], Options()).Single();
+
+        Assert.Equal(0, line.Fragments.Single().Baseline);
+    }
+
+    // --- Line height ---
+
+    [Fact]
+    public void Line_height_is_the_tallest_font_on_the_line()
+    {
+        // The fixed measurer reports 0.5 em, so a 10 pt face stands 10 pt tall and a
+        // 20 pt face 20 pt. Word's single spacing is the tallest font on the line.
+        var lines = Layout.LayOut(
+            [Run("small", Font(size: 10)), Run("big", Font(size: 20))], Options());
+
+        Assert.Equal(20, lines.Single().Height, precision: 6);
+    }
+
+    [Fact]
+    public void Multiple_line_spacing_scales_the_natural_height()
+    {
+        var options = Options() with { LineSpacing = 2.0 };
+
+        var lines = Layout.LayOut([Run("text", Font(size: 10))], options);
+
+        Assert.Equal(20, lines[0].Height, precision: 6);
+    }
+
+    [Fact]
+    public void Exactly_line_spacing_pins_the_height()
+    {
+        // A 20 pt face under a 12 pt "exactly" rule is drawn at 12 pt of line height —
+        // Word clips the overflow rather than growing the line.
+        var options = Options() with
+        {
+            LineSpacing = 12,
+            LineSpacingRule = WordLineSpacingRule.Exactly,
+        };
+
+        var lines = Layout.LayOut([Run("text", Font(size: 20))], options);
+
+        Assert.Equal(12, lines[0].Height, precision: 6);
+    }
+
+    [Fact]
+    public void At_least_line_spacing_floors_the_height()
+    {
+        var options = Options() with
+        {
+            LineSpacing = 40,
+            LineSpacingRule = WordLineSpacingRule.AtLeast,
+        };
+
+        var lines = Layout.LayOut([Run("text", Font(size: 10))], options);
+
+        Assert.Equal(40, lines[0].Height, precision: 6);
+    }
+
+    [Fact]
+    public void At_least_line_spacing_leaves_a_taller_natural_height_alone()
+    {
+        var options = Options() with
+        {
+            LineSpacing = 5,
+            LineSpacingRule = WordLineSpacingRule.AtLeast,
+        };
+
+        var lines = Layout.LayOut([Run("text", Font(size: 20))], options);
+
+        Assert.Equal(20, lines[0].Height, precision: 6);
+    }
+
+    [Fact]
+    public void Multiple_line_spacing_without_a_rule_reads_as_a_multiple()
+    {
+        // The D3.2 reading: a bare LineSpacing value is a multiple, not a height.
+        var options = Options() with { LineSpacing = 1.5 };
+
+        var lines = Layout.LayOut([Run("text", Font(size: 10))], options);
+
+        Assert.Equal(15, lines[0].Height, precision: 6);
+    }
+
+    // --- Tabs ---
+
+    [Fact]
+    public void Atab_advances_to_the_default_grid_when_no_stops_are_stated()
+    {
+        // Word's default tab interval is half an inch: 36 pt.
+        var lines = Layout.LayOut([Run("a\tb")], Options(width: 1000));
+
+        Assert.Equal(36, lines[0].Fragments.Single(f => f.Text == "b").X, precision: 6);
+    }
+
+    [Fact]
+    public void A_stated_tab_stop_is_used_instead_of_the_default_grid()
+    {
+        var withStop = new TextLayoutOptions
+        {
+            Width = 1000,
+            TabStops = [new WordTabStop(120, WordTabAlignment.Left)],
+        };
+
+        var lines = Layout.LayOut([Run("a\tb")], withStop);
+
+        Assert.Equal(120, lines[0].Fragments.Single(f => f.Text == "b").X, precision: 6);
+    }
+
+    [Fact]
+    public void A_right_aligned_tab_stop_ends_the_text_at_the_stop()
+    {
+        var options = new TextLayoutOptions
+        {
+            Width = 1000,
+            TabStops = [new WordTabStop(100, WordTabAlignment.Right)],
+        };
+
+        // "bb" is 10 pt wide at 10 pt; the tabbed text ends at 100, so it starts at 90.
+        var lines = Layout.LayOut([Run("a\tbb")], options);
+
+        Assert.Equal(90, lines[0].Fragments.Single(f => f.Text == "bb").X, precision: 6);
+    }
+
+    [Fact]
+    public void A_center_aligned_tab_stop_centers_the_text_on_the_stop()
+    {
+        var options = new TextLayoutOptions
+        {
+            Width = 1000,
+            TabStops = [new WordTabStop(100, WordTabAlignment.Center)],
+        };
+
+        // "bbbb" is 20 pt wide and centres on 100, so it starts at 90.
+        var lines = Layout.LayOut([Run("a\tbbbb")], options);
+
+        Assert.Equal(90, lines[0].Fragments.Single(f => f.Text == "bbbb").X, precision: 6);
+    }
+
+    [Fact]
+    public void Repeated_tabs_advance_one_stop_each_time()
+    {
+        var lines = Layout.LayOut([Run("a\t\t\tb")], Options(width: 1000));
+
+        Assert.Equal(108, lines[0].Fragments.Single(f => f.Text == "b").X, precision: 6);
+    }
+
+    // --- Alignment ---
+
+    [Fact]
+    public void Center_alignment_insets_every_line_by_half_the_leftover()
+    {
+        var options = Options(width: 100) with { Alignment = WordAlignment.Center };
+
+        var lines = Layout.LayOut([Run("hello")], options);
+
+        // "hello" is 25 pt in a 100 pt line: 37.5 pt of slack, half of it on each side.
+        Assert.Equal(37.5, lines[0].Fragments[0].X, precision: 6);
+    }
+
+    [Fact]
+    public void Right_alignment_pushes_the_line_to_the_right_margin()
+    {
+        var options = Options(width: 100) with { Alignment = WordAlignment.Right };
+
+        var lines = Layout.LayOut([Run("hello")], options);
+
+        Assert.Equal(75, lines[0].Fragments[0].X, precision: 6);
+    }
+
+    [Fact]
+    public void Justify_is_recorded_as_left_for_now()
+    {
+        // The plan records justified alignment as deferred; it must not silently
+        // disappear, so it lays out as left and the limitation stays written down.
+        var options = Options(width: 100) with { Alignment = WordAlignment.Justify };
+
+        var lines = Layout.LayOut([Run("hello")], options);
+
+        Assert.Equal(0, lines[0].Fragments[0].X);
+    }
+
+    // --- Indents ---
+
+    [Fact]
+    public void A_left_indent_shifts_the_whole_line()
+    {
+        var options = Options(width: 100) with { LeftIndent = 20 };
+
+        var lines = Layout.LayOut([Run("hello")], options);
+
+        Assert.Equal(20, lines[0].Fragments[0].X);
+    }
+
+    [Fact]
+    public void A_first_line_indent_moves_only_the_first_line()
+    {
+        // A 50 pt box with 25 pt of first-line indent: the first line holds "aa bb"
+        // and the rest starts back at the margin.
+        var options = Options(width: 50) with { FirstLineIndent = 25 };
+
+        var lines = Layout.LayOut([Run("aa bb cc dd")], options);
+
+        Assert.Equal(25, lines[0].Fragments[0].X);
+        Assert.Equal(0, lines[1].Fragments[0].X);
+    }
+}
+
+/// <summary>
+/// A measurer with a known, linear advance: every character costs
+/// <paramref name="emPerCharacter"/> of the font size, plus the font's tracking. It makes
+/// the expected break positions exact, which a real font's kerning would not.
+/// </summary>
+internal sealed class FixedWidthMeasurer(double emPerCharacter) : ITextMeasurer
+{
+    public double MeasureWidth(FontSpec spec, string text) =>
+        text.Length * (spec.SizePt * emPerCharacter + spec.Tracking);
+}

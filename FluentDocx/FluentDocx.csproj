@@ -26,6 +26,10 @@
     <PackageReference Include="QuestPDF" Version="2026.9.2" />
     <!-- v7 Phase E: CMS/PKCS#7 digital signatures (MIT, Microsoft first-party). -->
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="11.0.0" />
+    <!-- v7 Phase G: the Skia PDF layout engine (SKDocument.CreatePdf writes vector PDF;
+         the same layout draws to an SKSurface for image previews). MIT, in the allowed-deps
+         table at the verified version. -->
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
   </ItemGroup>
 
   <ItemGroup>
