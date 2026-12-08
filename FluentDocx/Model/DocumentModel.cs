@@ -39,6 +39,30 @@ internal sealed class DocumentModel
     /// <summary>The page orientation. Default: portrait.</summary>
     public WordPageOrientation PageOrientation { get; set; } = WordPageOrientation.Portrait;
 
+    // --- Page geometry (v7 Phase G) ---
+    // All in points, the model's unit convention. Nullable means "the document did not
+    // say": the loader leaves them null for a .docx without w:pgSz/w:pgMar, the writers
+    // fall back to their own defaults (the DOCX serializer to Letter, the renderers to
+    // Word's 1-inch margins), and a loaded document carries the source's geometry through.
+
+    /// <summary>Page width in points (<c>w:pgSz/@w</c>), or null when not stated.</summary>
+    public double? PageWidthPt { get; set; }
+
+    /// <summary>Page height in points (<c>w:pgSz/@h</c>), or null when not stated.</summary>
+    public double? PageHeightPt { get; set; }
+
+    /// <summary>Top margin in points (<c>w:pgMar/@w:top</c>), or null when not stated.</summary>
+    public double? MarginTopPt { get; set; }
+
+    /// <summary>Bottom margin in points (<c>w:pgMar/@bottom</c>), or null when not stated.</summary>
+    public double? MarginBottomPt { get; set; }
+
+    /// <summary>Left margin in points (<c>w:pgMar/@left</c>), or null when not stated.</summary>
+    public double? MarginLeftPt { get; set; }
+
+    /// <summary>Right margin in points (<c>w:pgMar/@right</c>), or null when not stated.</summary>
+    public double? MarginRightPt { get; set; }
+
     /// <summary>The watermark configuration, or <see langword="null"/> if none was set.</summary>
     public WordWatermark? Watermark { get; set; }
 

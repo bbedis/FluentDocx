@@ -33,6 +33,12 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         // Same for comments, which live in their own part.
         var comments = ExtractComments(doc);
 
+        // Page geometry (v7 Phase G): the last body-level sectPr carries the page size
+        // and margins. Loaded into the model so a renderer can honour them; absent
+        // elements leave the model's nulls in place — "unset" stays "unset".
+        try { ExtractPageSetup(target, mainPart); }
+        catch { /* Best-effort: a document without readable geometry still loads. */ }
+
         foreach (Paragraph paragraph in mainPart.Document.Body.Elements<Paragraph>())
         {
             try
@@ -1005,6 +1011,36 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
     /// </summary>
     private static double? ReadMarginPoints(string? twips)
         => int.TryParse(twips, out var value) ? value / 20.0 : null;
+
+    /// <summary>
+    /// Reads the final body-level <c>w:sectPr</c>'s page size and margins into the
+    /// model, in points (twips / 20). A document that states no geometry leaves the
+    /// model's nulls untouched, and the renderers answer with their own defaults.
+    /// </summary>
+    private static void ExtractPageSetup(WordDocument target, MainDocumentPart mainPart)
+    {
+        var sectPr = mainPart.Document?.Body?.Elements<SectionProperties>().LastOrDefault();
+        if (sectPr is null)
+            return;
+
+        var model = target.Model;
+
+        var pgSz = sectPr.GetFirstChild<PageSize>();
+        if (pgSz is not null)
+        {
+            model.PageWidthPt = ReadMarginPoints(pgSz.Width?.ToString());
+            model.PageHeightPt = ReadMarginPoints(pgSz.Height?.ToString());
+        }
+
+        var pgMar = sectPr.GetFirstChild<PageMargin>();
+        if (pgMar is not null)
+        {
+            model.MarginTopPt = ReadMarginPoints(pgMar.Top?.ToString());
+            model.MarginBottomPt = ReadMarginPoints(pgMar.Bottom?.ToString());
+            model.MarginLeftPt = ReadMarginPoints(pgMar.Left?.ToString());
+            model.MarginRightPt = ReadMarginPoints(pgMar.Right?.ToString());
+        }
+    }
 
     #endregion
 }

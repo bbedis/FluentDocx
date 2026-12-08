@@ -1,0 +1,370 @@
+using System.Text;
+using FluentDocx.Model;
+
+namespace FluentDocx.Rendering;
+
+/// <summary>
+/// Wraps a paragraph's runs into laid-out lines: the geometry Word would produce for the
+/// same text, box and font — where each line breaks, how tall it is, where a tab lands.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The engine measures through <see cref="ITextMeasurer"/> and never touches a canvas, so
+/// the wrapping rules are testable exactly and the same geometry feeds a PDF page and an
+/// <c>SKSurface</c> preview alike.
+/// </para>
+/// <para>
+/// <b>The wrapping rule.</b> Word breaks a line at the last space that fits; a word that
+/// cannot fit on an empty line is broken between characters instead. Spaces that fall at
+/// a break are dropped, so a wrapped line never starts late.
+/// </para>
+/// </remarks>
+internal sealed class TextLineLayout
+{
+    /// <summary>
+    /// Word's default tab interval when a paragraph states no tab stops: half an inch.
+    /// </summary>
+    public const double DefaultTabIntervalPt = 36.0;
+
+    /// <summary>
+    /// The fraction of the parent's size Word renders super/subscript text at. A stated
+    /// constant rather than a font metric: Word derives it from the font, and until the
+    /// measurer exposes metrics the constant is the honest approximation.
+    /// </summary>
+    public const double ScriptScale = 0.65;
+
+    /// <summary>How far a superscript rises, as a fraction of the parent's em.</summary>
+    public const double SuperscriptEm = 1.0 / 3.0;
+
+    /// <summary>How far a subscript drops, as a fraction of the parent's em.</summary>
+    public const double SubscriptEm = 1.0 / 5.0;
+
+    private readonly ITextMeasurer _measurer;
+
+    /// <summary>
+    /// Creates a layout engine that measures text through <paramref name="measurer"/>.
+    /// </summary>
+    /// <param name="measurer">The text engine to measure against.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="measurer"/> is null.</exception>
+    public TextLineLayout(ITextMeasurer measurer) =>
+        _measurer = measurer ?? throw new ArgumentNullException(nameof(measurer));
+
+    /// <summary>
+    /// Lays <paramref name="runs"/> out into the lines of the box described by
+    /// <paramref name="options"/>.
+    /// </summary>
+    /// <param name="runs">The paragraph's runs, in reading order.</param>
+    /// <param name="options">The box, alignment, line-spacing rule and tab stops.</param>
+    /// <returns>
+    /// The lines, in order. A paragraph with no text yields one empty line, because an
+    /// empty paragraph still occupies a line on the page.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="runs"/> or <paramref name="options"/> is null.
+    /// </exception>
+    public IReadOnlyList<LaidLine> LayOut(IReadOnlyList<ResolvedRun> runs, TextLayoutOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(runs);
+        ArgumentNullException.ThrowIfNull(options);
+
+        var characters = Flatten(runs);
+        var widths = new Dictionary<Ch, double>();
+        var stops = options.TabStops.OrderBy(stop => stop.Position).ToArray();
+
+        double baseWidth = options.Width - options.LeftIndent - options.RightIndent;
+        double firstLineIndent = options.FirstLineIndent ?? 0;
+
+        var lines = new List<LaidLine>();
+        int index = 0;
+
+        while (index < characters.Count)
+        {
+            bool isFirstLine = lines.Count == 0;
+            double indent = isFirstLine ? firstLineIndent : 0;
+            double available = baseWidth - indent;
+            double origin = options.LeftIndent + indent;
+
+            var fragments = new List<TextFragment>();
+
+            // The line's running advance and the fragment being accumulated into it. A
+            // fragment ends at a font change, a tab or a line break — a fragment carries
+            // one font, so a run that changes face underneath it starts a new one.
+            double advance = 0;
+            bool firstOnLine = true;
+            bool fragmentOpen = false;
+            var text = new StringBuilder();
+            FontSpec font = default;
+            double baseline = 0;
+            double fragmentX = 0;
+
+            void Flush()
+            {
+                if (!fragmentOpen)
+                    return;
+
+                fragments.Add(new TextFragment(text.ToString(), fragmentX, baseline, font));
+                text.Clear();
+                fragmentOpen = false;
+            }
+
+            void Emit(Ch character, double at)
+            {
+                if (!fragmentOpen || !font.Equals(character.Font))
+                {
+                    Flush();
+                    fragmentOpen = true;
+                    font = character.Font;
+                    fragmentX = at;
+                    baseline = character.Baseline;
+                }
+
+                text.Append(character.Value);
+            }
+
+            while (index < characters.Count)
+            {
+                var character = characters[index];
+
+                if (character.Value == '\t')
+                {
+                    Flush();
+
+                    // A right- or centre-aligned stop places the text that follows it, so
+                    // the stop needs that text's width before its position is known.
+                    double following = MeasureAhead(characters, index + 1, widths);
+                    double stop = FirstStop(stops, advance).Position;
+                    double target = AdvanceAlignment(stops, advance) switch
+                    {
+                        WordTabAlignment.Right => stop - following,
+                        WordTabAlignment.Center => stop - following / 2,
+                        _ => stop,
+                    };
+
+                    advance = Math.Max(0, target);
+                    index++;
+                    firstOnLine = false;
+
+                    // A stop past the right margin pushes the line over: Word ends it.
+                    if (available >= 0 && advance > available)
+                        break;
+
+                    continue;
+                }
+
+                if (character.Value == ' ')
+                {
+                    // A space is kept only when the word after it stays on this line;
+                    // otherwise it is the break, and it is dropped. A line never begins
+                    // with one, or every wrapped line after the first would start late.
+                    int next = index;
+                    while (next < characters.Count && characters[next].Value == ' ')
+                        next++;
+
+                    if (firstOnLine)
+                    {
+                        index = next;
+                        continue;
+                    }
+
+                    double spaceWidth = Width(characters[index], widths) * (next - index);
+                    double wordWidth = next < characters.Count ? WidthOfWord(characters, next, widths) : 0;
+
+                    if (next >= characters.Count || advance + spaceWidth + wordWidth > available)
+                        break;
+
+                    Emit(character, advance);
+                    advance += spaceWidth;
+                    index = next;
+                    firstOnLine = false;
+                    continue;
+                }
+
+                double characterWidth = Width(character, widths);
+                if (!firstOnLine && advance + characterWidth > available)
+                    break;
+
+                Emit(character, advance);
+                advance += characterWidth;
+                firstOnLine = false;
+            }
+
+            Flush();
+
+            lines.Add(BuildLine(fragments, advance, options, origin));
+        }
+
+        if (lines.Count == 0)
+            lines.Add(new LaidLine { Height = 0, Fragments = [] });
+
+        return lines;
+    }
+
+    /// <summary>
+    /// Turns a finished line's fragments and advance into the laid-out line, applying the
+    /// paragraph's alignment and line-spacing rule.
+    /// </summary>
+    private static LaidLine BuildLine(
+        List<TextFragment> fragments, double advance, TextLayoutOptions options, double origin)
+    {
+        double available = options.Width - options.LeftIndent - options.RightIndent;
+        double offset = options.Alignment switch
+        {
+            WordAlignment.Center => Math.Max(0, (available - advance) / 2),
+            WordAlignment.Right => Math.Max(0, available - advance),
+            // Justify needs inter-word spacing distribution; the plan records it as
+            // deferred, and laying it out as left is what "deferred" means here.
+            _ => 0,
+        };
+
+        var positioned = fragments
+            .Select(fragment => fragment with { X = origin + offset + fragment.X })
+            .ToArray();
+
+        return new LaidLine
+        {
+            Height = LineHeight(positioned, options),
+            Fragments = positioned,
+        };
+    }
+
+    /// <summary>
+    /// The line's height: the tallest font on the line, read through the paragraph's
+    /// line-spacing rule.
+    /// </summary>
+    private static double LineHeight(IReadOnlyList<TextFragment> fragments, TextLayoutOptions options)
+    {
+        double natural = 0;
+        foreach (var fragment in fragments)
+            natural = Math.Max(natural, fragment.Font.SizePt);
+
+        if (options.LineSpacing is not double value)
+            return natural;
+
+        return options.LineSpacingRule switch
+        {
+            WordLineSpacingRule.Exactly => value,
+            WordLineSpacingRule.AtLeast => Math.Max(natural, value),
+            WordLineSpacingRule.Single => natural,
+            // Multiple, and the bare-value reading D3.2 shipped: a height multiplier.
+            _ => natural * value,
+        };
+    }
+
+    /// <summary>
+    /// The advance of one character, memoised per (font, character) so a paragraph of a
+    /// thousand characters measures a few dozen distinct glyphs rather than a thousand.
+    /// </summary>
+    private double Width(Ch character, Dictionary<Ch, double> widths)
+    {
+        if (!widths.TryGetValue(character, out double width))
+        {
+            width = _measurer.MeasureWidth(character.Font, character.Value.ToString());
+            widths[character] = width;
+        }
+
+        return width;
+    }
+
+    /// <summary>The advance of the word starting at <paramref name="start"/>.</summary>
+    private double WidthOfWord(IReadOnlyList<Ch> characters, int start, Dictionary<Ch, double> widths)
+    {
+        double width = 0;
+        int index = start;
+        while (index < characters.Count && characters[index].Value != ' ' && characters[index].Value != '\t')
+        {
+            width += Width(characters[index], widths);
+            index++;
+        }
+
+        return width;
+    }
+
+    /// <summary>
+    /// The advance of the text following a tab, up to the next space, tab or end of the
+    /// paragraph — the span a right- or centre-aligned stop places.
+    /// </summary>
+    private double MeasureAhead(IReadOnlyList<Ch> characters, int start, Dictionary<Ch, double> widths)
+    {
+        double width = 0;
+        int index = start;
+        while (index < characters.Count && characters[index].Value != ' ' && characters[index].Value != '\t')
+        {
+            width += Width(characters[index], widths);
+            index++;
+        }
+
+        return width;
+    }
+
+    /// <summary>
+    /// The alignment of the stop a tab at <paramref name="advance"/> lands on, so the tab
+    /// handler can place the text that follows it.
+    /// </summary>
+    private static WordTabAlignment AdvanceAlignment(WordTabStop[] stops, double advance) =>
+        FirstStop(stops, advance).Alignment;
+
+    /// <summary>
+    /// The first stop after <paramref name="advance"/>: the paragraph's own when it has
+    /// one left, otherwise the next position on Word's default grid.
+    /// </summary>
+    private static WordTabStop FirstStop(WordTabStop[] stops, double advance)
+    {
+        foreach (var stop in stops)
+        {
+            if (stop.Position > advance + 1e-9)
+                return stop;
+        }
+
+        double interval = DefaultTabIntervalPt;
+        return new WordTabStop((Math.Floor(advance / interval) + 1) * interval, WordTabAlignment.Left);
+    }
+
+    /// <summary>
+    /// The paragraph's runs as a flat character stream, each character carrying the font
+    /// it is set in — with a super/subscript run's size already scaled, because the
+    /// scaling changes the advance and therefore where the line breaks.
+    /// </summary>
+    private static List<Ch> Flatten(IReadOnlyList<ResolvedRun> runs)
+    {
+        var characters = new List<Ch>();
+        foreach (var run in runs)
+        {
+            if (string.IsNullOrEmpty(run.Text))
+                continue;
+
+            var font = Scale(run);
+            double baseline = BaselineShift(run, font.SizePt);
+            foreach (var value in run.Text)
+                characters.Add(new Ch(value, font) { Baseline = baseline });
+        }
+
+        return characters;
+    }
+
+    /// <summary>A super/subscript run's font, at the scaled size; a normal run's own.</summary>
+    private static FontSpec Scale(ResolvedRun run) =>
+        run.VerticalText is WordVerticalTextAlignment.Normal or null
+            ? run.Font
+            : run.Font.WithSize(run.Font.SizePt * ScriptScale);
+
+    /// <summary>
+    /// How far a super/subscript run's baseline sits from the line's, in points: negative
+    /// raises it, positive lowers it. Normal text sits on the baseline.
+    /// </summary>
+    private static double BaselineShift(ResolvedRun run, double parentSizePt) =>
+        run.VerticalText switch
+        {
+            WordVerticalTextAlignment.Superscript => -parentSizePt * SuperscriptEm,
+            WordVerticalTextAlignment.Subscript => parentSizePt * SubscriptEm,
+            _ => 0,
+        };
+
+    /// <summary>One character of a paragraph, with the font it is set in.</summary>
+    /// <param name="Value">The character.</param>
+    /// <param name="Font">The font the character is set in.</param>
+    private readonly record struct Ch(char Value, FontSpec Font)
+    {
+        /// <summary>The baseline's offset from the line's, in points.</summary>
+        public double Baseline { get; init; }
+    }
+}
