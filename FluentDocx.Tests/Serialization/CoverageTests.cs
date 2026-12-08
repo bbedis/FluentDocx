@@ -661,13 +661,19 @@ public class CoverageTests
     }
 
     [Fact]
-    public void RoundTrip_EmptyStyles_DocsNoStylesPart()
+    public void RoundTrip_EmptyStyles_DocsDefaultStylesPart()
     {
         var bytes = RenderDocx(WordDocument.Create()
             .AddParagraph("No styles"));
 
         using var d = WordprocessingDocument.Open(new MemoryStream(bytes), false);
-        Assert.Null(d.MainDocumentPart!.StyleDefinitionsPart);
+        // Every document now carries Word's default template styles, even when
+        // the model registered none — that is what makes it inherit Word's look.
+        var styles = d.MainDocumentPart!.StyleDefinitionsPart!.Styles!;
+        var normal = styles.Elements<Style>().FirstOrDefault(s => s.StyleId?.Value == "Normal");
+        Assert.NotNull(normal);
+        Assert.NotNull(styles.GetFirstChild<DocDefaults>());
+        Assert.NotNull(styles.Descendants<Style>().FirstOrDefault(s => s.StyleId?.Value == "Heading1"));
     }
 
     // ---- OpenXmlDocxSerializer — section break ----

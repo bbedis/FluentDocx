@@ -75,7 +75,7 @@ Tables contain `WordRow`s; rows contain `WordCell`s. All support polymorphic `Ap
 
 ## Quality Gate
 
-- **Test coverage ≥ 95%** — every new feature (unit tests + integration tests) must push total coverage to at least 95%. This is a hard rule: before any commit that introduces or modifies code, run `dotnet test --collect:"Coverage"`. If the reported line/branch coverage is below 95%, the commit is not ready. No exceptions.
+- **Test coverage ≥ 95%** — every new feature (unit tests + integration tests) must push total coverage to at least 95%. This is a hard rule: before any commit that introduces or modifies code, run `dotnet test --collect:"XPlat Code Coverage"` (coverlet.collector's only registered friendly name; `--collect:"Coverage"` finds no collector and silently collects nothing). Reports land in `<TestProject>/TestResults/<guid>/coverage.cobertura.xml`. If the reported line/branch coverage is below 95%, the commit is not ready. No exceptions.
 - Every public API method must have at least one unit test exercising its direct path.
 - Integration tests must verify both `.docx` (XML inspection) and `.pdf` (smoke test) outputs.
 - All tests must pass after every task: `dotnet test`.

@@ -289,8 +289,9 @@ public class OpenXmlDocxSerializerTests
 
         using var d = WordprocessingDocument.Open(new MemoryStream(bytes), false);
         var stylesPart = d.MainDocumentPart!.StyleDefinitionsPart!;
+        // The default template styles come first; pick the registered one by id.
         var styleElement = stylesPart.Styles!.Descendants<DocumentFormat.OpenXml.Wordprocessing.Style>()
-            .First();
+            .First(s => s.StyleId?.Value == "MyBoldGeorgia");
 
         // Find the RunFonts inside this style's StyleRunProperties.
         var styleRPr = styleElement.Descendants<DocumentFormat.OpenXml.Wordprocessing.StyleRunProperties>()
