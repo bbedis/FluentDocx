@@ -21,9 +21,9 @@ public sealed record CvSection(string Title, List<string> Bullets);
 /// <code>
 /// var spec = new CvClassicSpec
 /// {
-///     Name = "BADIS Bacem",
+///     Name = "Jeanne Martin",
 ///     Subtitle = "Candidature : Conducteur de navette entreprise",
-///     Contact = "Email : bbedis@gmail.com",
+///     Contact = "Email : jeanne.martin@example.com",
 ///     Sections = { new CvSection("PROFIL", new[] { "20 ans d'expérience." }) },
 /// };
 /// var doc = CvClassicTemplate.Build(spec);

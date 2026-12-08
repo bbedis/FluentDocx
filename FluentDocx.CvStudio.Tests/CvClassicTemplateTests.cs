@@ -16,7 +16,7 @@ namespace FluentDocx.CvStudio.Tests;
 public class CvClassicTemplateTests
 {
     /// <summary>Where the built CV lands.</summary>
-    public const string TargetPath = "/Users/bacembadis/Downloads/CV_chauffeur_navette_fluentdocx.docx";
+    public string TargetPath = $"{Path.GetTempPath()}/{Guid.NewGuid():N}.docx";
 
     /// <summary>
     /// The shuttle-driver CV as the spec it was written from: name, subtitle, contact line,

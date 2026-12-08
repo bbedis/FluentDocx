@@ -1,3 +1,4 @@
+using Bogus;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Validation;
 using DocumentFormat.OpenXml.Wordprocessing;
@@ -40,14 +41,15 @@ public class TrackedChangesTests
     public void Insertion_EmitsWInsWrappingARun()
     {
         var doc = WordDocument.Create();
+        var author = new Faker().Name.FullName();
         doc.AddElements([new WordRevision(WordRevisionKind.Insertion, "added")
-            { Author = "Bacem", Date = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc) }]);
+            { Author = author, Date = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc) }]);
 
         using var d = WordprocessingDocument.Open(new MemoryStream(Render(doc)), false);
         var body = d.MainDocumentPart!.Document!.Body!;
 
         var ins = Assert.Single(body.Descendants<InsertedRun>());
-        Assert.Equal("Bacem", ins.Author!.Value);
+        Assert.Equal(author, ins.Author!.Value);
         Assert.Equal("added", ins.Descendants<Text>().Single().Text);
         Assert.Empty(body.Descendants<DeletedRun>());
     }
@@ -132,9 +134,10 @@ public class TrackedChangesTests
     [Fact]
     public void Revision_ApplyTo_ClonesIntoTarget()
     {
+        var author = new Faker().Name.FullName();
         var source = new WordRevision(WordRevisionKind.Deletion, "text")
         {
-            Author = "Bacem",
+            Author = author,
             Date = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
             RevisionId = 7,
         };
@@ -145,7 +148,7 @@ public class TrackedChangesTests
         var clone = Assert.Single(target.Elements.OfType<WordRevision>());
         Assert.Equal(WordRevisionKind.Deletion, clone.Kind);
         Assert.Equal("text", clone.Text);
-        Assert.Equal("Bacem", clone.Author);
+        Assert.Equal(author, clone.Author);
         Assert.Equal(source.Date, clone.Date);
         Assert.Equal(7, clone.RevisionId);
         Assert.NotSame(source, clone);

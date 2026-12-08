@@ -1,3 +1,4 @@
+using Bogus;
 using FluentDocx.Model;
 using FluentDocx.Serialization;
 
@@ -160,15 +161,16 @@ public class WordDocumentTests
     [Fact]
     public void PropertiesModel_ExposesTheConfiguredMetadata()
     {
+        var author = new Faker().Name.FullName();
         var doc = WordDocument.Create()
             .Properties(p =>
             {
-                p.Author = "Bacem";
+                p.Author = author;
                 p.Title = "Rapport";
             });
 
         // The accessor is the read side of Properties(...): same instance, same values.
-        Assert.Equal("Bacem", doc.PropertiesModel.Author);
+        Assert.Equal(author, doc.PropertiesModel.Author);
         Assert.Equal("Rapport", doc.PropertiesModel.Title);
         Assert.Same(doc.Model.Properties, doc.PropertiesModel);
     }
