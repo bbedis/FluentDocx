@@ -325,7 +325,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         public void Visit(WordListItem listItem, IRenderTarget? _)
         {
-            var para = BuildListItemParagraph(listItem.IsNumbered, listItem.Text);
+            var para = BuildListItemParagraph(listItem);
             if (_numberingNumId is not null)
                 ApplyNumberingProperties(para, _numberingNumId!, listItem.IsNumbered);
             _body.AppendChild(para);
@@ -1369,21 +1369,34 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         return new Paragraph(xml);
     }
 
-    private static Paragraph BuildListItemParagraph(bool isNumbered, string text)
+    private static Paragraph BuildListItemParagraph(WordListItem item)
     {
         var pPr = new DocumentFormat.OpenXml.Wordprocessing.ParagraphProperties();
 
-        // The list's fixed indent, expressed in the model's unit (points) and
-        // built by the same helper the paragraph path uses — 720 twips is 36
-        // points, and the conversion lives in one place. A hanging indent (not
-        // a first-line one): the bullet sits 360 twips left of the text, and
-        // wrapped lines align with the text, matching the numbering definition.
-        if (BuildIndentation(36, null, null, 18) is { } indentation)
+        // The List Paragraph style carries contextualSpacing, so consecutive
+        // bullets collapse the gap between them — and, being style-scoped, the
+        // collapse stops at the section header, keeping the gap python-docx's
+        // List Bullet gives. A direct contextualSpacing would collapse that
+        // gap too and the sections would run together. The SDK 3.5 binding
+        // exposes no pStyle class, so the element arrives as XML first — CT_PPr
+        // puts it ahead of everything else anyway.
+        pPr.InnerXml = "<w:pStyle xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"" +
+                       " w:val=\"ListParagraph\"/>";
+
+        // The list's indent, expressed in the model's unit (points) and built by
+        // the same helper the paragraph path uses. A hanging indent (not a
+        // first-line one): the bullet sits at the line start (360 left, 360
+        // hanging puts it at 0) and the numbering's tab stop lands the text at
+        // 360 — Word's own List Bullet geometry. A list that states its own
+        // indent overrides both numbers; null keeps the fixed 18/18.
+        var left = item.LeftIndent ?? 18;
+        var hanging = item.HangingIndent ?? 18;
+        if (BuildIndentation(left, null, null, hanging) is { } indentation)
             pPr.AppendChild(indentation);
 
         var para = new Paragraph();
         para.PrependChild(pPr);
-        para.AppendChild(new Run(new Text(text ?? string.Empty) { Space = SpaceProcessingModeValues.Preserve }));
+        para.AppendChild(new Run(new Text(item.Text) { Space = SpaceProcessingModeValues.Preserve }));
         return para;
     }
 
@@ -1406,7 +1419,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
       <w:numFmt w:val=""bullet""/>
       <w:lvlText w:val=""&#61623;""/>
       <w:lvlJc w:val=""left""/>
-      <w:pPr><w:ind w:left=""720"" w:hanging=""360""/></w:pPr>
+      <w:pPr><w:tabs><w:tab w:val=""num"" w:pos=""360""/></w:tabs><w:ind w:left=""360"" w:hanging=""360""/></w:pPr>
       <w:rPr><w:rFonts w:ascii=""Symbol"" w:hAnsi=""Symbol"" w:hint=""default""/></w:rPr>
     </w:lvl>
   </w:abstractNum>
@@ -1453,8 +1466,15 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         newPPr.InnerXml = numPrXml;
         if (existingPPr != null)
+        {
+            // CT_PPr order: pStyle precedes numPr — the style clone goes in
+            // first, everything else after the numbering reference.
+            foreach (var child in existingPPr.ChildElements.Where(c => c.LocalName == "pStyle"))
+                newPPr.InsertAt(child.CloneNode(true), 0);
             foreach (var child in existingPPr.ChildElements.ToList())
-                newPPr.AppendChild(child.CloneNode(true));
+                if (child.LocalName != "pStyle")
+                    newPPr.AppendChild(child.CloneNode(true));
+        }
 
         para.PrependChild(newPPr);
     }

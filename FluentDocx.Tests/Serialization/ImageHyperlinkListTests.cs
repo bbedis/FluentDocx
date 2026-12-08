@@ -159,7 +159,7 @@ public class ImageHyperlinkListTests
     public void AddBullet_NullText_AllowsEmpty()
     {
         var doc = WordDocument.Create();
-        doc.AddBullet(null!);
+        doc.AddBullet((string)null!);
         var item = Assert.Single(doc.Elements.OfType<WordListItem>());
         Assert.True(!item.IsNumbered);
     }

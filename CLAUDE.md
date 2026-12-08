@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## State
 
-Build from zero, green on net8/9/10. The library covers v3.2 fully:
+Build from zero, green on net10 (amended 2026-12-08: net8/9 dropped — they only produced Pkcs TFM warnings and nothing tests them). The library covers v3.2 fully:
 paragraphs, headings (1–9), tables with borders, cell shading, col-span, repeat header / cell config, per-paragraph and per-cell formatting (bold / italic / size / font name / color / alignment / spacing), document-global header & footer with PAGE/NUMPAGES fields, section breaks, images, hyperlinks, bulleted & numbered lists, named styles, document properties, template token replace, and multi-document merge — across both `.docx` and `.pdf`.
 
 Design docs are the source of truth under `docs/superpowers/`:
@@ -15,7 +15,7 @@ v1: `2026-11-20-fluentdocx-design.md`, v2 slice 1:
 ## Goal
 
 FluentDocx: a modern, fluent .NET library to create and manipulate Word `.docx` files with no
-Microsoft Office dependency, plus PDF export. Multi-targets .NET 8/9/10.
+Microsoft Office dependency, plus PDF export. Targets .NET 10 (amended 2026-12-08: was .NET 8/9/10).
 
 ## Hard constraints (do not violate)
 
@@ -30,6 +30,7 @@ Microsoft Office dependency, plus PDF export. Multi-targets .NET 8/9/10.
   | `PdfPig` | Apache-2.0 | 0.1.16 | PDF → `.docx` — text, per-glyph geometry, images |
   | `SkiaSharp` | MIT | 4.159.0 | `.docx` → image rasterization |
   | `BenchmarkDotNet` | MIT | — | benchmarks; **test-only**, never referenced by a shipped assembly |
+  | `Bogus` | MIT | 35.6.5 | fake CV data for CvStudio tests; **test-only**, never referenced by a shipped assembly |
 
 - **Clean boundary**: the public API must never leak Open XML SDK, QuestPDF, PdfPig or SkiaSharp types. The in-memory document model is the public surface. Extended 2026-12-06 to cover the new dependencies — a converter's input types must not appear in signatures either.
 - "Zero binary" means no *install-time* system binary. Bundling a font (QuestPDF ships Lato) as a package resource is allowed. **`SkiaSharp` is an accepted exception**: it ships platform-native assets (`SkiaSharp.NativeAssets.macOS`, `.Win32`, `.Linux`, …) *inside* NuGet packages rather than requiring a separately installed binary. This is the same approach Aspose.Words takes — its NuGet package pulls `SkiaSharp` ≥ 4.152.1. The trade-off is accepted knowingly: the output becomes platform-specific and the package larger.
@@ -82,7 +83,7 @@ Tables contain `WordRow`s; rows contain `WordCell`s. All support polymorphic `Ap
 
 ## Workflow
 
-- Build: `dotnet build` (multi-targets net8/9/10)
+- Build: `dotnet build` (net10 only)
 - Test all: `dotnet test`
 - Single test: `dotnet test --filter "FullyQualifiedName~NameOfTest"`
 - Run sample: `dotnet run --project FluentDocx.Samples`

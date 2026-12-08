@@ -352,7 +352,7 @@ public class Phase2CoverageTests
     }
 
     [Fact]
-    public void SaveAsAsync_DocxExtension_ProducesValidDocx()
+    public async Task SaveAsAsync_DocxExtension_ProducesValidDocx()
     {
         var doc = WordDocument.Create()
             .AddParagraph("async test");
@@ -360,7 +360,7 @@ public class Phase2CoverageTests
         var tempPath = Path.GetTempFileName() + ".docx";
         try
         {
-            doc.SaveAsAsync(tempPath).GetAwaiter().GetResult();
+            await doc.SaveAsAsync(tempPath);
             Assert.True(File.Exists(tempPath));
             var bytes = File.ReadAllBytes(tempPath);
             Assert.True(bytes.Length > 100);
@@ -369,7 +369,7 @@ public class Phase2CoverageTests
     }
 
     [Fact]
-    public void SavePdfAsync_ProducesValidPdf()
+    public async Task SavePdfAsync_ProducesValidPdf()
     {
         var doc = WordDocument.Create()
             .AddParagraph("pdf async");
@@ -377,7 +377,7 @@ public class Phase2CoverageTests
         var tempPath = Path.GetTempFileName() + ".pdf";
         try
         {
-            doc.SavePdfAsync(tempPath).GetAwaiter().GetResult();
+            await doc.SavePdfAsync(tempPath);
             Assert.True(File.Exists(tempPath));
             var bytes = File.ReadAllBytes(tempPath);
             Assert.True(bytes.Length > 4);
@@ -556,6 +556,6 @@ public class Phase2CoverageTests
 
         var clonedTables = cloneDoc.Elements.OfType<WordTable>().ToList();
         Assert.Single(clonedTables);
-        Assert.Equal(1, clonedTables[0].Rows.Count);
+        Assert.Single(clonedTables[0].Rows);
     }
 }

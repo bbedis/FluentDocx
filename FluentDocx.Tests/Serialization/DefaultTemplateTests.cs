@@ -190,7 +190,8 @@ public class DefaultTemplateTests
         Assert.Contains("<w:lvlText w:val=\"&#61623;\"", xml);          // the Symbol bullet glyph
         Assert.Contains("<w:rFonts w:ascii=\"Symbol\" w:hAnsi=\"Symbol\"", xml);
         Assert.Contains("<w:lvlJc w:val=\"left\"/>", xml);
-        Assert.Contains("<w:ind w:left=\"720\" w:hanging=\"360\"/>", xml);
+        Assert.Contains("<w:tabs><w:tab w:val=\"num\" w:pos=\"360\"/></w:tabs>", xml);
+        Assert.Contains("<w:ind w:left=\"360\" w:hanging=\"360\"/>", xml);
         // CT_Numbering order: every abstractNum before every num. The trailing
         // space keeps the search off <w:abstractNumId>.
         Assert.True(xml.IndexOf("<w:abstractNum ", StringComparison.Ordinal)
@@ -211,5 +212,42 @@ public class DefaultTemplateTests
         var firstNum = xml.IndexOf("<w:num ", StringComparison.Ordinal);
         Assert.True(lastAbstract < firstNum, "both abstractNums must precede both nums");
         Assert.Contains("<w:lvlText w:val=\"%1.\" />", xml);
+    }
+
+    [Fact]
+    public void BulletIndent_SetterOverridesTheFixedGeometry_WithExplicitValues()
+    {
+        var bytes = RenderDocx(WordDocument.Create()
+            .AddBullet(b =>
+            {
+                b.Text = "x";
+                b.LeftIndent = 24;
+                b.HangingIndent = 12;
+            }));
+
+        using var d = WordprocessingDocument.Open(new MemoryStream(bytes), false);
+        var ind = d.MainDocumentPart!.Document!.Body!
+            .Descendants<Indentation>().Single();
+
+        // 24 pt → 480 twips left, 12 pt → 240 hanging — the caller's numbers, not
+        // the template's fixed 18/18.
+        Assert.Equal("480", ind.Left?.Value);
+        Assert.Equal("240", ind.Hanging?.Value);
+    }
+
+    [Fact]
+    public void BulletParagraph_CarriesListParagraphStyle_SoConsecutiveBulletsStayTight()
+    {
+        var bytes = RenderDocx(WordDocument.Create()
+            .AddBullet("one")
+            .AddBullet("two"));
+
+        using var d = WordprocessingDocument.Open(new MemoryStream(bytes), false);
+        var docXml = ReadPartXml(d.MainDocumentPart!);
+
+        // The style is what collapses the gap between bullets — style-scoped, so
+        // the collapse stops at a section header instead of running sections together.
+        // The SDK keeps the xmlns on the element, so count the style id, not the tag.
+        Assert.Equal(2, docXml.Split("ListParagraph").Length - 1);
     }
 }

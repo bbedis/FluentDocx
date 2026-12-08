@@ -37,7 +37,7 @@ public class CellBorderTests
             .Descendants<TableCellBorders>().ToList();
     }
 
-    private static string Val(BorderType border) => border.Val.ToString().ToLowerInvariant();
+    private static string? Val(BorderType border) => border.Val?.ToString()?.ToLowerInvariant();
 
     [Fact]
     public void CellBorder_NamedSideOnly_EmitsThatSideAndNilElsewhere()

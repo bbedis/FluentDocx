@@ -445,6 +445,20 @@ public sealed class WordDocument : IDisposable
         return this;
     }
 
+    /// <summary>
+    /// Adds a bulleted list item whose text and geometry the caller sets —
+    /// <c>AddBullet(item =&gt; { item.Text = …; item.LeftIndent = 24; })</c> — instead of
+    /// the template's fixed indent.
+    /// </summary>
+    public WordDocument AddBullet(Action<WordListItem> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        var item = new WordListItem(string.Empty, isNumbered: false);
+        configure(item);
+        _model.Add(item);
+        return this;
+    }
+
     #endregion
 
     #region Footnotes and endnotes
