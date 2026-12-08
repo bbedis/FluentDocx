@@ -1,3 +1,4 @@
+using Bogus;
 using FluentDocx.Model;
 using FluentDocx.Serialization;
 
@@ -22,9 +23,10 @@ public class CorePropertiesTests
     public void RoundTrip_EveryCoreProperty_ReadsBack()
     {
         var doc = WordDocument.Create();
+        var author = new Faker().Name.FullName();
         doc.Properties(p =>
         {
-            p.Author = "Bacem";
+            p.Author = author;
             p.Title = "A Report";
             p.Subject = "Testing";
             p.Keywords = "alpha, beta";
@@ -40,7 +42,7 @@ public class CorePropertiesTests
         using var source = new MemoryStream(Render(doc));
         var props = EngineOptions.Default.DocxLoader().ExtractProperties(source);
 
-        Assert.Equal("Bacem", props.Author);
+        Assert.Equal(author, props.Author);
         Assert.Equal("A Report", props.Title);
         Assert.Equal("Testing", props.Subject);
         Assert.Equal("alpha, beta", props.Keywords);
