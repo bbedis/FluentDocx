@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using Bogus;
+using Xunit.Abstractions;
 
 namespace FluentDocx.CvStudio.Tests;
 
