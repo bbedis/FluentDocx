@@ -362,9 +362,11 @@ public class ParagraphLayoutTests
         var ind = d.MainDocumentPart!.Document!.Body!
             .Descendants<Indentation>().Single();
 
-        // 720 twips, as before — the list's fixed indent, now built in the model's units.
+        // 720 twips left, 360 hanging — the bullet sits left of the text and
+        // wrapped lines align with it, matching the numbering definition.
         Assert.Equal("720", ind.Left?.Value);
-        Assert.Equal("720", ind.FirstLine?.Value);
+        Assert.Equal("360", ind.Hanging?.Value);
+        Assert.Null(ind.FirstLine);
     }
 
     #endregion

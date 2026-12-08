@@ -52,9 +52,12 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         var headerId = headerPart is null ? null : mainDocument.GetIdOfPart(headerPart);
         var footerId = footerPart is null ? null : mainDocument.GetIdOfPart(footerPart);
 
-        // Emit named styles part if any styles were registered.
-        StyleDefinitionsPart? stylesPart = null;
-        if (model.Styles.Count > 0)
+        // Emit the styles part: Word's default template styles (docDefaults,
+        // Normal, Heading 1–9, Title, …) always, plus any named styles the
+        // model registered. Always emitting them means every document
+        // FluentDocx writes inherits Word's own look — the same way a
+        // python-docx document starts from Word's template — instead of
+        // whatever bare defaults the viewer happens to apply.
         {
             // A table style *is* a named style — the same registry, no parallel
             // one. A style a table references is therefore written as a table
@@ -65,10 +68,6 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
                 .Where(name => !string.IsNullOrEmpty(name))
                 .ToHashSet();
 
-            stylesPart = mainDocument.AddNewPart<StyleDefinitionsPart>();
-            // A deterministic relationship id (E.0), so the same document always
-            // names this part the same way.
-            mainDocument.ChangeIdOfPart(stylesPart, "rIdStyles");
             var stylesDoc = new DocumentFormat.OpenXml.Wordprocessing.Styles();
             foreach (var style in model.Styles)
             {
@@ -102,8 +101,27 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
                 stylesDoc.Append(styleElement);
             }
-            stylesPart.Styles = stylesDoc;
+
+            var stylesPart = mainDocument.AddNewPart<StyleDefinitionsPart>();
+            // A deterministic relationship id (E.0), so the same document always
+            // names this part the same way.
+            mainDocument.ChangeIdOfPart(stylesPart, "rIdStyles");
+            stylesPart.FeedData(new System.IO.MemoryStream(
+                System.Text.Encoding.UTF8.GetBytes(DefaultTemplate.StylesXmlWith(stylesDoc))));
         }
+
+        // Word's design tokens: the theme the default styles reference (fonts
+        // and colours) and the font table, both carrying the same Office theme
+        // values a python-docx document inherits from Word's template.
+        var themePart = mainDocument.AddNewPart<ThemePart>();
+        mainDocument.ChangeIdOfPart(themePart, "rIdTheme");
+        themePart.FeedData(new System.IO.MemoryStream(
+            System.Text.Encoding.UTF8.GetBytes(DefaultTemplate.ThemeXml)));
+
+        var fontTablePart = mainDocument.AddNewPart<FontTablePart>();
+        mainDocument.ChangeIdOfPart(fontTablePart, "rIdFontTable");
+        fontTablePart.FeedData(new System.IO.MemoryStream(
+            System.Text.Encoding.UTF8.GetBytes(DefaultTemplate.FontTableXml)));
 
         // Set document metadata.
         var pkgProps = wordDoc.PackageProperties;
@@ -576,7 +594,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         // Page size — default: 8.5x11in Portrait. Landscape: swap W/H and say so,
         // because w:orient is what Word reads. w:pgSz follows the references and
-        // the section type in CT_SectPr, so it is appended last.
+        // the section type in CT_SectPr.
         var landscape = orientation == WordPageOrientation.Landscape;
         sectionProperties.AppendChild(new PageSize
         {
@@ -584,6 +602,24 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             Height = landscape ? (uint)12240 : (uint)15840,
             Orient = landscape ? PageOrientationValues.Landscape : null,
         });
+
+        // Page margins — the same defaults Word's own template carries
+        // (1" top/bottom, 1.25" left/right, 0.5" header/footer, twips). Without
+        // a w:pgMar every viewer guesses its own margins. CT_SectPr order after
+        // w:pgSz: w:pgMar, then w:cols, then — much later — w:docGrid.
+        sectionProperties.AppendChild(new PageMargin
+        {
+            Top = 1440,
+            Right = 1800,
+            Bottom = 1440,
+            Left = 1800,
+            Header = 720,
+            Footer = 720,
+            Gutter = 0,
+        });
+        // w:space is exposed as StringValue by the SDK 3.x schema binding.
+        sectionProperties.AppendChild(new Columns { Space = "720" });
+        sectionProperties.AppendChild(new DocGrid { LinePitch = 360 });
 
         return sectionProperties;
     }
@@ -1339,8 +1375,10 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         // The list's fixed indent, expressed in the model's unit (points) and
         // built by the same helper the paragraph path uses — 720 twips is 36
-        // points, and the conversion lives in one place.
-        if (BuildIndentation(36, null, 36, null) is { } indentation)
+        // points, and the conversion lives in one place. A hanging indent (not
+        // a first-line one): the bullet sits 360 twips left of the text, and
+        // wrapped lines align with the text, matching the numbering definition.
+        if (BuildIndentation(36, null, null, 18) is { } indentation)
             pPr.AppendChild(indentation);
 
         var para = new Paragraph();
@@ -1356,29 +1394,40 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         // names this part the same way.
         main.ChangeIdOfPart(numberingPart, "rIdNumbering");
         
-        // Bullet abstractNum with bullet style
+        // CT_Numbering is a sequence: every abstractNum first, then every num.
+        // The bullet level names its glyph (the Symbol font's U+F0B7) and its
+        // justification, and carries the hanging indent — without a lvlText the
+        // viewer has no bullet to draw.
         var xml = @"<?xml version=""1.0"" encoding=""utf-8""?>
 <w:numbering xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main"">
   <w:abstractNum w:abstractNumId=""0"">
     <w:lvl w:ilvl=""0"">
+      <w:start w:val=""1""/>
       <w:numFmt w:val=""bullet""/>
+      <w:lvlText w:val=""&#61623;""/>
+      <w:lvlJc w:val=""left""/>
       <w:pPr><w:ind w:left=""720"" w:hanging=""360""/></w:pPr>
+      <w:rPr><w:rFonts w:ascii=""Symbol"" w:hAnsi=""Symbol"" w:hint=""default""/></w:rPr>
     </w:lvl>
   </w:abstractNum>
-  <w:num w:numId=""1"">
-    <w:prStart w:val=""1""/>
-    <w:abstractNumId w:val=""0""/>
-  </w:num>
 ";
         if (hasNumbers)
             xml += @"  <w:abstractNum w:abstractNumId=""1"">
     <w:lvl w:ilvl=""0"">
+      <w:start w:val=""1""/>
       <w:numFmt w:val=""decimal""/>
+      <w:lvlText w:val=""%1."" />
+      <w:lvlJc w:val=""left""/>
       <w:pPr><w:ind w:left=""720"" w:hanging=""360""/></w:pPr>
     </w:lvl>
   </w:abstractNum>
-  <w:num w:numId=""2"">
-    <w:prStart w:val=""1""/>
+";
+        xml += @"  <w:num w:numId=""1"">
+    <w:abstractNumId w:val=""0""/>
+  </w:num>
+";
+        if (hasNumbers)
+            xml += @"  <w:num w:numId=""2"">
     <w:abstractNumId w:val=""1""/>
   </w:num>
 ";
