@@ -156,9 +156,9 @@ public class SectionedTemplateTests
             // The ruled side is single; the sides the template did not rule are present but
             // nil — an absent side would inherit from the table style instead.
             var first = borders[0];
-            Assert.Equal("single", first.TopBorder!.Val.ToString().ToLowerInvariant());
-            Assert.Equal("nil", first.BottomBorder!.Val.ToString().ToLowerInvariant());
-            Assert.Equal("nil", first.LeftBorder!.Val.ToString().ToLowerInvariant());
+            Assert.Equal("single", first.TopBorder?.Val?.ToString()?.ToLowerInvariant());
+            Assert.Equal("nil", first.BottomBorder?.Val?.ToString()?.ToLowerInvariant());
+            Assert.Equal("nil", first.LeftBorder?.Val?.ToString()?.ToLowerInvariant());
         }
         finally
         {

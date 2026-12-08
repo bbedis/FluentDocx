@@ -362,9 +362,10 @@ public class ParagraphLayoutTests
         var ind = d.MainDocumentPart!.Document!.Body!
             .Descendants<Indentation>().Single();
 
-        // 720 twips left, 360 hanging — the bullet sits left of the text and
-        // wrapped lines align with it, matching the numbering definition.
-        Assert.Equal("720", ind.Left?.Value);
+        // 360 twips left, 360 hanging — the bullet sits at the line start and
+        // the text (and every wrapped line) lands at 360, matching Word's own
+        // List Bullet definition instead of indenting the glyph further.
+        Assert.Equal("360", ind.Left?.Value);
         Assert.Equal("360", ind.Hanging?.Value);
         Assert.Null(ind.FirstLine);
     }

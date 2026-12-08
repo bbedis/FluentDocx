@@ -54,9 +54,9 @@ public class RuleSerializationTests
         Assert.NotNull(line);
 
         return (
-            line!.Val!.ToString().ToLowerInvariant(),
-            line.Size!.Value,
-            line.Color!.Value!);
+            line?.Val?.ToString()?.ToLowerInvariant() ?? string.Empty,
+            line?.Size?.Value ?? 0,
+            line?.Color?.Value ?? string.Empty);
     }
 
     #region The rule
@@ -136,7 +136,7 @@ public class RuleSerializationTests
     }
 
     private static string ValOf(BorderType border)
-        => border.Val!.ToString().ToLowerInvariant();
+        => border.Val?.ToString()?.ToLowerInvariant() ?? string.Empty;
 
     [Fact]
     public void Table_BottomBorderOnly_EmitsBottomAndNilElsewhere()

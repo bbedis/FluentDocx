@@ -390,7 +390,7 @@ public class CoverageTests
             .FirstOrDefault();
 
         Assert.NotNull(tblBorders);
-        Assert.Equal("nil", tblBorders!.TopBorder!.Val.ToString().ToLowerInvariant());
+        Assert.Equal("nil", tblBorders!.TopBorder!.Val?.ToString()?.ToLowerInvariant());
     }
 
     [Fact]
@@ -657,7 +657,7 @@ public class CoverageTests
 
         Assert.NotNull(style);
         Assert.Null(style!.StyleRunProperties?.Bold); // first set was overwritten
-        Assert.NotNull(style.StyleRunProperties.Italic);
+        Assert.NotNull(style.StyleRunProperties?.Italic);
     }
 
     [Fact]

@@ -61,7 +61,7 @@ public class WordDocumentIntegrationTests
 
         Assert.NotEmpty(borders);
         var firstBorder = Assert.Single(borders);
-        Assert.Equal("double", firstBorder.TopBorder.Val.ToString().ToLowerInvariant());
+        Assert.Equal("double", firstBorder.TopBorder?.Val?.ToString()?.ToLowerInvariant());
     }
 
     [Fact]
@@ -76,7 +76,7 @@ public class WordDocumentIntegrationTests
 
         Assert.NotEmpty(borders);
         var firstBorder = Assert.Single(borders);
-        Assert.Equal("thick", firstBorder.TopBorder.Val.ToString().ToLowerInvariant());
+        Assert.Equal("thick", firstBorder.TopBorder?.Val?.ToString()?.ToLowerInvariant());
     }
 
     [Fact]
@@ -237,7 +237,7 @@ public class WordDocumentIntegrationTests
         var borders = table.Descendants<TableBorders>().ToList();
         Assert.NotEmpty(borders);
         var firstBorder = Assert.Single(borders);
-        Assert.Equal("dashsmallgap", firstBorder.TopBorder.Val.ToString().ToLowerInvariant());
+        Assert.Equal("dashsmallgap", firstBorder.TopBorder?.Val?.ToString()?.ToLowerInvariant());
     }
 
     [Fact]
@@ -251,7 +251,7 @@ public class WordDocumentIntegrationTests
         var borders = table.Descendants<TableBorders>().ToList();
         Assert.NotEmpty(borders);
         var firstBorder = Assert.Single(borders);
-        Assert.Equal("dotdash", firstBorder.TopBorder.Val.ToString().ToLowerInvariant());
+        Assert.Equal("dotdash", firstBorder.TopBorder?.Val?.ToString()?.ToLowerInvariant());
     }
 
     [Fact]
@@ -266,7 +266,7 @@ public class WordDocumentIntegrationTests
 
         Assert.NotEmpty(borders);
         var firstBorder = Assert.Single(borders);
-        Assert.Equal("nil", firstBorder.TopBorder.Val.ToString().ToLowerInvariant());
+        Assert.Equal("nil", firstBorder.TopBorder?.Val?.ToString()?.ToLowerInvariant());
     }
 
     #endregion
@@ -280,7 +280,7 @@ public class WordDocumentIntegrationTests
 
         using var doc = WordprocessingDocument.Open(new MemoryStream(bytes), false);
         var paras = doc.MainDocumentPart!.Document!.Body!.Elements<Paragraph>().ToList();
-        Assert.Equal(1, paras.Count);
+        Assert.Single(paras);
         Assert.Equal("Hello World", paras[0].InnerText);
     }
 
