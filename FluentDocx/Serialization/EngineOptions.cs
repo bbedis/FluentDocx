@@ -36,9 +36,10 @@ public sealed record EngineOptions
 
     /// <summary>
     /// Produces the <see cref="IPdfExporter"/> that writes <c>.pdf</c>.
-    /// Default: <see cref="QuestPdfExporter"/>.
+    /// Default: <see cref="SkiaPdfExporter"/> — the Skia layout engine, which renders the
+    /// model the way Word shows it rather than re-flowing it.
     /// </summary>
-    public Func<IPdfExporter> Pdf { get; init; } = () => new QuestPdfExporter();
+    public Func<IPdfExporter> Pdf { get; init; } = () => new SkiaPdfExporter();
 
     /// <summary>
     /// Produces the <see cref="IDocxLoader"/> that reads an existing <c>.docx</c>.
@@ -53,7 +54,7 @@ public sealed record EngineOptions
     public Func<IDocxRedactor> Redactor { get; init; } = () => new ExactMatchRedactor();
 
     /// <summary>
-    /// The default configuration: Open XML for <c>.docx</c>, QuestPDF for <c>.pdf</c>,
+    /// The default configuration: Open XML for <c>.docx</c>, Skia for <c>.pdf</c>,
     /// exact-match redaction.
     /// </summary>
     public static EngineOptions Default { get; } = new();

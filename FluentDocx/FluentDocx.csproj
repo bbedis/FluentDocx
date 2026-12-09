@@ -21,9 +21,9 @@
 
   <ItemGroup>
     <!-- Allowed dependencies ONLY. See CLAUDE.md hard constraints.
-         DocumentFormat.OpenXml (MIT) and QuestPDF (community license, free under $1M annual revenue). -->
+         DocumentFormat.OpenXml (MIT) for .docx; SkiaSharp (MIT) for .pdf — the Skia
+         layout engine replaced the QuestPDF exporter in v7 Phase G task 5. -->
     <PackageReference Include="DocumentFormat.OpenXml" Version="3.5.1" />
-    <PackageReference Include="QuestPDF" Version="2026.9.2" />
     <!-- v7 Phase E: CMS/PKCS#7 digital signatures (MIT, Microsoft first-party). -->
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="11.0.0" />
     <!-- v7 Phase G: the Skia PDF layout engine (SKDocument.CreatePdf writes vector PDF;

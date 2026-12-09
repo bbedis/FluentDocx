@@ -13,7 +13,7 @@ public class PdfTableTests
     private static byte[] Export(WordDocument doc)
     {
         var stream = new MemoryStream();
-        new QuestPdfExporter().Export(doc, stream);
+        new SkiaPdfExporter().Export(doc, stream);
         return stream.ToArray();
     }
 

@@ -27,4 +27,10 @@ internal sealed class ResolvedRun
     /// which is also what <see cref="WordVerticalTextAlignment.Normal"/> resolves to.
     /// </summary>
     public WordVerticalTextAlignment? VerticalText { get; init; }
+
+    /// <summary>
+    /// The resolved decorations — colour, underline, strike and highlight — after the
+    /// run's statements have been weighed against the paragraph's and the style's.
+    /// </summary>
+    public RunDecorations Decorations { get; init; }
 }

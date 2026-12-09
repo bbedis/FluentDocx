@@ -14,8 +14,8 @@ Target: **.NET 8 / 9 / 10**, latest stable C#, no Microsoft Office, no Word inte
 
 Two things FluentDocx is *not*:
 
-- **Not an Aspose.Words equivalent.** DOM-level feature coverage is reachable; **output fidelity is not**. Aspose ships its own page-layout engine (its NuGet package pulls `SkiaSharp` to do this). FluentDocx renders PDF through QuestPDF, a different engine with different characteristics. The gap is structural and is stated rather than hidden.
-- **Not a layout engine.** See above. Effort goes into the document object model and document operations, not into page geometry.
+- **Not an Aspose.Words equivalent.** DOM-level feature coverage is reachable; the long tail of Aspose's DOM surface is not. Aspose ships its own page-layout engine (its NuGet package pulls `SkiaSharp` to do this); since v7 Phase G FluentDocx ships the same kind of engine — the Skia layout engine draws the PDF the way Word shows the `.docx` — but the fidelity gap is narrower, not closed, and is stated rather than hidden.
+- **A layout engine, but a young one.** The Skia path paginates, breaks pages and lays out tables (v7 Phase G); it is the PDF's source of truth now. Effort still goes first into the document object model and document operations.
 
 ---
 
@@ -24,7 +24,7 @@ Two things FluentDocx is *not*:
 - **The in-memory document model is the source of truth.** Serializers consume it; they do not define it.
 - **Run-based model.** A paragraph is a sequence of runs, each carrying text plus formatting. This is what lets template replacement work across runs fragmented into multiple `<w:r>` elements.
 - **Stream-first I/O.** Operations accept and return `Stream`s where a stream is meaningful.
-- **Clean boundary.** The public API never leaks Open XML SDK, QuestPDF, PdfPig or SkiaSharp types. The document model is the public surface.
+- **Clean boundary.** The public API never leaks Open XML SDK, PdfPig or SkiaSharp types. The document model is the public surface.
 - **One assembly per genuine product.** An assembly boundary is earned by an independently versioned public contract that a different codebase compiles against — not by a plan's file list. This principle is why the layout is being collapsed (§4).
 
 ---
@@ -65,7 +65,7 @@ Two things FluentDocx is *not*:
 | **Determinism** | two saves of one document are byte-identical (SHA-256) — relationship ids, entry order, timestamps and the core-properties part are canonical (v7 §E.0) |
 | **Conversion** | `ToHtml()` — standalone HTML5; `ToMarkdown()` — CommonMark/GFM (v7 §F). Semantic where the format allows, inline markers where it does not |
 
-**Test state:** 888 tests pass (842 core + 46 CvStudio), 0 failures. Line coverage 97.67% (`FluentDocx`) — measured 2026-12-08 after v7 §F. Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `QuestPDF` 2026.9.2 + `System.Security.Cryptography.Pkcs` 11.0.0, nothing else. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
+**Test state:** 1042 tests pass (996 core + 46 CvStudio), 0 failures. Line coverage 97.94% (`FluentDocx`), 86.80% branch — measured 2026-12-09 after v7 Phase G. Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `SkiaSharp` 4.159.0 + `System.Security.Cryptography.Pkcs` 11.0.0; `QuestPDF` removed in Phase G task 5. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
 
 **python-docx formatting parity (v7 §D3/§D4) and deterministic output (§E.0) landed.** D3 closed the run-, paragraph- and table-level formatting gaps the python-docx comparison measured; D4 closed the tail (underline *styles*, the fourteen run decorations, right indent, page-break-before, the line-spacing rule, cell width, table alignment, autofit, tab leaders, core properties) and fixed the loader hyperlink defect D3's comparison surfaced. E.0 — the prerequisite for signatures — makes two saves of one document byte-identical by SHA-256; building it surfaced a third churn source the original repro missed (the core-properties part is named with a random GUID), recorded in the v7 plan. The measured comparison is `docs/features-gap-python-docx.md`.
 
@@ -170,10 +170,10 @@ Amended 2026-12-06 in `CLAUDE.md`. The previous rule — "OpenXml + QuestPDF, no
 | Package | License | Enables | Status |
 |---|---|---|---|
 | `DocumentFormat.OpenXml` | MIT | `.docx` read/write | **in use**, 3.5.1 |
-| `QuestPDF` | community (free under $1M revenue) | `.pdf` export | **in use**, 2026.9.2 |
+| `SkiaSharp` | MIT | `.pdf` export (Skia layout engine) + `.docx` → image | **in use**, 4.159.0 |
 | `System.Security.Cryptography.Pkcs` | MIT, Microsoft first-party | digital signatures — `SignedCms` signs and verifies CMS/PKCS#7 | **in use**, 11.0.0 (v7 §E) |
-| `PdfPig` | Apache-2.0 | PDF → `.docx` | permitted, not yet added |
-| `SkiaSharp` | MIT | `.docx` → image | permitted, **last priority** |
+| `PdfPig` | Apache-2.0 | PDF → `.docx`; test-only PDF reading in the validation suite | **test-only**, 0.1.16 |
+| ~~`QuestPDF`~~ | — | was `.pdf` export | **removed** 2026-12-09 (Phase G task 5) |
 | `BenchmarkDotNet` | MIT | benchmarks | permitted, test-only |
 
 `SkiaSharp` ships platform-native assets inside its NuGet packages rather than requiring an installed binary. That is an accepted, documented deviation — Aspose.Words takes the same approach.

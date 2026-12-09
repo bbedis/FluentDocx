@@ -26,7 +26,7 @@ What "as accurately as possible" means, bounded honestly:
 | Line breaking | Word's shaper + font metrics | Skia's own text measurement (`SKFont.MeasureText`/`BreakText`) — same glyphs, so the same breaks for the same font; a document whose font is substituted breaks differently (unavoidable, Aspose included) |
 | Line spacing rules | `w:line` + `w:lineRule` | the model's `WordLineSpacingRule` (Single/Multiple/Exactly/AtLeast) maps directly |
 | Fonts | embed subsets, substitute missing | `SKTypeface.FromFamilyName` resolves system families; Skia's PDF backend embeds the subsets it draws; substitution recorded, not silent |
-| Tables | Word's table algorithm | fixed grid from `ColumnWidths` when stated, equal split otherwise; rows are the atomic page-break unit |
+| Tables | Word's table algorithm | fixed grid from `ColumnWidths` when stated — scaled down column by column when the grid is wider than the content box, the way Word keeps a table inside the text column — equal split otherwise; rows are the atomic page-break unit |
 | Headers/footers | per section, per page | document-global (the model's limit), drawn on every page; PAGE/NUMPAGES fields resolve to real numbers |
 | Hyperlinks | link annotations | styled text only — SkiaSharp exposes no PDF annotation API (verified) |
 | Footnotes | page-bottom area | inline (the model carries them as elements; a page-bottom area is a later slice) |
@@ -237,3 +237,270 @@ README and docs/features.md.
 
 Round-trip (build → `.docx` → `Load` → PDF, text equal), the real `samples-output/*.docx` files
 loaded and exported, PNG previews of a feature-rich document for eyeball comparison, coverage ≥ 95%.
+
+---
+
+## 8. Execution notes (added while building)
+
+Tasks 1–4 and 6 are built; task 5 (removing QuestPDF) is **not** — it changes the library's
+default and drops a dependency, so it waits on a decision. What differs from the plan as
+written, and what was recorded rather than papered over:
+
+**The measurement seam grew a second job.** `ITextMeasurer` was specified as "advance width
+only"; line height and the baseline need vertical metrics, so it now also answers
+`MeasureAscent`/`MeasureDescent`. `LaidLine` carries the baseline; the line-spacing rules change
+the height, never the baseline, and the space a rule adds falls below the text.
+
+**A false statement is not a statement.** The `.docx` writer emits `w:b` only when the answer is
+true, so Word never sees a "not bold" and inherits the style's instead. `RunResolver` reads the
+chain the same way — a false at the run or the paragraph falls through to the style — or every
+styled paragraph built through `AddParagraph` would lose its style.
+
+**Deviations from the QuestPDF path, each in Word's favour:**
+
+- The watermark is centred on the page (Word's diagonal watermark), not parked at 35% of the
+  height as the QuestPDF path did.
+- Numbered lists count (`1.`, `2.`, `3.`) and restart after a break; the QuestPDF path printed a
+  literal `1.` for every item.
+- Cell margins default to Word's (`tblCellMar`: 0 top/bottom, 5.4 pt sides), not the QuestPDF
+  path's uniform 4 pt padding.
+- A round-tripped document carries the `.docx` writer's default geometry (Letter); the renderer's
+  A4 fallback applies to a direct export that never went through `.docx`.
+- The PDF is cleared to white paper; a transparent PDF renders inconsistently across viewers.
+
+**Recorded limitations (v1), not silent:**
+
+- Rows taller than a full page are placed anyway rather than split by lines — Word places content
+  it cannot break; splitting inside a row is a later slice.
+- The wave underline family draws as a single line: SkiaSharp 4.x has no wave path effect. The
+  dashed family shares one dash pattern rather than nine.
+- Tracking is a per-glyph advance (SkiaSharp 4.x exposes no letter-spacing knob on `SKFont` or
+  `SKPaint`); kerning between tracked glyphs is the cost.
+- A merge continuation draws no content and no borders; the anchor's shading covers only its own
+  rectangle, so a merged region is shaded only where the anchor sits.
+- The inside-vertical line is suppressed at a merge continuation and never drawn inside a column
+  span; the inside-horizontal line is suppressed segment by segment where a continuation sits.
+- A header/footer drawn in its margin band is the model's limit (document-global), and the band is
+  the margin: a thin margin draws thin chrome.
+- An element the QuestPDF path did not render inside a cell (a rule, a note, a comment) is skipped
+  in a cell too, so the two engines agree on what a cell carries.
+
+**A bug the groundwork carried:** the committed `TextLineLayout` never advanced `index` on a normal
+character — every `LayOut` spun forever, and its tests had never run (the session that committed
+them was interrupted first). Fixed by advancing the index; the tests now pass in milliseconds.
+
+**Validation as built:** 1042 tests green; coverage line 97.94% (gate ≥ 95%), the engine's own
+classes 90–100%; the 17 `samples-output/*.docx` files all export with readable text; the
+round-trip (build → `.docx` → `Load` → PDF) is a committed test; PNG previews of a feature-rich
+document land in `samples-output/pdf-preview/` for the eyeball comparison, watermark included
+(behind the content, as Word draws it).
+
+**Fidelity follow-ups (after the first eyeball comparison):** the default face and size are now
+Word's built-in Normal — Calibri at 11 pt — not the QuestPDF path's 12 pt, so a PDF resolves to
+the size Word shows and to Calibri where the machine has it (substituted, recorded, where it does
+not). Lists hang: the marker sits at the left and a tab lands the text at a quarter-inch indent,
+so wrapped lines align after the marker the way Word wraps a list rather than running the text
+back under it.
+
+**Loader fidelity (2026-12-09, after the first eyeball comparison):** the Word-to-PDF gap was in
+the *load*, not the renderer. `OpenXmlDocxLoader` flattened each paragraph's runs into one string
+— hoisting whichever run stated last to the paragraph — concatenated every paragraph of a cell
+into a single string, dropped `w:tcBorders` entirely, and never read the styles part. A loaded CV
+therefore lost mixed-run formatting (a bold label bleeding over the plain text after it), the
+cell's line structure (a contact block collapsing into one wrapped run), the section rules, and
+every named style. Fixed on the load side: one `WordRun` per `w:r` carrying its own `rPr` —
+including `w:color`, which had never been read at all — a cell's paragraphs kept as
+`WordCell.Elements`, `w:tcBorders` per side (a side stated `nil`/`none` read as an explicit
+clear that outranks a table-level line), the referenced named styles registered from the styles
+part (only the referenced ones; the package's unused built-ins do not travel), and `w:pStyle`
+read back into `StyleName`. The run-formatting hoist to the paragraph now happens for a
+single-run paragraph only: across several runs the hoist would bleed one run's statement over the
+runs that said otherwise, and Word's per-run truth wins.
+
+**Still structural, recorded not fixed:** Word's single line spacing carries the font's line gap,
+which Skia's metrics do not expose (its `Leading` is zero for the faces installed here), so a
+single-spaced line stands at ascent+descent rather than Word's taller single; Word's table
+autofit sizes columns from content, which this engine does not reproduce (stated widths win,
+otherwise an equal split); a header sits in its margin band rather than at a fixed distance from
+the page edge; hyperlinks flatten and footnotes render inline. Closing any of these is a slice of
+its own, against Word as the reference.
+
+---
+
+## 9. The second eyeball comparison (2026-12-09): the load, the face, and the grid
+
+The loaded CV still did not match Word after the loader-fidelity pass above. The gap was in the
+load and in two engine rules, six findings, each with a regression fact:
+
+1. **The body walk is one pass.** The loader swept `Paragraph`s, then `Table`s, then `SdtBlock`s
+   in three passes, so a document whose paragraphs and tables interleave loaded with every
+   paragraph ahead of every table — the CV's section tables arrived after all the prose. A single
+   `Body.ChildElements` walk dispatching per element keeps document order.
+2. **`w:gridSpan` reaches the model.** The span was read for column tracking and then thrown
+   away: the model cell stayed one column wide, so a spanned cell was laid out, wrapped and
+   bordered at one column. `WordCell.ColSpan` now carries it (`Load_ColumnSpan_StaysOnTheCell_
+   WithoutPaddingPastTheGrid`).
+3. **Padding stops at the grid.** A spanned cell already covers the columns it names; padding a
+   short row to the widest row's *cell count* gave that row one column too many and the layout
+   split the table into a phantom column. Padding now pads to the grid's column count
+   (`Load_ShortRow_IsPadded_ToTheGridColumnCount`). The first rewrite of this loop forgot the
+   increment and spun forever — the suite hung for ten minutes before the index was added back;
+   the fact above is the pin.
+4. **The grid is read whether or not `w:tblPr` is present.** A table carrying a grid and no
+   properties lost its column widths; the grid read moved out of the properties gate.
+5. **A face is checked against the request.** `SKFontManager.MatchFamily` answers a family that
+   lacks the emphasis with its closest face, not null: on a machine without Calibri — and without
+   a Carlito italic — a document's italics arrived upright, silently. `SkiaFontResolver` now
+   accepts an answer only when its slant and weight match the request, falls through the
+   metric-twin chain for the exact face, and keeps the closest face with a recorded substitution
+   when nothing installed carries it. The embedded fonts of the exported CV name the faces the
+   document asked for, or the substitution that stands in for them.
+6. **A table stays inside the text column.** Word scales a grid wider than the content box down
+   column by column; the engine had been hanging it over the margin, the contact column clipped
+   at the page edge. `TableLayout` scales the stated grid by one factor when the total exceeds
+   the content width (`A_stated_grid_wider_than_the_content_is_scaled_down_to_it`).
+
+**The study, for the record.** QuestPDF is a declaration-driven composer: containers and
+pagination primitives, layout exactly what you declare. It cannot carry Word's rules for us —
+which is why the old exporter hand-computed row heights and line pitches, and every Word rule it
+missed became a visible diff. Aspose.Words is a Word layout engine: the page layout model is
+built in a conversion step (content pulled into an object graph) and a reflow step (structures
+split, merged and arranged into pages), cached until the document is modified, and every output
+format — page count, field updates, PDF, XPS, image, print — is a consumer of that one laid-out
+model with its own writer. Our engine already has that shape (`BlockLayout` conversion,
+`PageComposer` reflow, `SkiaCanvasRenderer` fixed-page draw, one layout per export); the remaining
+gap to Aspose is rule-level, not architectural. SkiaSharp contributes the canvas, the font manager
+and shaping; it holds no Word layout, so the rules live in our engine and are measured through
+Skia — the same division Aspose draws between its layout engine and its per-format writers.
+
+**Validation at this point:** 1011 + 46 tests green; `samples-output` refreshed — the Samples run
+re-exported every artifact it writes, and `cv-sectioned.pdf` re-copied from the fixed engine.
+
+## 10. The path to Aspose-class fidelity (remaining slices)
+
+Ordered by visible impact, each a slice of its own against Word as the reference:
+
+1. **Vertical rhythm.** Word's single line spacing carries the font's line gap; §8 recorded that
+   Skia's metrics report zero leading for the faces installed here, so a single-spaced line
+   stands at ascent+descent and a page that spills in Word stays on one page here. Two sources
+   to try in order: the typeface's own line metrics through whatever SkiaSharp exposes, failing
+   that a per-family line-height table the way Aspose ships metrics; and paragraph spacing counted
+   inside table row heights, which Word includes and `TableLayout` does not.
+2. **Widow and orphan.** Word keeps two lines over and two down by default; the composer keeps
+   one (`KeepLines` semantics today).
+3. **Table autofit.** Word sizes unstated columns from content; stated widths win, otherwise an
+   equal split is this engine's stop-gap.
+4. **Shaping-aware measurement.** Wrapping sums per-character advances and loses kerning;
+   `SKParagraph` / `SKFont.MeasureText` shape a whole word, so break points move to where Word's
+   shaper puts them while the line breaker stays ours.
+5. **Section chrome.** Per-section headers and footers at a fixed distance from the page edge,
+   not the margin band.
+6. **The rest, recorded.** The footnote page-bottom area, hyperlink annotations (no Skia PDF
+   annotation API), justified alignment, bidi/RTL reordering.
+
+**The rebuild question, answered:** the architecture does not need rebuilding — it is already
+Aspose's shape (one laid-out model, per-format writers). What could be rebuilt is the line
+wrapper, into a shaping-aware paragraph layout, and the metrics source, into a line-height table;
+both are slices 1 and 4 above, not a new engine.
+
+## 11. Task breakdown — closing the gap to Aspose-class layout
+
+Cut along the same seams as §7: each task a slice with its own tests, Word as the reference.
+The order is §10's order of visible impact.
+
+### Task 7: Vertical rhythm — line height and spacing inside rows
+
+`Rendering/SkiaTextMeasurer.cs`, `Rendering/SkiaFontResolver.cs`, `Rendering/TextLineLayout.cs`,
+`Rendering/TableLayout.cs`, `Rendering/ITextMeasurer.cs` (the seam grows a line-metrics answer).
+
+- Probe what SkiaSharp 4.159 exposes for a face's line metrics beyond `Ascent`/`Descent` — §8
+  recorded its `Leading` as zero for the faces installed here. When the line gap is unreachable
+  through Skia, a per-family line-height table (family → single-spacing multiplier) applied at
+  resolution, the way Aspose ships metrics, recorded where applied.
+- A single-spaced line stands at the face's full line height, not ascent+descent; the
+  `WordLineSpacingRule` rules (Exactly pins, AtLeast floors, Multiple scales) apply on top of it
+  unchanged.
+- A table row's height counts each cell paragraph's spacing before and after, as Word's row
+  heights do: tallest cell's content + its spacing + the cell margins.
+- Tests: line height per rule against the fixed measurer; a row's height with spaced cell
+  paragraphs; a reference document's page count against the Word-rendered page of the same file.
+
+### Task 8: Widow and orphan
+
+`Rendering/PageComposer.cs`: Word's default keeps two lines over and two down under
+`WidowControl`, not the one the composer keeps today; the keep-group rules are unchanged.
+Tests: a paragraph split at the page bottom leaves two lines on the next page.
+
+### Task 9: Table autofit
+
+`Rendering/TableLayout.cs`: when the grid states no widths — or fewer than the columns — Word
+sizes the columns from content (the widest unbreakable span per column, bounded by the content
+box) instead of the equal split this engine uses as a stop-gap. Stated widths still win, and the
+scale-down rule of §9.6 still applies to whatever the grid resolves to. Tests: autofit column
+widths on a CV-shaped table; the stated-width and scale-down rules unaffected.
+
+### Task 10: Shaping-aware measurement
+
+`Rendering/SkiaTextMeasurer.cs`, `Rendering/TextLineLayout.cs`: measure whole words and runs
+through Skia's shaping (`SKFont.MeasureText` over the shaped text) so kerning and ligatures
+enter the advance; the per-character sum remains only as the fragment-splitting fallback. Wrap
+break points move to where Word's shaper puts them. Tests: break positions on kerned pairs
+("AV", "To") against fixed expectations.
+
+### Task 11: Section chrome and per-section geometry
+
+`Model/`, `Rendering/PageChrome.cs`, `Rendering/PageComposer.cs`, `Rendering/SkiaCanvasRenderer.cs`,
+`Serialization/OpenXmlDocxLoader.cs`, `Serialization/OpenXmlDocxSerializer.cs`: today the model
+carries document-global chrome and one geometry — the last body-level `w:sectPr` — and every
+page flows through it; `WordSection` is a bare break marker. Word carries geometry and chrome
+**per section**: each `w:sectPr` states its own `w:pgSz`/`w:pgMar`, and a document may mix
+portrait and landscape sections, each with its own chrome. The section break element gains the
+geometry and chrome of the section it ends; the loader reads every `w:sectPr` (the body-level
+one and the section-start ones); the composer resolves a geometry per page from the section the
+page belongs to, and each canvas is begun at its own page's geometry — Skia places no limit
+here, the pages are begun per page anyway. Chrome is drawn at a fixed distance from the page
+edge (Word's header-from-edge), not centred in the margin band. Tests: a two-section document
+mixing portrait and landscape paginates with each section's geometry, chrome and page size on
+its pages.
+
+### Task 12: Validation against Word
+
+The eyeball comparison as a standing check: the `samples-output` reference documents exported and
+PNG-previewed; page count, line pitch and table geometry compared against the Word-rendered page
+of the same file; every remaining diff recorded in the §9 style, not papered over.
+
+**Definition of done for the whole arc:** a reference document exported from FluentDocx paginates,
+spaces and tables like the Word page of the same file — same page count, same line breaks, same
+table geometry — with every remaining diff recorded, not silent.
+
+---
+
+## 12. Task 7 built (2026-12-09): the line gap was reachable after all
+
+**The probe corrected §8.** §8 recorded that Skia's metrics report zero leading for the faces
+installed here, and drew a per-family line-height table from it. SkiaSharp 4.159's binding does
+expose the line gap — `SKFontMetrics.Leading` — and the probe reads it off the real faces: Carlito
+at 11 pt stands 8.25 up, 2.75 down and 2.43 of gap, a 13.43 pt single-spaced line, the 1.22 em
+Word shows for Calibri; Arial at 12.65, its 1.15 em. The line-gap source is Skia's own metrics;
+the family table is not needed and was not built.
+
+**The seam grew the answer.** `ITextMeasurer` answers `MeasureLineHeight` — the face's full line
+height, the three metrics together. `SkiaTextMeasurer` returns them from `SKFontMetrics`; the
+deterministic test measurer grows an optional line-gap em, default zero, so every height test
+already in the suite pins the same numbers it pinned before.
+
+**The line stands at the full height.** `TextLineLayout` takes the natural height from
+`MeasureLineHeight` instead of ascent plus descent; the baseline stays at the tallest face's
+ascent and the line-spacing rules scale, pin or floor the result unchanged. A single-spaced line
+is now as tall as Word's, and a page that spills in Word spills here.
+
+**The row carries the spacing with the lines.** Word's row height includes each cell paragraph's
+space before and after; `TableLayout` sums them into the cell's content height, and the cell's
+paragraph block carries its spacing the way the body's does.
+
+**Validation at this point:** 1014 + 46 tests green; three new facts pin the gap on the line, the
+spacing in the row, and the measurer's line height against ascent plus descent. Total line
+coverage 97.98% (gate ≥ 95%); the touched classes: `TextLineLayout` 98.5% line / 96.0% branch,
+`TableLayout` 99.6 / 92.2, `SkiaTextMeasurer` 100 / 100, `SkiaFontResolver` 90.6 / 86.4,
+`OpenXmlDocxLoader` 94.7 / 76.0 — the loader's branches are its defensive per-element catches,
+the same spread earlier slices recorded.
