@@ -36,7 +36,7 @@ public class RuleSerializationTests
     private static byte[] ExportPdf(WordDocument doc)
     {
         var stream = new MemoryStream();
-        new QuestPdfExporter().Export(doc, stream);
+        new SkiaPdfExporter().Export(doc, stream);
         return stream.ToArray();
     }
 

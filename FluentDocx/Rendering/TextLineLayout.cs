@@ -96,26 +96,35 @@ internal sealed class TextLineLayout
             FontSpec font = default;
             double baseline = 0;
             double fragmentX = 0;
+            RunDecorations decorations = RunDecorations.None;
 
             void Flush()
             {
                 if (!fragmentOpen)
                     return;
 
-                fragments.Add(new TextFragment(text.ToString(), fragmentX, baseline, font));
+                fragments.Add(new TextFragment(text.ToString(), fragmentX, baseline, font)
+                {
+                    Decorations = decorations,
+                });
                 text.Clear();
                 fragmentOpen = false;
             }
 
             void Emit(Ch character, double at)
             {
-                if (!fragmentOpen || !font.Equals(character.Font))
+                // A fragment ends where the font *or* the painting changes — two runs
+                // in the same face but different colours are two fragments, because the
+                // renderer paints each with its own ink.
+                if (!fragmentOpen || !font.Equals(character.Font) ||
+                    !decorations.Equals(character.Decorations))
                 {
                     Flush();
                     fragmentOpen = true;
                     font = character.Font;
                     fragmentX = at;
                     baseline = character.Baseline;
+                    decorations = character.Decorations;
                 }
 
                 text.Append(character.Value);
@@ -186,6 +195,7 @@ internal sealed class TextLineLayout
                 Emit(character, advance);
                 advance += characterWidth;
                 firstOnLine = false;
+                index++;
             }
 
             Flush();
@@ -203,7 +213,7 @@ internal sealed class TextLineLayout
     /// Turns a finished line's fragments and advance into the laid-out line, applying the
     /// paragraph's alignment and line-spacing rule.
     /// </summary>
-    private static LaidLine BuildLine(
+    private LaidLine BuildLine(
         List<TextFragment> fragments, double advance, TextLayoutOptions options, double origin)
     {
         double available = options.Width - options.LeftIndent - options.RightIndent;
@@ -220,27 +230,45 @@ internal sealed class TextLineLayout
             .Select(fragment => fragment with { X = origin + offset + fragment.X })
             .ToArray();
 
+        var (height, baseline) = LineMetrics(positioned, options);
+
         return new LaidLine
         {
-            Height = LineHeight(positioned, options),
+            Height = height,
+            Baseline = baseline,
             Fragments = positioned,
         };
     }
 
     /// <summary>
-    /// The line's height: the tallest font on the line, read through the paragraph's
-    /// line-spacing rule.
+    /// The line's height and baseline: the tallest face on the line decides both — its
+    /// full line height (ascent, descent and the line gap Word's single spacing
+    /// carries) is the natural height, its ascent is where the baseline sits. The
+    /// paragraph's line-spacing rule then scales, pins or floors the height; the
+    /// baseline stays where the natural line put it, and the space a rule adds falls
+    /// below the text.
     /// </summary>
-    private static double LineHeight(IReadOnlyList<TextFragment> fragments, TextLayoutOptions options)
+    private (double Height, double Baseline) LineMetrics(
+        IReadOnlyList<TextFragment> fragments, TextLayoutOptions options)
     {
         double natural = 0;
+        double baseline = 0;
+
         foreach (var fragment in fragments)
-            natural = Math.Max(natural, fragment.Font.SizePt);
+        {
+            double height = _measurer.MeasureLineHeight(fragment.Font);
+
+            if (height > natural)
+            {
+                natural = height;
+                baseline = _measurer.MeasureAscent(fragment.Font);
+            }
+        }
 
         if (options.LineSpacing is not double value)
-            return natural;
+            return (natural, baseline);
 
-        return options.LineSpacingRule switch
+        double ruled = options.LineSpacingRule switch
         {
             WordLineSpacingRule.Exactly => value,
             WordLineSpacingRule.AtLeast => Math.Max(natural, value),
@@ -248,6 +276,8 @@ internal sealed class TextLineLayout
             // Multiple, and the bare-value reading D3.2 shipped: a height multiplier.
             _ => natural * value,
         };
+
+        return (ruled, baseline);
     }
 
     /// <summary>
@@ -333,9 +363,11 @@ internal sealed class TextLineLayout
                 continue;
 
             var font = Scale(run);
-            double baseline = BaselineShift(run, font.SizePt);
+            // The raise is a fraction of the *parent's* em, not the scaled one: Word
+            // lifts superscript text relative to the size it was set at.
+            double baseline = BaselineShift(run, run.Font.SizePt);
             foreach (var value in run.Text)
-                characters.Add(new Ch(value, font) { Baseline = baseline });
+                characters.Add(new Ch(value, font) { Baseline = baseline, Decorations = run.Decorations });
         }
 
         return characters;
@@ -366,5 +398,8 @@ internal sealed class TextLineLayout
     {
         /// <summary>The baseline's offset from the line's, in points.</summary>
         public double Baseline { get; init; }
+
+        /// <summary>The resolved decorations the character is painted with.</summary>
+        public RunDecorations Decorations { get; init; }
     }
 }

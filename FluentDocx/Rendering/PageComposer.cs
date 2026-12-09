@@ -1,0 +1,275 @@
+namespace FluentDocx.Rendering;
+
+/// <summary>
+/// One placed block: what goes on a page, where it starts, and — for a paragraph that
+/// split across pages — which of its lines landed here. For a table, <see cref="FirstLine"/>
+/// is the index of the row drawn here and <see cref="LineCount"/> is one: a row is the
+/// atomic unit a table breaks on, and a repeat header reprints as its own placement.
+/// </summary>
+/// <param name="Block">The block being placed.</param>
+/// <param name="Y">Where its content starts, in points from the top of the content box.</param>
+/// <param name="FirstLine">For a paragraph: the index of its first line on this page. For a table: the index of the row.</param>
+/// <param name="LineCount">For a paragraph: how many of its lines are on this page. For a table: one.</param>
+internal sealed record PlacedBlock(LayoutBlock Block, double Y, int FirstLine, int LineCount);
+
+/// <summary>
+/// One composed page: its number and the blocks placed on it, in reading order.
+/// </summary>
+internal sealed class LaidPage
+{
+    /// <summary>The page's number, 1-based — what a PAGE field resolves to.</summary>
+    public int PageNumber { get; init; }
+
+    /// <summary>The placed blocks, in the order they were flowed.</summary>
+    public IReadOnlyList<PlacedBlock> Placements { get; init; } = [];
+}
+
+/// <summary>
+/// Flows blocks into pages: the pagination pass over the model. A block flows down the
+/// content box; when the next line would cross the bottom, the page ends. Word's rules,
+/// simplified and recorded: a row is atomic (task 3 gives tables their rows), a
+/// <see cref="PageBreakBlock"/> or a paragraph's <c>PageBreakBefore</c> is a hard break,
+/// a kept group moves together when it fits and is laid out anyway when it cannot fit
+/// an empty page, and a split paragraph never leaves a line behind — the line-level flow
+/// is what keeps at least one line over and one down.
+/// </summary>
+/// <remarks>
+/// The composer decides <em>where</em> things go; the renderer decides <em>how</em> they
+/// are painted. Nothing here names a Skia type, and nothing here paints.
+/// </remarks>
+internal sealed class PageComposer
+{
+    private readonly PageGeometry _geometry;
+    private readonly List<LaidPage> _pages = new();
+    private readonly List<PlacedBlock> _placements = new();
+    private IReadOnlyList<LayoutBlock> _blocks = [];
+    private double _cursorY;
+
+    /// <summary>Creates a composer that flows into a <paramref name="geometry"/>'s content box.</summary>
+    /// <param name="geometry">The page the blocks flow into.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="geometry"/> is null.</exception>
+    public PageComposer(PageGeometry geometry)
+    {
+        ArgumentNullException.ThrowIfNull(geometry);
+        _geometry = geometry;
+    }
+
+    /// <summary>
+    /// Flows <paramref name="blocks"/> into pages. Composing twice on one composer
+    /// starts over: the pages of the first composition are discarded.
+    /// </summary>
+    /// <param name="blocks">The blocks in document order.</param>
+    /// <returns>The composed pages, at least one — an empty document is one blank page.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="blocks"/> is null.</exception>
+    public IReadOnlyList<LaidPage> Compose(IReadOnlyList<LayoutBlock> blocks)
+    {
+        ArgumentNullException.ThrowIfNull(blocks);
+
+        _pages.Clear();
+        _placements.Clear();
+        _cursorY = 0;
+        _blocks = blocks;
+
+        int index = 0;
+        while (index < _blocks.Count)
+        {
+            var block = _blocks[index];
+
+            if (block is PageBreakBlock)
+            {
+                EndPage();
+                index++;
+                continue;
+            }
+
+            if (block is ParagraphBlock { PageBreakBefore: true } && PageHasContent)
+                EndPage();
+
+            // A kept group: the paragraph itself when it states KeepLines, plus the
+            // chain of paragraphs its KeepWithNext statements pull along.
+            var group = CollectGroup(index);
+            bool kept = group.Count > 1 || block is ParagraphBlock { KeepLines: true };
+
+            if (kept && PageHasContent &&
+                _cursorY + GroupFootprint(group) > _geometry.ContentHeight)
+            {
+                EndPage();
+            }
+
+            foreach (var member in group)
+                PlaceSingle(member);
+
+            index += group.Count;
+        }
+
+        // The page the flow ended on joins the document when it carries something — or
+        // when the document is empty, because an empty document is one blank page. A
+        // trailing section break does not leave a blank page behind it.
+        if (PageHasContent || _pages.Count == 0)
+            EndPage();
+
+        return _pages;
+    }
+
+    /// <summary>Whether the current page carries anything yet.</summary>
+    private bool PageHasContent => _placements.Count > 0 || _cursorY > 0;
+
+    /// <summary>
+    /// The group starting at <paramref name="start"/>: the block itself plus the chain
+    /// of following paragraphs each one's <c>KeepWithNext</c> pulls along.
+    /// </summary>
+    private List<LayoutBlock> CollectGroup(int start)
+    {
+        var group = new List<LayoutBlock> { _blocks[start] };
+        int index = start;
+        while (index + 1 < _blocks.Count &&
+               _blocks[index] is ParagraphBlock { KeepWithNext: true } &&
+               // A section break ends the page whatever the keep statements say — the
+               // chain stops at it rather than dragging it into the group.
+               _blocks[index + 1] is not PageBreakBlock)
+        {
+            group.Add(_blocks[++index]);
+        }
+
+        return group;
+    }
+
+    /// <summary>
+    /// The group's height on the page: every member's spacing, content and spacing,
+    /// with the first member's space-before dropped when the group starts a blank page —
+    /// Word does not add space above content at the top of a page.
+    /// </summary>
+    private double GroupFootprint(List<LayoutBlock> group)
+    {
+        double total = 0;
+        for (int member = 0; member < group.Count; member++)
+        {
+            double spacingBefore = member == 0 && !PageHasContent ? 0 : group[member].SpacingBeforePt;
+            total += spacingBefore + group[member].HeightPt + group[member].SpacingAfterPt;
+        }
+
+        return total;
+    }
+
+    /// <summary>Places one block, splitting a paragraph at its lines and a table at its rows when it must.</summary>
+    private void PlaceSingle(LayoutBlock block)
+    {
+        switch (block)
+        {
+            case ParagraphBlock paragraph:
+                PlaceParagraph(paragraph);
+                break;
+            case TableBlock table:
+                PlaceTable(table);
+                break;
+            default:
+                PlaceAtomic(block);
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Flows a table's rows: each row is the atomic unit the page breaks on, moving whole
+    /// to the next page when it would cross the bottom. A repeat header reprints at the
+    /// top of every continuation page. A row taller than the page is placed anyway — the
+    /// way Word places content it cannot break — rather than looping forever.
+    /// </summary>
+    private void PlaceTable(TableBlock table)
+    {
+        var rows = table.Table.Rows;
+
+        for (int rowIndex = 0; rowIndex < rows.Count; rowIndex++)
+        {
+            var row = rows[rowIndex];
+
+            if (PageHasContent && _cursorY + row.Height > _geometry.ContentHeight)
+            {
+                EndPage();
+
+                // The header reprints once per continuation page, above the row that
+                // did not fit — but not above the table's own first row, which is there
+                // already.
+                if (table.Table.HasRepeatHeader && rowIndex > 0)
+                {
+                    _placements.Add(new PlacedBlock(table, _cursorY, 0, 1));
+                    _cursorY += rows[0].Height;
+                }
+            }
+
+            _placements.Add(new PlacedBlock(table, _cursorY, rowIndex, 1));
+            _cursorY += row.Height;
+        }
+    }
+
+    /// <summary>
+    /// Flows a paragraph's lines down the page. A line that would cross the bottom ends
+    /// the page and the rest continues on the next; the first line of a run is placed
+    /// even when it overflows, so a line taller than the page cannot loop forever.
+    /// </summary>
+    private void PlaceParagraph(ParagraphBlock paragraph)
+    {
+        double spacingBefore = PageHasContent ? paragraph.SpacingBeforePt : 0;
+        double runY = _cursorY + spacingBefore;
+        int runStart = 0;
+        int lineIndex = 0;
+
+        _cursorY = runY;
+
+        while (lineIndex < paragraph.Lines.Count)
+        {
+            double lineHeight = paragraph.Lines[lineIndex].Height;
+
+            if (PageHasContent && _cursorY + lineHeight > _geometry.ContentHeight)
+            {
+                // A run that has placed lines closes here; a run that has not placed a
+                // line yet simply moves — the page keeps no empty trace of it.
+                if (lineIndex > runStart)
+                    _placements.Add(new PlacedBlock(paragraph, runY, runStart, lineIndex - runStart));
+
+                EndPage();
+                runStart = lineIndex;
+                runY = 0;
+            }
+
+            _cursorY += lineHeight;
+            lineIndex++;
+        }
+
+        if (lineIndex > runStart)
+            _placements.Add(new PlacedBlock(paragraph, runY, runStart, lineIndex - runStart));
+
+        _cursorY += paragraph.SpacingAfterPt;
+    }
+
+    /// <summary>
+    /// Places a block that moves whole or not at all — a rule, an image, a table. When
+    /// it cannot fit the page it is placed anyway, the way Word places content taller
+    /// than a page rather than throwing.
+    /// </summary>
+    private void PlaceAtomic(LayoutBlock block)
+    {
+        double spacingBefore = PageHasContent ? block.SpacingBeforePt : 0;
+
+        if (PageHasContent && _cursorY + spacingBefore + block.HeightPt > _geometry.ContentHeight)
+        {
+            EndPage();
+            spacingBefore = 0;
+        }
+
+        _placements.Add(new PlacedBlock(block, _cursorY + spacingBefore, 0, 0));
+        _cursorY += spacingBefore + block.HeightPt + block.SpacingAfterPt;
+    }
+
+    /// <summary>Closes the current page and starts a blank one.</summary>
+    private void EndPage()
+    {
+        _pages.Add(new LaidPage
+        {
+            PageNumber = _pages.Count + 1,
+            Placements = _placements.ToList(),
+        });
+
+        _placements.Clear();
+        _cursorY = 0;
+    }
+}

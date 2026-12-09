@@ -10,9 +10,9 @@ That model is the single source of truth consumed by two serializers:
 | Serializer | Backend | Output |
 | --- | --- | --- |
 | `IDocxSerializer` | `DocumentFormat.OpenXml` | `.docx` |
-| `IPdfExporter` | `QuestPDF` | `.pdf` |
+| `IPdfExporter` | `SkiaSharp` (the Skia layout engine) | `.pdf` |
 
-The public API never leaks Open XML SDK or QuestPDF types.
+The public API never leaks Open XML SDK, PdfPig or SkiaSharp types.
 
 ## Install
 
@@ -456,22 +456,28 @@ doc.SaveAs("report.docx");
 var loaded = WordDocument.Load("input.docx", options);
 ```
 
-`EngineOptions.Default` uses Open XML for `.docx`, QuestPDF for `.pdf`, `OpenXmlDocxLoader`
-for loading and `ExactMatchRedactor` for redaction. Every property is `init`-only, so a
-document's strategies are fixed when it is constructed and cannot change underneath it.
+`EngineOptions.Default` uses Open XML for `.docx`, the Skia layout engine for `.pdf`,
+`OpenXmlDocxLoader` for loading and `ExactMatchRedactor` for redaction. Every property is
+`init`-only, so a document's strategies are fixed when it is constructed and cannot change
+underneath it.
 
 ## Export to PDF
 
-PDF export uses QuestPDF under the hood and supports paragraphs, headings, tables (with border styling), images, hyperlinks, lists, headers/footers (including page numbers), and section breaks. Route by file extension (`SaveAs`) or force PDF (`SavePdf`).
+PDF export runs on the Skia layout engine (v7 Phase G): the same pagination engine that
+composes pages draws them as real vector PDF, so the `.pdf` looks like what Word shows for
+the same `.docx` — same page geometry, same line breaks, same table geometry, same fonts.
+It supports paragraphs, headings, tables (borders, shading, spans, merges, repeating
+headers), images, hyperlinks, lists, headers/footers (with PAGE/NUMPAGES resolved),
+watermarks, section breaks and the v7 §D3/§D4 formatting surface (run decorations,
+underline styles, line-spacing rules, tab stops, character spacing). Route by file
+extension (`SaveAs`) or force PDF (`SavePdf`).
 
-The formatting added in v7 §D3/§D4 (run decorations, underline styles, line-spacing
-rules, tab stops and leaders, table geometry) is **`.docx`-only for now** — the `.pdf`
-equivalents are scheduled last with all other PDF work (v7 §G). QuestPDF can express
-most of that surface, but not character spacing or tab stops, which stay `.docx`-only
-by decision.
+Recorded limits of the Skia path: hyperlinks flatten to styled text (Skia exposes no PDF
+annotation API), footnotes render inline, and a font family that is not installed is
+substituted — the substitution is recorded, not silent.
 
 ```csharp
-document.SaveAs("rapport.pdf");   // .pdf -> QuestPDF
+document.SaveAs("rapport.pdf");   // .pdf -> Skia layout engine
 document.SavePdf("output.pdf");    // always PDF, regardless of extension
 document.SaveAs("report.docx");    // .docx -> Open XML SDK
 ```
@@ -481,11 +487,12 @@ document.SaveAs("report.docx");    // .docx -> Open XML SDK
 FluentDocx has exactly **two** dependencies, both free to use:
 
 - **`DocumentFormat.OpenXml`** — MIT licensed.
-- **`QuestPDF`** — community license, free while annual revenue is under $1 M.
+- **`SkiaSharp`** — MIT licensed; the Skia layout engine that draws the PDF.
 
 There is **no** LibreOffice/`soffice`, **no** Word/COM, **no** paid package. "Zero binary"
-means no *install-time* system binary; a bundled font (QuestPDF ships Lato) is an allowed
-package resource.
+means no *install-time* system binary; Skia ships its platform-native assets inside NuGet
+packages, and fonts resolve from the system through Skia's font manager — a family that is
+not installed is substituted and the substitution recorded, not silent.
 
 ## Status
 
@@ -527,7 +534,7 @@ Aspose.Words.
 - Header/footer content supports only plain text + PAGE/NUMPAGES fields (no bold / italic / font size inside them).
 - Lists are single-level only (nested lists deferred).
 - Tables: ragged rows are normalized to the widest row.
-- The v7 §D3/§D4 formatting is **`.docx`-only for now**; the `.pdf` equivalents are scheduled last (v7 §G). Character spacing and tab stops have no QuestPDF equivalent and stay `.docx`-only by decision.
+- The v7 §D3/§D4 formatting (run decorations, underline styles, line-spacing rules, tab stops, character spacing) is rendered by the Skia `.pdf` path as well as `.docx`; hyperlinks flatten to styled text and footnotes render inline in the PDF (recorded limits of the Skia path).
 - Run-level `WordRunBuilder.Hyperlink(...)` is **not yet serialized** — a decorated run is written as plain text. Body-level `AddHyperlink` works and round-trips (v7 §D4.5).
 - The hyperlink relationship type is `http://www.w3.org/1999/xlink`, not the OPC hyperlink type; the round-trip is unaffected, but whether Word renders the link as clickable is a fidelity question still open (v7 §D4.5).
 - Signatures are **detached** CMS/PKCS#7 messages over the package bytes (§E); OOXML-embedded (XAdES-style) signatures are out of scope.

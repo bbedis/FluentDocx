@@ -431,7 +431,7 @@ doc.AddHeading("Engine options", 2);
 var options = EngineOptions.Default with
 {
     Docx = () => new OpenXmlDocxSerializer(),
-    Pdf = () => new QuestPdfExporter(),
+    Pdf = () => new SkiaPdfExporter(),
     DocxLoader = () => new OpenXmlDocxLoader(),
     Redactor = () => new RegexRedactor(@"\d+"),
 };
@@ -443,7 +443,7 @@ withOptions.Save();
 
 // The four strategies are public and can be driven directly.
 IDocxSerializer docxSerializer = new OpenXmlDocxSerializer();
-IPdfExporter pdfExporter = new QuestPdfExporter();
+IPdfExporter pdfExporter = new SkiaPdfExporter();
 IDocxLoader docxLoader = new OpenXmlDocxLoader();
 IDocxRedactor exactRedactor = new ExactMatchRedactor();
 IDocxRedactor containsRedactor = new ContainsRedactor();

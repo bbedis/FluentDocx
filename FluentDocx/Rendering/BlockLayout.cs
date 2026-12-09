@@ -1,0 +1,398 @@
+using FluentDocx.Model;
+using SkiaSharp;
+
+namespace FluentDocx.Rendering;
+
+/// <summary>
+/// One unit the composer flows into pages: a laid-out paragraph, a rule, an image, a
+/// table or a hard page break. A block knows its height and its spacing; how it is
+/// painted belongs to the renderer, never to the block.
+/// </summary>
+internal abstract class LayoutBlock
+{
+    /// <summary>The block's content height in points, spacing excluded.</summary>
+    public double HeightPt { get; init; }
+
+    /// <summary>The space above the block, in points.</summary>
+    public double SpacingBeforePt { get; init; }
+
+    /// <summary>The space below the block, in points.</summary>
+    public double SpacingAfterPt { get; init; }
+}
+
+/// <summary>A paragraph, already wrapped into lines by the line engine.</summary>
+internal sealed class ParagraphBlock : LayoutBlock
+{
+    /// <summary>The wrapped lines, in reading order.</summary>
+    public IReadOnlyList<LaidLine> Lines { get; init; } = [];
+
+    /// <summary>Whether the paragraph stays with the next one (<c>w:keepNext</c>).</summary>
+    public bool KeepWithNext { get; init; }
+
+    /// <summary>Whether the paragraph's lines stay together (<c>w:keepLines</c>).</summary>
+    public bool KeepLines { get; init; }
+
+    /// <summary>Whether the paragraph starts a new page (<c>w:pageBreakBefore</c>).</summary>
+    public bool PageBreakBefore { get; init; }
+}
+
+/// <summary>A horizontal rule — a line, not a box.</summary>
+internal sealed class RuleBlock : LayoutBlock
+{
+    /// <summary>The line's weight in points.</summary>
+    public double WeightPt { get; init; }
+
+    /// <summary>The line's colour, or null for black.</summary>
+    public WordColor? Color { get; init; }
+}
+
+/// <summary>An inline image at its resolved size.</summary>
+internal sealed class ImageBlock : LayoutBlock
+{
+    /// <summary>The image element the renderer decodes and draws.</summary>
+    public WordImage Image { get; init; } = null!;
+
+    /// <summary>The drawn width in points — the model's stated width or the intrinsic one.</summary>
+    public double WidthPt { get; init; }
+}
+
+/// <summary>
+/// A table, already laid out: the grid, the rows as break units, the merges and the
+/// frame all decided by <see cref="TableLayout"/>. The composer flows its rows; the
+/// renderer draws them.
+/// </summary>
+internal sealed class TableBlock : LayoutBlock
+{
+    /// <summary>The laid-out table.</summary>
+    public LaidTable Table { get; init; } = null!;
+}
+
+/// <summary>A hard page break — a <see cref="WordSection"/>.</summary>
+internal sealed class PageBreakBlock : LayoutBlock
+{
+}
+
+/// <summary>
+/// Turns the model's elements into the blocks the composer flows: every element goes
+/// through the same polymorphic dispatch the serializers use, so a new element type
+/// needs a new <c>Visit</c> overload here and nowhere else in the loop.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Everything that is not a paragraph, a rule, an image, a table or a section break —
+/// a list item, a hyperlink, a field, a note, a comment, a content control, a table of
+/// contents, a bookmark, a revision — becomes a paragraph block carrying the same
+/// inline text the QuestPDF path shipped, so nothing the old engine rendered is lost
+/// when the two engines sit side by side.
+/// </para>
+/// </remarks>
+internal sealed class BlockLayout : IElementVisitor
+{
+    /// <summary>Word's default hyperlink blue — the colour a link is shown in.</summary>
+    private static readonly RunDecorations LinkDecorations = new(
+        WordColor.FromRgb(0x05, 0x63, 0xC1), true, WordUnderline.Single, false, false, null);
+
+    private readonly TextLineLayout _lineLayout;
+    private readonly TableLayout _tableLayout;
+    private readonly PageGeometry _geometry;
+    private readonly IReadOnlyDictionary<string, WordStyle> _styles;
+    private readonly List<LayoutBlock> _blocks = new();
+    private int _footnoteCounter;
+    private int _endnoteCounter;
+    private int _numberCounter;
+
+    /// <summary>
+    /// Creates a block layout over a page box, measuring text through
+    /// <paramref name="measurer"/> and resolving styles from <paramref name="styles"/>.
+    /// </summary>
+    /// <param name="measurer">The text engine to measure against.</param>
+    /// <param name="geometry">The page the blocks flow into.</param>
+    /// <param name="styles">The registered styles, keyed by name.</param>
+    /// <exception cref="ArgumentNullException">Any argument is null.</exception>
+    public BlockLayout(
+        ITextMeasurer measurer, PageGeometry geometry,
+        IReadOnlyDictionary<string, WordStyle> styles)
+    {
+        ArgumentNullException.ThrowIfNull(measurer);
+        ArgumentNullException.ThrowIfNull(geometry);
+        ArgumentNullException.ThrowIfNull(styles);
+
+        _lineLayout = new TextLineLayout(measurer);
+        _tableLayout = new TableLayout(measurer, styles);
+        _geometry = geometry;
+        _styles = styles;
+    }
+
+    /// <summary>Lays <paramref name="elements"/> out into the blocks they become.</summary>
+    /// <param name="elements">The document's elements, in order.</param>
+    /// <returns>The blocks, in document order.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="elements"/> is null.</exception>
+    public IReadOnlyList<LayoutBlock> Layout(IReadOnlyList<WordElement> elements)
+    {
+        ArgumentNullException.ThrowIfNull(elements);
+
+        _blocks.Clear();
+        _footnoteCounter = 0;
+        _endnoteCounter = 0;
+        _numberCounter = 0;
+
+        foreach (var element in elements)
+        {
+            // A numbered list's counter runs over consecutive numbered items and
+            // resets at anything else — Word restarts a list when another element
+            // breaks it.
+            if (element is not WordListItem { IsNumbered: true })
+                _numberCounter = 0;
+
+            element.Accept(this, null);
+        }
+
+        return _blocks;
+    }
+
+    /// <inheritdoc/>
+    public void Visit(WordParagraph paragraph, IRenderTarget? target)
+        => _blocks.Add(LayoutParagraph(paragraph));
+
+    /// <inheritdoc/>
+    public void Visit(WordTable table, IRenderTarget? target)
+    {
+        var laid = _tableLayout.LayOut(table, _geometry.ContentWidth);
+        _blocks.Add(new TableBlock
+        {
+            HeightPt = laid.Rows.Sum(row => row.Height),
+            Table = laid,
+        });
+    }
+
+    /// <inheritdoc/>
+    public void Visit(WordRule rule, IRenderTarget? target)
+        => _blocks.Add(new RuleBlock
+        {
+            HeightPt = rule.Weight,
+            WeightPt = rule.Weight,
+            Color = rule.Color,
+        });
+
+    /// <inheritdoc/>
+    public void Visit(WordSection section, IRenderTarget? target)
+        => _blocks.Add(new PageBreakBlock());
+
+    /// <inheritdoc/>
+    public void Visit(WordImage image, IRenderTarget? target)
+        => _blocks.Add(LayoutImage(image));
+
+    /// <inheritdoc/>
+    public void Visit(WordHyperlink hyperlink, IRenderTarget? target)
+        => _blocks.Add(InlineBlock(hyperlink.Text, LinkDecorations));
+
+    /// <inheritdoc/>
+    public void Visit(WordListItem listItem, IRenderTarget? target)
+    {
+        var marker = listItem.IsNumbered ? $"{++_numberCounter}." : "•";
+        _blocks.Add(ListItemBlock(marker + "\t" + (listItem.Text ?? string.Empty)));
+    }
+
+    /// <inheritdoc/>
+    public void Visit(WordField field, IRenderTarget? target)
+        => _blocks.Add(InlineBlock(FieldText(field)));
+
+    /// <inheritdoc/>
+    public void Visit(WordBookmark bookmark, IRenderTarget? target)
+        => _blocks.Add(InlineBlock(bookmark.Text ?? string.Empty));
+
+    /// <inheritdoc/>
+    public void Visit(WordFootnote footnote, IRenderTarget? target)
+    {
+        var number = footnote.ReferenceNumber > 0 ? footnote.ReferenceNumber : ++_footnoteCounter;
+        _blocks.Add(InlineBlock($"{number}. {footnote.Text ?? string.Empty}"));
+    }
+
+    /// <inheritdoc/>
+    public void Visit(WordEndnote endnote, IRenderTarget? target)
+    {
+        var number = endnote.ReferenceNumber > 0 ? endnote.ReferenceNumber : ++_endnoteCounter;
+        _blocks.Add(InlineBlock($"{number}. {endnote.Text ?? string.Empty}"));
+    }
+
+    /// <inheritdoc/>
+    public void Visit(WordComment comment, IRenderTarget? target)
+    {
+        var author = string.IsNullOrWhiteSpace(comment.Author) ? null : $" — {comment.Author}";
+        _blocks.Add(InlineBlock($"[comment{author}] {comment.Text ?? string.Empty}"));
+    }
+
+    /// <inheritdoc/>
+    public void Visit(WordContentControl control, IRenderTarget? target)
+    {
+        var label = string.IsNullOrWhiteSpace(control.Alias)
+            ? control.Tag
+            : $"{control.Tag} — {control.Alias}";
+        _blocks.Add(InlineBlock($"[{label}] {control.Text}"));
+    }
+
+    /// <inheritdoc/>
+    public void Visit(WordTableOfContents toc, IRenderTarget? target)
+        => _blocks.Add(InlineBlock(toc.Placeholder ?? "Table of contents."));
+
+    /// <inheritdoc/>
+    public void Visit(WordRevision revision, IRenderTarget? target)
+    {
+        var author = string.IsNullOrWhiteSpace(revision.Author) ? null : $" — {revision.Author}";
+        var kind = revision.Kind == WordRevisionKind.Insertion ? "insertion" : "deletion";
+        _blocks.Add(InlineBlock($"[{kind}{author}] {revision.Text}"));
+    }
+
+    /// <summary>
+    /// Lays one paragraph out: its runs resolved against the paragraph and the
+    /// paragraph's style or heading level, then wrapped into the page's content box.
+    /// </summary>
+    private ParagraphBlock LayoutParagraph(WordParagraph paragraph)
+    {
+        var baseFormatting = RunResolver.ResolveBase(paragraph, _styles);
+
+        var runs = new List<ResolvedRun>(paragraph.Runs.Count);
+        foreach (var run in paragraph.Runs)
+            runs.Add(RunResolver.Resolve(run, paragraph, baseFormatting));
+
+        var options = new TextLayoutOptions
+        {
+            Width = _geometry.ContentWidth,
+            LeftIndent = paragraph.LeftIndent ?? 0,
+            RightIndent = paragraph.RightIndent ?? 0,
+            // A hanging indent is a first-line indent back past the left margin:
+            // the first line starts left of the rest and is that much wider.
+            FirstLineIndent = paragraph.FirstLineIndent
+                ?? (paragraph.HangingIndent is double hanging ? -hanging : null),
+            Alignment = paragraph.Alignment ?? baseFormatting.Alignment ?? WordAlignment.Left,
+            LineSpacing = paragraph.LineSpacing,
+            LineSpacingRule = paragraph.LineSpacingRule,
+            // IList does not inherit IReadOnlyList — the stops are copied, not cast.
+            TabStops = paragraph.TabStops.ToList(),
+        };
+
+        var lines = _lineLayout.LayOut(runs, options);
+
+        return new ParagraphBlock
+        {
+            HeightPt = lines.Sum(line => line.Height),
+            SpacingBeforePt = paragraph.SpacingBefore ?? 0,
+            SpacingAfterPt = paragraph.SpacingAfter ?? 0,
+            Lines = lines,
+            KeepWithNext = paragraph.KeepWithNext,
+            KeepLines = paragraph.KeepLines,
+            PageBreakBefore = paragraph.PageBreakBefore,
+        };
+    }
+
+    /// <summary>
+    /// Resolves an image's drawn size: the model's stated width and height when it
+    /// states them, else the intrinsic size decoded from the bytes — pixels to points
+    /// at 96 DPI, the resolution Word assumes for an image that carries no extent. A
+    /// width alone scales the height by the aspect; an undecodable image lays out at
+    /// zero rather than losing the document.
+    /// </summary>
+    private LayoutBlock LayoutImage(WordImage image)
+    {
+        double width = image.WidthPt ?? 0;
+        double height = image.HeightPt ?? 0;
+
+        if (width <= 0 || height <= 0)
+        {
+            using var decoded = SKImage.FromEncodedData(image.Data);
+            if (decoded is not null)
+            {
+                double intrinsicWidth = decoded.Width * 0.75;
+                double intrinsicHeight = decoded.Height * 0.75;
+
+                width = image.WidthPt ?? intrinsicWidth;
+                height = image.HeightPt ??
+                    (image.WidthPt is double stated
+                        ? intrinsicHeight * (stated / intrinsicWidth)
+                        : intrinsicHeight);
+            }
+        }
+
+        return new ImageBlock { Image = image, HeightPt = height, WidthPt = width };
+    }
+
+    /// <summary>
+    /// Word's default list indent: a quarter of an inch, hanging — the marker sits at the
+    /// left and the wrapped text aligns after it, the way Word wraps a list rather than
+    /// running the text back under the marker.
+    /// </summary>
+    private const double ListIndentPt = 18.0;
+
+    /// <summary>
+    /// A list item: the marker, a tab to the indent, then the text — laid out with a
+    /// hanging indent so the wrapped lines align at the indent, not under the marker.
+    /// </summary>
+    private ParagraphBlock ListItemBlock(string text)
+    {
+        var run = new ResolvedRun
+        {
+            Text = text,
+            Font = new FontSpec(null, false, false, RunResolver.DefaultFontSizePt, 0),
+        };
+
+        var lines = _lineLayout.LayOut(
+            [run],
+            new TextLayoutOptions
+            {
+                Width = _geometry.ContentWidth,
+                LeftIndent = ListIndentPt,
+                // A hanging indent is a first-line indent back past the left margin: the
+                // first line starts at the left and is that much wider.
+                FirstLineIndent = -ListIndentPt,
+                // The tab after the marker lands the text at the indent.
+                TabStops = [new WordTabStop(ListIndentPt, WordTabAlignment.Left)],
+            });
+
+        return new ParagraphBlock
+        {
+            HeightPt = lines.Sum(line => line.Height),
+            Lines = lines,
+        };
+    }
+
+    /// <summary>
+    /// A paragraph block carrying one run of inline text — the shape every
+    /// not-a-paragraph element reduces to.
+    /// </summary>
+    private ParagraphBlock InlineBlock(string text, RunDecorations? decorations = null)
+    {
+        var run = new ResolvedRun
+        {
+            Text = text,
+            Font = new FontSpec(null, false, false, RunResolver.DefaultFontSizePt, 0),
+            Decorations = decorations ?? RunDecorations.None,
+        };
+
+        var lines = _lineLayout.LayOut(
+            [run], new TextLayoutOptions { Width = _geometry.ContentWidth });
+
+        return new ParagraphBlock
+        {
+            HeightPt = lines.Sum(line => line.Height),
+            Lines = lines,
+        };
+    }
+
+    /// <summary>
+    /// The text a body field reduces to. Word fills fields on open and there is no
+    /// field-update engine here, so the placeholder is what the reader gets — the
+    /// same decision the QuestPDF path made; header and footer fields are the ones
+    /// that resolve to real numbers.
+    /// </summary>
+    private static string FieldText(WordField field) => field.Kind switch
+    {
+        WordFieldKind.Page => "[PAGE]",
+        WordFieldKind.NumPages => "[NUMPAGES]",
+        WordFieldKind.Date => DateTime.UtcNow.ToString("yyyy-MM-dd"),
+        WordFieldKind.Time => DateTime.UtcNow.ToString("HH:mm"),
+        WordFieldKind.Author => "[AUTHOR]",
+        WordFieldKind.Template => "[TEMPLATE]",
+        WordFieldKind.Hyperlink => field.DisplayResult ?? "[HYPERLINK]",
+        _ => $"[{field.Kind}]",
+    };
+}

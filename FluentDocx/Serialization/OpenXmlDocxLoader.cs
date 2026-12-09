@@ -39,34 +39,116 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         try { ExtractPageSetup(target, mainPart); }
         catch { /* Best-effort: a document without readable geometry still loads. */ }
 
-        foreach (Paragraph paragraph in mainPart.Document.Body.Elements<Paragraph>())
+        // One pass over the body's children in document order: a document whose
+        // paragraphs and tables interleave must load interleaved, so the extraction
+        // dispatches per element instead of sweeping each type in its own pass.
+        foreach (OpenXmlElement element in mainPart.Document.Body.ChildElements)
         {
             try
             {
-                if (paragraph.Elements<Hyperlink>().Any())
-                    ExtractHyperlinks(target, paragraph, mainPart);
-                else if (IsListParagraph(paragraph, bulletNumIds))
-                    ExtractListParagraph(target, paragraph, isNumbered: false);
-                else if (IsListParagraph(paragraph, numberedNumIds))
-                    ExtractListParagraph(target, paragraph, isNumbered: true);
-                else
-                    ExtractParagraph(target, paragraph, notes, comments);
+                switch (element)
+                {
+                    case Paragraph paragraph:
+                        if (paragraph.Elements<Hyperlink>().Any())
+                            ExtractHyperlinks(target, paragraph, mainPart);
+                        else if (IsListParagraph(paragraph, bulletNumIds))
+                            ExtractListParagraph(target, paragraph, isNumbered: false);
+                        else if (IsListParagraph(paragraph, numberedNumIds))
+                            ExtractListParagraph(target, paragraph, isNumbered: true);
+                        else
+                            ExtractParagraph(target, paragraph, notes, comments);
+                        break;
+
+                    case Table table:
+                        ExtractTable(target, table);
+                        break;
+
+                    case SdtBlock sdt:
+                        ExtractContentControl(target, sdt);
+                        break;
+                }
             }
             catch { /* Best-effort: skip failing elements. */ }
         }
 
-        // Tables are not Paragraphs — iterate separately.
-        foreach (Table table in mainPart.Document.Body.Elements<Table>())
+        // Named styles last: the body has to be read first for the references to
+        // collect, and a document whose styles part is unreadable still loads — the
+        // paragraphs keep whatever the runs state directly.
+        try { RegisterReferencedStyles(target, doc); }
+        catch { /* Best-effort: a document without readable styles still loads. */ }
+    }
+
+    /// <summary>
+    /// Registers the named styles the body references — a paragraph's <c>w:pStyle</c>
+    /// or a table's <c>w:tblStyle</c> — from the package's styles part, so a renderer
+    /// resolves them the way Word shows them instead of falling back to a convention.
+    /// Only the referenced ones are registered: an unread styles part would otherwise
+    /// re-save as a package carrying every built-in style the foreign document had,
+    /// most of them never mentioned again.
+    /// </summary>
+    private static void RegisterReferencedStyles(WordDocument target, WordprocessingDocument doc)
+    {
+        var stylesPart = doc.MainDocumentPart?.StyleDefinitionsPart;
+        if (stylesPart?.Styles is null)
+            return;
+
+        var referenced = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var element in target.Model.Elements)
         {
-            try { ExtractTable(target, table); }
-            catch { /* Best-effort: skip failing elements. */ }
+            switch (element)
+            {
+                case WordParagraph { StyleName: { Length: > 0 } paragraphStyle }:
+                    referenced.Add(paragraphStyle);
+                    break;
+                case WordTable { StyleName: { Length: > 0 } tableStyle }:
+                    referenced.Add(tableStyle);
+                    break;
+            }
         }
 
-        // A content control is an SdtBlock, so it gets a pass of its own too.
-        foreach (SdtBlock sdt in mainPart.Document.Body.Elements<SdtBlock>())
+        if (referenced.Count == 0)
+            return;
+
+        foreach (Style style in stylesPart.Styles.Elements<Style>())
         {
-            try { ExtractContentControl(target, sdt); }
-            catch { /* Best-effort: skip failing elements. */ }
+            var styleId = style.StyleId?.Value;
+            if (styleId is null || !referenced.Contains(styleId))
+                continue;
+
+            var wordStyle = new WordStyle(styleId);
+
+            if (style.GetFirstChild<StyleParagraphProperties>()?.Justification is Justification justification)
+            {
+                wordStyle.Alignment = justification.Val?.ToString() switch
+                {
+                    "center" => WordAlignment.Center,
+                    "right" => WordAlignment.Right,
+                    "both" => WordAlignment.Justify,
+                    _ => null,
+                };
+            }
+
+            if (style.GetFirstChild<StyleRunProperties>() is { } runProperties)
+            {
+                wordStyle.Bold = ReadOnOff(runProperties.Bold);
+                wordStyle.Italic = ReadOnOff(runProperties.Italic);
+
+                if (runProperties.FontSize is FontSize fontSizeElem &&
+                    fontSizeElem.Val != null &&
+                    int.TryParse(fontSizeElem.Val.ToString(), out var halfPoints))
+                    wordStyle.FontSize = halfPoints / 2.0;
+
+                if (runProperties.RunFonts is RunFonts runFonts && runFonts.Ascii != null)
+                    wordStyle.FontName = runFonts.Ascii.ToString();
+
+                var colorHex = runProperties.Color?.Val?.ToString()?.TrimStart('#');
+                if (colorHex is { Length: 6 } &&
+                    long.TryParse(colorHex, System.Globalization.NumberStyles.HexNumber,
+                        System.Globalization.CultureInfo.InvariantCulture, out _))
+                    wordStyle.Color = WordColor.FromHex(colorHex);
+            }
+
+            target.Model.DefineStyle(wordStyle);
         }
     }
 
@@ -487,6 +569,21 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
 
     private static void ExtractParagraph(WordDocument target, Paragraph paragraph, NoteTexts notes, IReadOnlyDictionary<int, CommentData> comments)
     {
+        var wordParagraph = BuildParagraph(paragraph);
+        target.AddElement(wordParagraph);
+        ExtractNoteReferences(target, paragraph, notes);
+        ExtractCommentReferences(target, paragraph, comments);
+    }
+
+    /// <summary>
+    /// Builds the model paragraph one <c>w:p</c> carries: the paragraph properties from
+    /// its <c>w:pPr</c> and one <see cref="WordRun"/> per <c>w:r</c>, each carrying its
+    /// own <c>w:rPr</c> — the run is where the formatting lives, so a paragraph whose
+    /// runs disagree (a bold label followed by plain text) stays disagreeing instead of
+    /// being flattened to whichever run stated last.
+    /// </summary>
+    private static WordParagraph BuildParagraph(Paragraph paragraph)
+    {
         var pPr = paragraph.ParagraphProperties;
 
         var textBuilder = new System.Text.StringBuilder();
@@ -610,11 +707,14 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
 
         var text = textBuilder.ToString();
 
+        string? styleId = null;
+
         if (pPr is not null)
         {
             string? sVal = pPr.ParagraphStyleId?.Val;
             if (!string.IsNullOrEmpty(sVal))
             {
+                styleId = sVal;
                 const string headingPrefix = "Heading";
                 if (sVal.StartsWith(headingPrefix, StringComparison.OrdinalIgnoreCase))
                 {
@@ -691,30 +791,44 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         }
 
         var wordParagraph = new WordParagraph(text);
-        if (hasBold)   wordParagraph.Bold   = true;
-        if (hasItalic) wordParagraph.Italic = true;
-        if (hasUnderline) wordParagraph.Underline = true;
-        if (hasStrike) wordParagraph.Strike = true;
-        wordParagraph.VerticalText = verticalText;
-        wordParagraph.Highlight = highlight;
-        wordParagraph.CharacterSpacing = characterSpacing;
-        wordParagraph.UnderlineStyle = underlineStyle;
-        wordParagraph.AllCaps = allCaps ? true : null;
-        wordParagraph.SmallCaps = smallCaps ? true : null;
-        wordParagraph.DoubleStrike = doubleStrike ? true : null;
-        wordParagraph.Emboss = emboss ? true : null;
-        wordParagraph.Imprint = imprint ? true : null;
-        wordParagraph.Hidden = hidden ? true : null;
-        wordParagraph.WebHidden = webHidden ? true : null;
-        wordParagraph.NoProof = noProof ? true : null;
-        wordParagraph.Outline = outline ? true : null;
-        wordParagraph.Shadow = shadow ? true : null;
-        wordParagraph.RightToLeft = rightToLeft ? true : null;
-        wordParagraph.ComplexScript = complexScript ? true : null;
-        wordParagraph.SpecVanish = specVanish ? true : null;
-        wordParagraph.SnapToGrid = snapToGrid ? true : null;
-        wordParagraph.FontSize = fontSize;
-        wordParagraph.FontName = fontName;
+
+        // The runs carry the per-span formatting, and the runs are read first: across
+        // several runs each run's own rPr is the truth, and hoisting one run's
+        // statement to the paragraph would bleed it over the runs that said otherwise.
+        // A single-run paragraph has no such conflict, so its run's statement also
+        // answers at the paragraph — the flat reading consumers of the model expect.
+        var runs = BuildRuns(paragraph);
+        bool hoist = runs.Count <= 1;
+
+        if (hoist)
+        {
+            if (hasBold)   wordParagraph.Bold   = true;
+            if (hasItalic) wordParagraph.Italic = true;
+            if (hasUnderline) wordParagraph.Underline = true;
+            if (hasStrike) wordParagraph.Strike = true;
+            wordParagraph.VerticalText = verticalText;
+            wordParagraph.Highlight = highlight;
+            wordParagraph.CharacterSpacing = characterSpacing;
+            wordParagraph.UnderlineStyle = underlineStyle;
+            wordParagraph.AllCaps = allCaps ? true : null;
+            wordParagraph.SmallCaps = smallCaps ? true : null;
+            wordParagraph.DoubleStrike = doubleStrike ? true : null;
+            wordParagraph.Emboss = emboss ? true : null;
+            wordParagraph.Imprint = imprint ? true : null;
+            wordParagraph.Hidden = hidden ? true : null;
+            wordParagraph.WebHidden = webHidden ? true : null;
+            wordParagraph.NoProof = noProof ? true : null;
+            wordParagraph.Outline = outline ? true : null;
+            wordParagraph.Shadow = shadow ? true : null;
+            wordParagraph.RightToLeft = rightToLeft ? true : null;
+            wordParagraph.ComplexScript = complexScript ? true : null;
+            wordParagraph.SpecVanish = specVanish ? true : null;
+            wordParagraph.SnapToGrid = snapToGrid ? true : null;
+            wordParagraph.FontSize = fontSize;
+            wordParagraph.FontName = fontName;
+        }
+
+        wordParagraph.StyleName = styleId;
         wordParagraph.HeadingLevel = headingLevel;
         wordParagraph.Alignment = alignment;
         wordParagraph.SpacingBefore = spacingBefore;
@@ -732,9 +846,146 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         wordParagraph.PageBreakBefore = pageBreakBefore;
         wordParagraph.WidowControl = widowControl;
 
-        target.AddElement(wordParagraph);
-        ExtractNoteReferences(target, paragraph, notes);
-        ExtractCommentReferences(target, paragraph, comments);
+        if (runs.Count > 0)
+            wordParagraph.SetRuns(runs);
+
+        return wordParagraph;
+    }
+
+    /// <summary>
+    /// One <see cref="WordRun"/> per <c>w:r</c> that carries text, each with the
+    /// formatting its own <c>w:rPr</c> states. A run with no text carries no ink, so
+    /// it is dropped rather than laid out as an empty span.
+    /// </summary>
+    private static List<WordRun> BuildRuns(Paragraph paragraph)
+    {
+        var runs = new List<WordRun>();
+
+        foreach (Run run in paragraph.Elements<Run>())
+        {
+            var text = new System.Text.StringBuilder();
+            foreach (OpenXmlElement child in run.Elements())
+            {
+                if (child is Text textElement && !string.IsNullOrEmpty(textElement.Text))
+                    text.Append(textElement.Text);
+                else if (child is TabChar)
+                    text.Append('\t');
+            }
+
+            if (text.Length == 0)
+                continue;
+
+            runs.Add(BuildRun(run, text.ToString()));
+        }
+
+        return runs;
+    }
+
+    /// <summary>
+    /// Maps one <c>w:r</c>'s <c>w:rPr</c> onto a model run: the same readings the
+    /// paragraph-level extraction makes, applied per span instead of across it.
+    /// </summary>
+    private static WordRun BuildRun(Run run, string text)
+    {
+        var wordRun = new WordRun(text);
+        if (run.RunProperties is not RunProperties rPr)
+            return wordRun;
+
+        // A flag element's value reads as stated when it is absent (presence means
+        // true) and as false when it carries an off value — w:b w:val="0" is Word's
+        // way of saying "not bold here", which must not inherit the paragraph's.
+        wordRun.Bold = ReadOnOff(rPr.Bold);
+        wordRun.Italic = ReadOnOff(rPr.Italic);
+        wordRun.Strike = ReadOnOff(rPr.Strike);
+
+        if (rPr.Underline is Underline underline)
+        {
+            switch (underline.Val?.ToString())
+            {
+                case null or "single":
+                    wordRun.Underline = true;
+                    break;
+                case "none":
+                    wordRun.Underline = false;
+                    wordRun.UnderlineStyle = WordUnderline.None;
+                    break;
+                default:
+                    wordRun.Underline = true;
+                    wordRun.UnderlineStyle = ParseUnderline(underline.Val!.ToString()!);
+                    break;
+            }
+        }
+
+        if (rPr.FontSize is FontSize fontSizeElem &&
+            fontSizeElem.Val != null &&
+            int.TryParse(fontSizeElem.Val.ToString(), out var halfPoints))
+            wordRun.FontSize = halfPoints / 2.0;
+
+        if (rPr.RunFonts is RunFonts runFonts && runFonts.Ascii != null)
+            wordRun.FontName = runFonts.Ascii.ToString();
+
+        // A run colour: "auto" and an unparseable triplet mean "the document's text
+        // colour", which the renderer already answers with black — stated as null.
+        var colorHex = rPr.Color?.Val?.ToString()?.TrimStart('#');
+        if (colorHex is { Length: 6 } &&
+            long.TryParse(colorHex, System.Globalization.NumberStyles.HexNumber,
+                System.Globalization.CultureInfo.InvariantCulture, out _))
+            wordRun.Color = WordColor.FromHex(colorHex);
+
+        if (rPr.Highlight?.Val?.ToString() is string highlightName)
+            wordRun.Highlight = ParseHighlight(highlightName);
+
+        if (rPr.VerticalTextAlignment?.Val?.ToString() is string align)
+            wordRun.VerticalText = align switch
+            {
+                "subscript" => WordVerticalTextAlignment.Subscript,
+                "superscript" => WordVerticalTextAlignment.Superscript,
+                _ => null,
+            };
+
+        // rPr w:spacing is character spacing in twentieths of a point.
+        if (rPr.Spacing?.Val is { Value: int spacingTwips })
+            wordRun.CharacterSpacing = spacingTwips / 20.0;
+
+        wordRun.AllCaps = ReadOnOff(rPr.Caps);
+        wordRun.SmallCaps = ReadOnOff(rPr.SmallCaps);
+        wordRun.DoubleStrike = ReadOnOff(rPr.DoubleStrike);
+        wordRun.Emboss = ReadOnOff(rPr.Emboss);
+        wordRun.Imprint = ReadOnOff(rPr.Imprint);
+        wordRun.Hidden = ReadOnOff(rPr.Vanish);
+        wordRun.WebHidden = ReadOnOff(rPr.WebHidden);
+        wordRun.NoProof = ReadOnOff(rPr.NoProof);
+        wordRun.Outline = ReadOnOff(rPr.Outline);
+        wordRun.Shadow = ReadOnOff(rPr.Shadow);
+        wordRun.RightToLeft = ReadOnOff(rPr.RightToLeftText);
+        wordRun.ComplexScript = ReadOnOff(rPr.ComplexScript);
+        wordRun.SpecVanish = ReadOnOff(rPr.SpecVanish);
+        wordRun.SnapToGrid = ReadOnOff(rPr.SnapToGrid);
+
+        return wordRun;
+    }
+
+    /// <summary>
+    /// Reads an on/off flag element (<c>w:b</c>, <c>w:i</c>, …): absent means the run
+    /// did not say (null), an off value means false, anything else — including bare
+    /// presence — means true.
+    /// </summary>
+    private static bool? ReadOnOff(OpenXmlElement? element)
+    {
+        if (element is null)
+            return null;
+
+        string? val = null;
+        foreach (OpenXmlAttribute attribute in element.GetAttributes())
+        {
+            if (attribute.LocalName == "val")
+            {
+                val = attribute.Value;
+                break;
+            }
+        }
+
+        return val is "0" or "false" or "off" ? false : true;
     }
 
     #endregion
@@ -851,18 +1102,20 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
                 if (margins.Top.HasValue || margins.Bottom.HasValue || margins.Left.HasValue || margins.Right.HasValue)
                     wordTable.CellMargins = margins;
             }
+        }
 
-            // Column widths from table grid.
-            var tableGrid = table.Descendants<TableGrid>().FirstOrDefault();
-            if (tableGrid != null)
-            {
-                var widths = new List<double>();
-                foreach (GridColumn gridColumn in tableGrid.Elements<GridColumn>())
-                    if (int.TryParse(gridColumn.Width?.ToString(), out var w))
-                        widths.Add(w / 20.0); // twips → points
-                if (widths.Count > 0)
-                    wordTable.ColumnWidths(widths.ToArray());
-            }
+        // Column widths from table grid — read whether or not the table carries
+        // properties: a grid states the columns on its own, and a table with no
+        // w:tblPr still has a grid the layout must honour.
+        var tableGrid = table.Descendants<TableGrid>().FirstOrDefault();
+        if (tableGrid != null)
+        {
+            var widths = new List<double>();
+            foreach (GridColumn gridColumn in tableGrid.Elements<GridColumn>())
+                if (int.TryParse(gridColumn.Width?.ToString(), out var w))
+                    widths.Add(w / 20.0); // twips → points
+            if (widths.Count > 0)
+                wordTable.ColumnWidths(widths.ToArray());
         }
 
         var rows = table.Elements<TableRow>().ToList();
@@ -906,11 +1159,18 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
                         borderColor = shadingEl.Val.ToString();
                 }
 
+                // The cell's paragraphs, kept as paragraphs: a cell carrying three
+                // lines is three lines, not one run of concatenated text — the
+                // structure and the per-run formatting both survive the load.
+                var paragraphs = cell.Elements<Paragraph>().Select(BuildParagraph).ToList();
+
                 foreach (Paragraph cellPara in cell.Elements<Paragraph>())
                     foreach (Run run in cellPara.Elements<Run>())
                         foreach (Text textEl in run.Elements<Text>())
                             if (!string.IsNullOrEmpty(textEl.Text))
                                 textBuilder.Append(textEl.Text);
+
+                var borders = ReadCellBorders(cell);
 
                 var merge = cell.Descendants<VerticalMerge>().FirstOrDefault();
                 var mergeState = merge is null
@@ -926,13 +1186,24 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
                 if (int.TryParse(cell.Descendants<TableCellWidth>().FirstOrDefault()?.Width?.ToString(), out var widthTwips))
                     width = widthTwips / 20.0;
 
-                cellsData.Add(new CellData(textBuilder.ToString(), shading, borderColor, mergeState, gridColumn, width));
+                cellsData.Add(new CellData(textBuilder.ToString(), shading, borderColor, mergeState, gridColumn, width, paragraphs, borders)
+                {
+                    // The span the cell states: a spanned cell is one cell across the
+                    // columns it names, and the layout and the re-save both need it.
+                    ColSpan = Math.Max(1, span),
+                });
                 gridColumn += Math.Max(1, span);
             }
 
-            // Pad short rows to match the widest row.
-            while (cellsData.Count < maxCols)
-                cellsData.Add(new CellData(string.Empty, null, null, CellMergeState.None, gridColumn, null));
+            // Pad short rows to the grid's column count — not to the widest row's
+            // cell count: a row whose one cell spans two columns already covers the
+            // grid, and a padded cell there would push the row past the grid and
+            // make the layout split the table into one column too many.
+            while (gridColumn < maxCols)
+            {
+                cellsData.Add(new CellData(string.Empty, null, null, CellMergeState.None, gridColumn, null, [], NoBorders));
+                gridColumn++;
+            }
 
             // The row's minimum height, read back in points. Scoped to this
             // row's own w:trPr so a nested table's heights cannot leak in.
@@ -968,17 +1239,77 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
 
         foreach (var (cells, height) in rowData)
         {
-            var wordRow = new WordRow(cells.Select(c => new WordCell(c.Text)
+            var wordRow = new WordRow(cells.Select(c =>
             {
-                ShadeColor = c.Shading != null ? WordColor.FromHex(c.Shading) : null,
-                RowSpan = c.RowSpan,
-                Width = c.Width,
+                var wordCell = new WordCell(c.Text)
+                {
+                    ShadeColor = c.Shading != null ? WordColor.FromHex(c.Shading) : null,
+                    RowSpan = c.RowSpan,
+                    ColSpan = c.ColSpan,
+                    Width = c.Width,
+                };
+
+                foreach (var paragraph in c.Paragraphs)
+                    wordCell.Elements.Add(paragraph);
+
+                foreach (var (side, border) in c.Borders)
+                    wordCell.BorderSides[side] = border;
+
+                return wordCell;
             }));
             wordRow.RowHeight = height;
             wordTable.Rows.Add(wordRow);
         }
 
         target.AddElement(wordTable);
+    }
+
+    /// <summary>The empty border map a padded cell carries — a padded cell names no side.</summary>
+    private static readonly IReadOnlyDictionary<WordBorderSide, SideBorder> NoBorders =
+        new Dictionary<WordBorderSide, SideBorder>();
+
+    /// <summary>
+    /// Reads the cell's own <c>w:tcBorders</c>: the four edges, each as the style and
+    /// colour it states. A side stated <c>nil</c> or <c>none</c> is an explicit clear —
+    /// recorded as <see cref="WordBorder.None"/> so it outranks any table-level line —
+    /// and a side the cell does not name is left to fall back.
+    /// </summary>
+    private static IReadOnlyDictionary<WordBorderSide, SideBorder> ReadCellBorders(TableCell cell)
+    {
+        var borders = new Dictionary<WordBorderSide, SideBorder>();
+
+        var tcBorders = cell.Descendants<TableCellBorders>().FirstOrDefault();
+        if (tcBorders is null)
+            return borders;
+
+        (WordBorderSide, BorderType?)[] sides =
+        [
+            (WordBorderSide.Top, tcBorders.TopBorder),
+            (WordBorderSide.Left, tcBorders.LeftBorder),
+            (WordBorderSide.Bottom, tcBorders.BottomBorder),
+            (WordBorderSide.Right, tcBorders.RightBorder),
+        ];
+
+        foreach (var (side, border) in sides)
+        {
+            if (border is null)
+                continue;
+
+            var val = border.Val?.ToString();
+            if (val is "nil" or "none")
+            {
+                borders[side] = new SideBorder(WordBorder.None, null);
+                continue;
+            }
+
+            var style = ParseBorderStyle(val);
+            if (style is null)
+                continue;
+
+            borders[side] = new SideBorder(style.Value, ReadBorderColour(border.Color?.ToString()));
+        }
+
+        return borders;
     }
 
     /// <summary>What one <c>w:tc</c> carries, before it becomes a model cell.</summary>
@@ -988,10 +1319,15 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         string? BorderColor,
         CellMergeState Merge,
         int GridColumn,
-        double? Width)
+        double? Width,
+        IList<WordParagraph> Paragraphs,
+        IReadOnlyDictionary<WordBorderSide, SideBorder> Borders)
     {
         /// <summary>How many rows the cell spans, paired from its restart and continuations.</summary>
         public int RowSpan { get; set; } = 1;
+
+        /// <summary>How many columns the cell spans, read from its <c>w:gridSpan</c>.</summary>
+        public int ColSpan { get; set; } = 1;
     }
 
     /// <summary>One extracted row: its cells and the row's minimum height in points.</summary>

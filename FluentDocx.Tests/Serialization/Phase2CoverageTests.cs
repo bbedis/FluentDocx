@@ -23,7 +23,7 @@ public class Phase2CoverageTests
     private static byte[] ExportPdf(WordDocument doc)
     {
         using var ms = new MemoryStream();
-        new QuestPdfExporter().Export(doc, ms);
+        new SkiaPdfExporter().Export(doc, ms);
         return ms.ToArray();
     }
 

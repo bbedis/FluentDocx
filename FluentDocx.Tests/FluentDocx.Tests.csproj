@@ -11,6 +11,10 @@
     <PackageReference Include="Bogus" Version="35.6.5" />
     <PackageReference Include="coverlet.collector" Version="6.0.4" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <!-- Test-only: the plan's validation reads exported PDFs back (page count, text)
+         with PdfPig. Never referenced by a shipped assembly — see CLAUDE.md's
+         allowed-deps table, which carries it for exactly this. -->
+    <PackageReference Include="PdfPig" Version="0.1.16" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
   </ItemGroup>
@@ -21,6 +25,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\FluentDocx\FluentDocx.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Real-world fixtures copied beside the test binary (see CvFidelityTests). -->
+    <None Update="Assets\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

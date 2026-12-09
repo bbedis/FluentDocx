@@ -70,7 +70,12 @@ public class OpenXmlDocxLoaderEdgeTests
 
         var paragraphs = target.Elements.OfType<WordParagraph>().ToList();
         Assert.Single(paragraphs);
-        Assert.Equal("Hello World", paragraphs[0].Text);
+
+        // The runs keep their split — each w:r is one run — and the paragraph's text
+        // is the concatenation, which is what the renderer and the template engine
+        // read across the runs.
+        Assert.Equal("Hello World", paragraphs[0].FullText);
+        Assert.Equal(2, paragraphs[0].Runs.Count);
     }
 
     /// <summary>

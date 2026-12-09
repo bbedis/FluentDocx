@@ -230,6 +230,19 @@ public sealed class TextLineLayoutTests
         Assert.Equal(15, lines[0].Height, precision: 6);
     }
 
+    [Fact]
+    public void A_single_spaced_line_carries_the_line_gap()
+    {
+        // Word's single spacing stands at the face's full line height — ascent,
+        // descent and the line gap — not at ascent plus descent alone: a line at
+        // the two would be tighter than the page Word shows.
+        var layout = new TextLineLayout(new FixedWidthMeasurer(0.5, leadingEm: 0.22));
+
+        var lines = layout.LayOut([Run("text", Font(size: 10))], Options());
+
+        Assert.Equal(12.2, lines.Single().Height, precision: 6);
+    }
+
     // --- Tabs ---
 
     [Fact]
@@ -352,15 +365,115 @@ public sealed class TextLineLayoutTests
         Assert.Equal(25, lines[0].Fragments[0].X);
         Assert.Equal(0, lines[1].Fragments[0].X);
     }
+
+    // --- Baseline ---
+
+    [Fact]
+    public void The_baseline_sits_at_the_tallest_faces_ascent()
+    {
+        // The fixed measurer reports 0.8 em of ascent, so a 10 pt and a 20 pt face
+        // stand 8 and 16 pt above the baseline: the taller one decides where the line's
+        // baseline sits.
+        var lines = Layout.LayOut(
+            [Run("small", Font(size: 10)), Run("big", Font(size: 20))], Options());
+
+        Assert.Equal(16, lines.Single().Baseline, precision: 6);
+    }
+
+    [Fact]
+    public void A_spacing_rule_scales_the_height_without_moving_the_baseline()
+    {
+        // Multiple 2.0 doubles a 10 pt line to 20 pt; the baseline stays at the
+        // natural 8 pt and the extra space falls below the text.
+        var options = Options() with { LineSpacing = 2.0 };
+
+        var lines = Layout.LayOut([Run("text", Font(size: 10))], options);
+
+        Assert.Equal(20, lines[0].Height, precision: 6);
+        Assert.Equal(8, lines[0].Baseline, precision: 6);
+    }
+
+    [Fact]
+    public void An_empty_line_sits_at_zero()
+    {
+        var lines = Layout.LayOut([], Options());
+
+        Assert.Single(lines);
+        Assert.Equal(0, lines[0].Baseline, precision: 6);
+    }
+
+    // --- Decorations ---
+
+    [Fact]
+    public void Runs_sharing_font_and_decorations_merge_into_one_fragment()
+    {
+        var lines = Layout.LayOut([Run("aa"), Run("bb")], Options());
+
+        Assert.Single(lines.Single().Fragments);
+        Assert.Equal("aabb", lines.Single().Fragments.Single().Text);
+    }
+
+    [Fact]
+    public void A_change_of_decoration_splits_the_fragment_even_under_one_font()
+    {
+        var black = new ResolvedRun { Text = "aa", Font = Font(), Decorations = RunDecorations.None };
+        var blue = new ResolvedRun
+        {
+            Text = "bb",
+            Font = Font(),
+            Decorations = RunDecorations.None with { Color = WordColor.Blue },
+        };
+
+        var line = Layout.LayOut([black, blue], Options()).Single();
+
+        Assert.Equal(2, line.Fragments.Count);
+        Assert.Equal("aa", line.Fragments[0].Text);
+        Assert.Null(line.Fragments[0].Decorations.Color);
+        Assert.Equal(WordColor.Blue, line.Fragments[1].Decorations.Color);
+    }
+
+    [Fact]
+    public void Decorations_ride_the_fragments_through_a_wrap()
+    {
+        var underlined = new ResolvedRun
+        {
+            Text = "aa bb cc",
+            Font = Font(),
+            Decorations = RunDecorations.None with
+            {
+                Underline = true,
+                UnderlineStyle = WordUnderline.Single,
+            },
+        };
+
+        var lines = Layout.LayOut([underlined], Options(width: 15));
+
+        Assert.NotEmpty(lines);
+        Assert.All(lines.SelectMany(line => line.Fragments), fragment =>
+        {
+            Assert.True(fragment.Decorations.Underline);
+            Assert.Equal(WordUnderline.Single, fragment.Decorations.UnderlineStyle);
+        });
+    }
 }
 
 /// <summary>
 /// A measurer with a known, linear advance: every character costs
 /// <paramref name="emPerCharacter"/> of the font size, plus the font's tracking. It makes
-/// the expected break positions exact, which a real font's kerning would not.
+/// the expected break positions exact, which a real font's kerning would not. Its vertical
+/// metrics are Word-like proportions — 0.8 em of ascent over 0.2 em of descent — so the
+/// natural line height equals the font size, the value the height tests pin. The optional
+/// <paramref name="leadingEm"/> adds the line gap Word's single spacing carries between
+/// lines, so a test can pin a line taller than ascent plus descent.
 /// </summary>
-internal sealed class FixedWidthMeasurer(double emPerCharacter) : ITextMeasurer
+internal sealed class FixedWidthMeasurer(double emPerCharacter, double leadingEm = 0) : ITextMeasurer
 {
     public double MeasureWidth(FontSpec spec, string text) =>
         text.Length * (spec.SizePt * emPerCharacter + spec.Tracking);
+
+    public double MeasureAscent(FontSpec spec) => spec.SizePt * 0.8;
+
+    public double MeasureDescent(FontSpec spec) => spec.SizePt * 0.2;
+
+    public double MeasureLineHeight(FontSpec spec) => spec.SizePt * (1.0 + leadingEm);
 }

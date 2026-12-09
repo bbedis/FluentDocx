@@ -51,12 +51,12 @@ public class EngineOptionsTests
     #endregion
 
     [Fact]
-    public void Default_UsesOpenXmlAndQuestPdf()
+    public void Default_UsesOpenXmlAndSkia()
     {
         var options = EngineOptions.Default;
 
         Assert.IsType<OpenXmlDocxSerializer>(options.Docx());
-        Assert.IsType<QuestPdfExporter>(options.Pdf());
+        Assert.IsType<SkiaPdfExporter>(options.Pdf());
         Assert.IsType<OpenXmlDocxLoader>(options.DocxLoader());
         Assert.IsType<ExactMatchRedactor>(options.Redactor());
     }

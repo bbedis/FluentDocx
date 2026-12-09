@@ -18,7 +18,7 @@ namespace FluentDocx.Tests;
 /// </para>
 /// <para>
 /// Both rules come from <c>CLAUDE.md</c>: "The public API never leaks Open XML SDK,
-/// QuestPDF, PdfPig or SkiaSharp types", and "InternalsVisibleTo is granted to
+/// PdfPig or SkiaSharp types", and "InternalsVisibleTo is granted to
 /// FluentDocx.Tests only".
 /// </para>
 /// </remarks>
@@ -27,7 +27,6 @@ public class PublicBoundaryTests
     /// <summary>Namespaces that must not appear in a public signature.</summary>
     private static readonly string[] ForbiddenNamespaces =
     [
-        "QuestPDF",
         "DocumentFormat.OpenXml",
         "PdfPig",
         "SkiaSharp",
