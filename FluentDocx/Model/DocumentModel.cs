@@ -66,6 +66,18 @@ internal sealed class DocumentModel
     /// <summary>The watermark configuration, or <see langword="null"/> if none was set.</summary>
     public WordWatermark? Watermark { get; set; }
 
+    // --- Document defaults (w:docDefaults) ---
+    // Null means "this model was not loaded from a package", and the DOCX serializer
+    // answers with Word's template defaults. A load always states them — an empty
+    // w:pPrDefault is a statement of "no default spacing" — so a round-trip cannot
+    // hand every paragraph spacing the source never gave it.
+
+    /// <summary>
+    /// The document defaults the loaded package stated, or <see langword="null"/> when
+    /// the model was created rather than loaded.
+    /// </summary>
+    public DocumentDefaults? Defaults { get; set; }
+
     /// <summary>
     /// The path stored by <c>Create(path)</c>, so a later argument-less <c>Save()</c>
     /// knows where to write. <see langword="null"/> when the document was created without one.

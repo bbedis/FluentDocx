@@ -77,8 +77,14 @@ internal sealed class TextLineLayout
         var lines = new List<LaidLine>();
         int index = 0;
 
-        while (index < characters.Count)
+        // A manual line break ends the line where it stands; when the break was the
+        // last character the paragraph mark still lands on a line of its own — the
+        // way Word shows it — so one more, empty, line follows the break.
+        bool markLine = false;
+
+        while (index < characters.Count || markLine)
         {
+            markLine = false;
             bool isFirstLine = lines.Count == 0;
             double indent = isFirstLine ? firstLineIndent : 0;
             double available = baseWidth - indent;
@@ -134,22 +140,36 @@ internal sealed class TextLineLayout
             {
                 var character = characters[index];
 
+                if (character.Value == '\n')
+                {
+                    // A manual line break (w:br) — Word's shift+Enter. The fragment
+                    // ends here and the next line starts fresh; the character itself
+                    // is consumed, and the line it ends is the line below.
+                    Flush();
+                    index++;
+                    markLine = true;
+                    break;
+                }
+
                 if (character.Value == '\t')
                 {
                     Flush();
 
                     // A right- or centre-aligned stop places the text that follows it, so
-                    // the stop needs that text's width before its position is known.
+                    // the stop needs that text's width before its position is known. The
+                    // stop is an absolute position in the text column while the advance
+                    // counts from the line's origin — a hanging first line starts left
+                    // of the margin, and the stop must not move with it.
                     double following = MeasureAhead(characters, index + 1, widths);
-                    double stop = FirstStop(stops, advance).Position;
-                    double target = AdvanceAlignment(stops, advance) switch
+                    var stop = FirstStop(stops, origin + advance);
+                    double target = stop.Alignment switch
                     {
-                        WordTabAlignment.Right => stop - following,
-                        WordTabAlignment.Center => stop - following / 2,
-                        _ => stop,
+                        WordTabAlignment.Right => stop.Position - following,
+                        WordTabAlignment.Center => stop.Position - following / 2,
+                        _ => stop.Position,
                     };
 
-                    advance = Math.Max(0, target);
+                    advance = Math.Max(0, target - origin);
                     index++;
                     firstOnLine = false;
 
@@ -204,7 +224,12 @@ internal sealed class TextLineLayout
         }
 
         if (lines.Count == 0)
-            lines.Add(new LaidLine { Height = 0, Fragments = [] });
+        {
+            // An empty paragraph still occupies a line: the paragraph mark's face at
+            // the paragraph's spacing rule, the way Word shows it.
+            var (height, baseline) = LineMetrics([], options);
+            lines.Add(new LaidLine { Height = height, Baseline = baseline, Fragments = [] });
+        }
 
         return lines;
     }
@@ -265,6 +290,15 @@ internal sealed class TextLineLayout
             }
         }
 
+        // A line with no ink — an empty paragraph, or one whose only content is a
+        // manual break — still stands at one line of the paragraph mark's face, under
+        // the paragraph's spacing rule like any other line.
+        if (natural == 0 && options.EmptyLineFont is { } mark)
+        {
+            natural = _measurer.MeasureLineHeight(mark);
+            baseline = _measurer.MeasureAscent(mark);
+        }
+
         if (options.LineSpacing is not double value)
             return (natural, baseline);
 
@@ -300,7 +334,7 @@ internal sealed class TextLineLayout
     {
         double width = 0;
         int index = start;
-        while (index < characters.Count && characters[index].Value != ' ' && characters[index].Value != '\t')
+        while (index < characters.Count && characters[index].Value != ' ' && characters[index].Value != '\t' && characters[index].Value != '\n')
         {
             width += Width(characters[index], widths);
             index++;
@@ -317,7 +351,7 @@ internal sealed class TextLineLayout
     {
         double width = 0;
         int index = start;
-        while (index < characters.Count && characters[index].Value != ' ' && characters[index].Value != '\t')
+        while (index < characters.Count && characters[index].Value != ' ' && characters[index].Value != '\t' && characters[index].Value != '\n')
         {
             width += Width(characters[index], widths);
             index++;
@@ -325,13 +359,6 @@ internal sealed class TextLineLayout
 
         return width;
     }
-
-    /// <summary>
-    /// The alignment of the stop a tab at <paramref name="advance"/> lands on, so the tab
-    /// handler can place the text that follows it.
-    /// </summary>
-    private static WordTabAlignment AdvanceAlignment(WordTabStop[] stops, double advance) =>
-        FirstStop(stops, advance).Alignment;
 
     /// <summary>
     /// The first stop after <paramref name="advance"/>: the paragraph's own when it has

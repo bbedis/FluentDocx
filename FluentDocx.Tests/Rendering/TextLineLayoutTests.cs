@@ -402,6 +402,53 @@ public sealed class TextLineLayoutTests
         Assert.Equal(0, lines[0].Baseline, precision: 6);
     }
 
+    [Fact]
+    public void ATab_stop_is_absolute_a_hanging_first_line_does_not_move_it()
+    {
+        // The marker hangs at the first-line origin (18) while the stop is an absolute
+        // position in the text column (36): the text lands at 36, not at origin+36.
+        var lines = Layout.LayOut(
+            [Run("x\ty", Font())],
+            Options() with
+            {
+                LeftIndent = 36,
+                FirstLineIndent = -18,
+                TabStops = [new WordTabStop(36, WordTabAlignment.Left)],
+            });
+
+        // Positioned from the page's text column: the marker at the line origin (18),
+        // the text at the stop's absolute position (36).
+        var fragments = lines[0].Fragments;
+
+        Assert.Equal(18, fragments[0].X, precision: 6);
+        Assert.Equal(36, fragments[1].X, precision: 6);
+    }
+
+    [Fact]
+    public void An_empty_paragraph_with_a_stated_mark_face_stands_at_one_of_its_lines()
+    {
+        // Word shows an empty paragraph as one line of the paragraph mark's face —
+        // the blank lines between the sections of a document.
+        var options = Options() with { EmptyLineFont = Font(size: 12) };
+
+        var lines = Layout.LayOut([], options);
+
+        var line = Assert.Single(lines);
+        Assert.Equal(12, line.Height, precision: 6);
+        Assert.Equal(9.6, line.Baseline, precision: 6);
+        Assert.Empty(line.Fragments);
+    }
+
+    [Fact]
+    public void The_empty_paragraphs_line_takes_its_spacing_rule()
+    {
+        var options = Options() with { EmptyLineFont = Font(size: 12), LineSpacing = 1.5 };
+
+        var lines = Layout.LayOut([], options);
+
+        Assert.Equal(18, Assert.Single(lines).Height, precision: 6);
+    }
+
     // --- Decorations ---
 
     [Fact]

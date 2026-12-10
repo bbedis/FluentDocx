@@ -211,7 +211,7 @@ public class DefaultTemplateTests
         var lastAbstract = xml.LastIndexOf("<w:abstractNum ", StringComparison.Ordinal);
         var firstNum = xml.IndexOf("<w:num ", StringComparison.Ordinal);
         Assert.True(lastAbstract < firstNum, "both abstractNums must precede both nums");
-        Assert.Contains("<w:lvlText w:val=\"%1.\" />", xml);
+        Assert.Contains("<w:lvlText w:val=\"%1.\"/>", xml);
     }
 
     [Fact]

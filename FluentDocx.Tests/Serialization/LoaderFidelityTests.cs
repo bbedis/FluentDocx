@@ -56,6 +56,97 @@ public sealed class LoaderFidelityTests
         return (target, target.Elements.OfType<WordParagraph>().ToList());
     }
 
+    /// <summary>
+    /// Loads a package shaped like a generated CV: a ListBullet style carrying the
+    /// numbering, docDefaults carrying the spacing, and a numbering part mapping the
+    /// numId to a bullet — the three layers Word puts under a paragraph's own pPr.
+    /// </summary>
+    private static WordDocument LoadBulletPackage(Paragraph paragraph)
+    {
+        using var ms = new MemoryStream();
+        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+        {
+            var mainPart = doc.AddMainDocumentPart();
+            mainPart.Document = new Document(new Body(paragraph));
+            mainPart.Document.Save();
+
+            var stylesPart = mainPart.AddNewPart<StyleDefinitionsPart>();
+            stylesPart.Styles = new Styles(
+                new DocDefaults(
+                    new ParagraphPropertiesDefault(
+                        new ParagraphPropertiesBaseStyle(
+                            new SpacingBetweenLines { After = "200", Line = "276" }))),
+                new Style
+                {
+                    Type = StyleValues.Paragraph,
+                    StyleId = "ListBullet",
+                    StyleParagraphProperties = new StyleParagraphProperties(
+                        new NumberingProperties(
+                            new NumberingLevelReference { Val = 0 },
+                            new NumberingId { Val = 1 })),
+                });
+
+            var numberingPart = mainPart.AddNewPart<NumberingDefinitionsPart>();
+            var abstractNum = new AbstractNum { AbstractNumberId = 8 };
+            abstractNum.Append(new Level(
+                new NumberingFormat { Val = NumberFormatValues.Bullet }));
+            var numbering = new Numbering(abstractNum);
+            numbering.Append(new NumberingInstance
+            {
+                NumberID = 1,
+                AbstractNumId = new AbstractNumId { Val = 8 },
+            });
+            numberingPart.Numbering = numbering;
+        }
+
+        ms.Seek(0, SeekOrigin.Begin);
+        var target = WordDocument.Create();
+        new OpenXmlDocxLoader().Load(target, ms);
+        return target;
+    }
+
+    /// <summary>A paragraph wearing the ListBullet style, nothing of its own.</summary>
+    private static Paragraph BulletParagraph() => new(
+        new ParagraphProperties(new ParagraphStyleId { Val = "ListBullet" }),
+        new Run(new Text("a bullet")));
+
+    [Fact]
+    public void Load_StyleCarriedBullet_LoadsAsABulletListItemWithInheritedSpacing()
+    {
+        var target = LoadBulletPackage(BulletParagraph());
+
+        var item = Assert.Single(target.Elements.OfType<WordListItem>());
+
+        Assert.False(item.IsNumbered);
+        // docDefaults state after=200 twips and line=276 auto; the item inherits both.
+        Assert.Equal(10.0, item.SpacingAfter);
+        Assert.Equal(276 / 240.0, item.LineSpacing);
+    }
+
+    [Fact]
+    public void Load_DirectSpacing_OverridesTheInheritedOne()
+    {
+        var paragraph = BulletParagraph();
+        paragraph.ParagraphProperties!.SpacingBetweenLines =
+            new SpacingBetweenLines { After = "400" };
+
+        var target = LoadBulletPackage(paragraph);
+
+        var item = Assert.Single(target.Elements.OfType<WordListItem>());
+        Assert.Equal(20.0, item.SpacingAfter);
+    }
+
+    [Fact]
+    public void Load_DocDefaultsSpacing_InheritsIntoPlainParagraphs()
+    {
+        var target = LoadBulletPackage(new Paragraph(
+            new Run(new Text("plain body"))));
+
+        var paragraph = Assert.Single(target.Elements.OfType<WordParagraph>());
+        Assert.Equal(10.0, paragraph.SpacingAfter);
+        Assert.Equal(276 / 240.0, paragraph.LineSpacing);
+    }
+
     /// <summary>A run stating bold, size, family and colour — the four a Word CV title carries.</summary>
     [Fact]
     public void Load_RunKeepsItsOwnFormatting()
@@ -175,6 +266,120 @@ public sealed class LoaderFidelityTests
         Assert.Equal(2, cell.Elements.Count);
         Assert.True(cell.Elements[1] is WordParagraph { Runs: [{ Bold: true }] });
         Assert.Equal("firstsecond", cell.Text);
+    }
+
+    /// <summary>
+    /// The level a paragraph sits at (<c>w:ilvl</c>) travels with it: a deeper bullet
+    /// keeps its level, so the round trip writes the same level back and the deeper
+    /// indent and glyph come with it.
+    /// </summary>
+    [Fact]
+    public void Load_ListParagraphs_keep_their_numbering_level()
+    {
+        using var ms = new MemoryStream();
+        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+        {
+            var mainPart = doc.AddMainDocumentPart();
+            mainPart.Document = new Document(new Body());
+            mainPart.Document.Body!.AppendChild(new Paragraph(
+                new ParagraphProperties(
+                    new NumberingProperties(
+                        new NumberingLevelReference { Val = 1 },
+                        new NumberingId { Val = 1 })),
+                new Run(new Text("deep"))));
+
+            var numberingPart = mainPart.AddNewPart<NumberingDefinitionsPart>();
+            numberingPart.FeedData(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(
+                """
+                <?xml version="1.0" encoding="utf-8"?>
+                <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                  <w:abstractNum w:abstractNumId="0">
+                    <w:lvl w:ilvl="1">
+                      <w:start w:val="1"/>
+                      <w:numFmt w:val="bullet"/>
+                      <w:lvlText w:val="o"/>
+                      <w:lvlJc w:val="left"/>
+                      <w:pPr><w:ind w:left="1440" w:hanging="360"/></w:pPr>
+                    </w:lvl>
+                  </w:abstractNum>
+                  <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+                </w:numbering>
+                """
+            )));
+            mainPart.Document.Save();
+        }
+
+        ms.Seek(0, SeekOrigin.Begin);
+        var target = WordDocument.Create();
+        new OpenXmlDocxLoader().Load(target, ms);
+
+        var item = Assert.Single(target.Elements.OfType<WordListItem>());
+        Assert.Equal(1, item.IndentLevel);
+        Assert.Equal(72, item.LeftIndent!.Value, precision: 3); // 1440 twips
+        Assert.Equal(18, item.HangingIndent!.Value, precision: 3); // 360 twips
+    }
+
+    /// <summary>
+    /// The round trip keeps the level and its glyph: a level-1 bullet written back
+    /// names the Courier New circle at <c>w:ilvl</c> 1, not the outer Symbol bullet.
+    /// </summary>
+    [Fact]
+    public void A_round_trip_keeps_the_list_level_and_its_glyph()
+    {
+        var doc = WordDocument.Create();
+        doc.AddBullet("outer");
+        var item = doc.Model.Elements.OfType<WordListItem>().Single();
+        item.IndentLevel = 1;
+        item.LeftIndent = 72;
+        item.HangingIndent = 18;
+
+        var path = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName() + ".docx");
+        try
+        {
+            doc.SaveAs(path);
+            using var loaded = WordDocument.Load(path);
+            var round = Assert.Single(loaded.Model.Elements.OfType<WordListItem>());
+            Assert.Equal(1, round.IndentLevel);
+            Assert.Equal(72, round.LeftIndent!.Value, precision: 3);
+
+            using var package = WordprocessingDocument.Open(path, false);
+            var numbering = package.MainDocumentPart!.NumberingDefinitionsPart!
+                .Numbering!.OuterXml;
+            var body = package.MainDocumentPart!.Document!.OuterXml;
+            // OuterXml serializes the attribute with a trailing space before the
+            // slash, so the match is on the element's opening, not its closing.
+            Assert.Contains("<w:ilvl w:val=\"1\"", body);
+            Assert.Contains("Courier New", numbering);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>
+    /// A bullet's indent comes from the numbering level, not the engine's convention:
+    /// the marker hangs at left-hanging and the wrapped text sits at left, the way
+    /// Word wraps a list — the width every wrapped line is measured at follows.
+    /// </summary>
+    [Fact]
+    public void Load_ListItems_carry_the_numbering_levels_indent()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Assets",
+            "BADIS_Bacem_CV_chauffeur_navette_python.docx");
+        using var doc = WordDocument.Load(path);
+
+        var bullets = doc.Elements.OfType<WordListItem>().Where(li => !li.IsNumbered).ToList();
+        Assert.NotEmpty(bullets);
+
+        // The asset's bullet level states left 360 with hanging 360 twips — the
+        // indents come back in points, as the numbering part states them.
+        Assert.All(bullets, li =>
+        {
+            Assert.NotNull(li.LeftIndent);
+            Assert.Equal(18, li.LeftIndent!.Value, precision: 3);
+            Assert.Equal(18, li.HangingIndent ?? 0, precision: 3);
+        });
     }
 
     /// <summary>A cell's own <c>w:tcBorders</c> survive per side — a rule on one edge is one edge.</summary>
@@ -360,5 +565,231 @@ public sealed class LoaderFidelityTests
         Assert.Equal(2, table.Rows[1].Cells.Count);
         Assert.Equal(1, table.Rows[1].Cells[0].ColSpan);
         Assert.Equal(string.Empty, table.Rows[1].Cells[1].Text);
+    }
+
+    // ---- document defaults (w:docDefaults) ----
+
+    /// <summary>
+    /// Renders <paramref name="doc"/> to .docx bytes, loads them back, and returns the
+    /// re-saved package's styles part — the round-trip a re-save actually performs.
+    /// </summary>
+    private static Styles RoundTripStyles(WordDocument doc)
+    {
+        using var outStream = new MemoryStream();
+        new OpenXmlDocxSerializer().Serialize(doc, outStream);
+        outStream.Seek(0, SeekOrigin.Begin);
+
+        using var reloaded = WordprocessingDocument.Open(outStream, false);
+        return reloaded.MainDocumentPart!.StyleDefinitionsPart!.Styles!;
+    }
+
+    /// <summary>
+    /// A source whose <c>w:pPrDefault</c> is empty comes back stating no spacing. The
+    /// template Word's package would otherwise be written under states 10pt after and a
+    /// 1.15 line, and stamping those on a document that never asked for them gives every
+    /// paragraph space the source did not.
+    /// </summary>
+    [Fact]
+    public void Load_EmptyPPrDefault_RoundTrips_WithoutInventedSpacing()
+    {
+        using var doc = WordDocument.Create();
+        doc.AddParagraph("plain");
+
+        // The package is built with a styles part carrying an empty pPrDefault, which is
+        // what a document written by anything other than Word's template looks like.
+        using var package = new MemoryStream();
+        using (var word = WordprocessingDocument.Create(package, WordprocessingDocumentType.Document))
+        {
+            var mainPart = word.AddMainDocumentPart();
+            mainPart.Document = new Document(new Body(new Paragraph(new Run(new Text("plain")))));
+            mainPart.Document.Save();
+
+            var stylesPart = mainPart.AddNewPart<StyleDefinitionsPart>();
+            stylesPart.Styles = new Styles(new DocDefaults(new ParagraphPropertiesDefault()));
+        }
+
+        package.Seek(0, SeekOrigin.Begin);
+        var loaded = WordDocument.Create();
+        new OpenXmlDocxLoader().Load(loaded, package);
+
+        using (loaded)
+        {
+            var styles = RoundTripStyles(loaded);
+            var pPrDefault = styles.GetFirstChild<DocDefaults>()!
+                .GetFirstChild<ParagraphPropertiesDefault>()!;
+
+            Assert.Null(pPrDefault.GetFirstChild<ParagraphPropertiesBaseStyle>()?
+                .GetFirstChild<SpacingBetweenLines>());
+        }
+    }
+
+    /// <summary>
+    /// A source that states its defaults keeps them through a re-save: the spacing and
+    /// the size travel, rather than being replaced by the template's.
+    /// </summary>
+    [Fact]
+    public void Load_StatedDocDefaults_RoundTrip_CarryTheSourceSpacingAndSize()
+    {
+        using var package = new MemoryStream();
+        using (var word = WordprocessingDocument.Create(package, WordprocessingDocumentType.Document))
+        {
+            var mainPart = word.AddMainDocumentPart();
+            mainPart.Document = new Document(new Body(new Paragraph(new Run(new Text("plain")))));
+            mainPart.Document.Save();
+
+            var stylesPart = mainPart.AddNewPart<StyleDefinitionsPart>();
+            stylesPart.Styles = new Styles(
+                new DocDefaults(
+                    new RunPropertiesDefault(
+                        new RunPropertiesBaseStyle(new FontSize { Val = "24" })),
+                    new ParagraphPropertiesDefault(
+                        new ParagraphPropertiesBaseStyle(
+                            new SpacingBetweenLines
+                            {
+                                Before = "120",
+                                After = "240",
+                                Line = "360",
+                                LineRule = LineSpacingRuleValues.AtLeast,
+                            }))),
+                new Style(new StyleName { Val = "Normal" })
+                {
+                    Type = StyleValues.Paragraph,
+                    StyleId = "Normal",
+                });
+        }
+
+        package.Seek(0, SeekOrigin.Begin);
+        var loaded = WordDocument.Create();
+        new OpenXmlDocxLoader().Load(loaded, package);
+
+        using (loaded)
+        {
+            var styles = RoundTripStyles(loaded);
+            var defaults = styles.GetFirstChild<DocDefaults>()!;
+
+            var spacing = defaults.GetFirstChild<ParagraphPropertiesDefault>()!
+                .GetFirstChild<ParagraphPropertiesBaseStyle>()!
+                .GetFirstChild<SpacingBetweenLines>()!;
+            Assert.Equal("120", spacing.Before?.Value);
+            Assert.Equal("240", spacing.After?.Value);
+            Assert.Equal("360", spacing.Line?.Value);
+            Assert.Equal("atLeast", spacing.LineRule?.ToString());
+
+            var size = defaults.GetFirstChild<RunPropertiesDefault>()!
+                .GetFirstChild<RunPropertiesBaseStyle>()!
+                .GetFirstChild<FontSize>()!;
+            Assert.Equal("24", size.Val);
+        }
+    }
+
+    /// <summary>
+    /// A document that was created rather than loaded keeps Word's template defaults —
+    /// the round-trip rule must not reach a document that never had a source package.
+    /// </summary>
+    [Fact]
+    public void Create_RoundTrips_KeepingWordTemplateDefaults()
+    {
+        using var doc = WordDocument.Create();
+        doc.AddParagraph("plain");
+
+        var styles = RoundTripStyles(doc);
+        var spacing = styles.GetFirstChild<DocDefaults>()!
+            .GetFirstChild<ParagraphPropertiesDefault>()!
+            .GetFirstChild<ParagraphPropertiesBaseStyle>()!
+            .GetFirstChild<SpacingBetweenLines>()!;
+
+        Assert.Equal("200", spacing.After?.Value);
+        Assert.Equal("276", spacing.Line?.Value);
+    }
+
+    /// <summary>
+    /// A paragraph drawing a line under itself keeps the side. A document separates its
+    /// sections with <c>w:pBdr/w:bottom</c> on an otherwise empty paragraph rather than
+    /// with a rule element, so the side has to survive the load or the divider is gone on
+    /// the re-save.
+    /// </summary>
+    [Fact]
+    public void Load_ParagraphBottomBorder_KeepsTheSide()
+    {
+        var elements = LoadBody(body =>
+        {
+            body.Append(new Paragraph(
+                new ParagraphProperties(
+                    new ParagraphBorders(
+                        new BottomBorder { Val = BorderValues.Single, Size = 4, Space = 1 })),
+                new Run(new Text(""))));
+        });
+
+        var paragraph = Assert.Single(elements.OfType<WordParagraph>());
+        Assert.True(paragraph.BorderSides.ContainsKey(WordBorderSide.Bottom));
+        Assert.Equal(WordBorder.Single, paragraph.BorderSides[WordBorderSide.Bottom].Style);
+    }
+
+    /// <summary>
+    /// A paragraph's stated border comes back as <c>w:pBdr</c>, in the position
+    /// <c>CT_PPr</c>'s sequence puts it — after <c>w:widowControl</c> and before
+    /// <c>w:tabs</c>, <c>w:spacing</c> and <c>w:ind</c>.
+    /// </summary>
+    [Fact]
+    public void Create_ParagraphBorder_RoundTrips_IntoPBdr()
+    {
+        using var doc = WordDocument.Create();
+        var stated = new WordParagraph("rule")
+        {
+            // Properties on both sides of w:pBdr in CT_PPr's sequence, so the position
+            // the serializer chose is the thing under test rather than an absent one.
+            SpacingAfter = 6,
+            Alignment = WordAlignment.Center,
+        };
+        stated.Borders(WordBorderSide.Bottom, WordBorder.Single);
+        doc.AddElement(stated);
+
+        using var outStream = new MemoryStream();
+        new OpenXmlDocxSerializer().Serialize(doc, outStream);
+        outStream.Seek(0, SeekOrigin.Begin);
+
+        using var reloaded = WordprocessingDocument.Open(outStream, false);
+        var paragraph = reloaded.MainDocumentPart!.Document!.Body!
+            .Elements<Paragraph>().Single();
+
+        var borders = paragraph.ParagraphProperties!.GetFirstChild<ParagraphBorders>()!;
+        var bottom = borders.GetFirstChild<BottomBorder>()!;
+
+        Assert.Equal("single", bottom.Val?.ToString());
+        Assert.Equal("000000", bottom.Color?.Value);
+
+        // CT_PPr is a sequence: pBdr precedes tabs, spacing, ind and jc.
+        var children = paragraph.ParagraphProperties!.ChildElements.ToList();
+        var borderAt = children.IndexOf(borders);
+        var spacingAt = children.FindIndex(child =>
+            child is SpacingBetweenLines or Justification);
+
+        Assert.True(borderAt >= 0, "w:pBdr was not emitted.");
+        Assert.True(spacingAt >= 0, "the paragraph's own spacing and alignment were not emitted.");
+        Assert.True(borderAt < spacingAt,
+            $"w:pBdr landed after w:spacing/w:jc ({borderAt} >= {spacingAt}).");
+    }
+
+    /// <summary>
+    /// A cell shaded <c>w:fill="auto"</c> keeps its table. <c>auto</c> is a legal
+    /// <c>ST_HexColorAuto</c> value stating no fill; reading it as a hex triplet throws,
+    /// and the load's best-effort per-element catch would take the whole table with it.
+    /// </summary>
+    [Fact]
+    public void Load_AutoShadedCell_KeepsTheTable()
+    {
+        var elements = LoadBody(body =>
+        {
+            body.Append(new Table(
+                new TableGrid(new GridColumn { Width = "8568" }),
+                new TableRow(
+                    new TableCell(
+                        new TableCellProperties(new Shading { Color = "auto", Fill = "auto" }),
+                        new Paragraph(new Run(new Text("boxed")))))));
+        });
+
+        var table = Assert.Single(elements.OfType<WordTable>());
+        Assert.Single(table.Rows);
+        Assert.Equal("boxed", table.Rows[0].Cells[0].Text);
     }
 }

@@ -97,31 +97,69 @@ internal static class RunResolver
         ArgumentNullException.ThrowIfNull(run);
         ArgumentNullException.ThrowIfNull(paragraph);
 
-        bool underlined = (run.Underline ?? paragraph.Underline) is true;
-        WordUnderline? statedStyle = run.UnderlineStyle ?? paragraph.UnderlineStyle;
+        return Resolve(
+            run,
+            paragraph.Bold, paragraph.Italic, paragraph.FontSize, paragraph.FontName,
+            paragraph.Color, paragraph.Underline, paragraph.UnderlineStyle, paragraph.Strike,
+            paragraph.DoubleStrike, paragraph.Highlight, paragraph.CharacterSpacing,
+            paragraph.VerticalText,
+            baseFormatting);
+    }
+
+    /// <summary>
+    /// Resolves one run against the base alone. Content that is not a
+    /// <see cref="WordParagraph"/> — a list item's runs included — has no paragraph of its
+    /// own to refine it, so the base the load read is the whole chain beneath the run.
+    /// </summary>
+    /// <param name="run">The run to resolve.</param>
+    /// <param name="baseFormatting">What the layers beneath the run state.</param>
+    /// <returns>The settled run.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="run"/> is null.</exception>
+    public static ResolvedRun Resolve(WordRun run, BaseFormatting baseFormatting)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+
+        return Resolve(
+            run, null, null, null, null, null, null, null, null, null, null, null, null,
+            baseFormatting);
+    }
+
+    /// <summary>
+    /// The one resolution: every value the run states wins, then the paragraph, then the
+    /// base, then the engine's default. Both entry points above reach it — a paragraph
+    /// brings its own statements, other content brings none.
+    /// </summary>
+    private static ResolvedRun Resolve(
+        WordRun run, bool? bold, bool? italic, double? fontSize, string? fontName,
+        WordColor? color, bool? underline, WordUnderline? underlineStyle, bool? strike,
+        bool? doubleStrike, WordHighlight? highlight, double? characterSpacing,
+        WordVerticalTextAlignment? verticalText, BaseFormatting baseFormatting)
+    {
+        bool underlined = (run.Underline ?? underline) is true;
+        WordUnderline? statedStyle = run.UnderlineStyle ?? underlineStyle;
 
         return new ResolvedRun
         {
             Text = run.Text ?? string.Empty,
             Font = new FontSpec(
-                FamilyName: FirstStatedFamily(run.FontName, paragraph.FontName, baseFormatting.FontName),
+                FamilyName: FirstStatedFamily(run.FontName, fontName, baseFormatting.FontName),
                 // A false statement is not a statement: the .docx writer emits w:b only
                 // when the answer is true, so Word never sees a "not bold" and inherits
                 // the style's instead. The first non-null statement answers — and when
                 // that answer is false, the style still gets its say — or every styled
                 // paragraph built through AddParagraph would lose its style.
-                Bold: ((run.Bold ?? paragraph.Bold) is true) || baseFormatting.Bold,
-                Italic: ((run.Italic ?? paragraph.Italic) is true) || baseFormatting.Italic,
-                SizePt: run.FontSize ?? paragraph.FontSize ?? baseFormatting.FontSize ?? DefaultFontSizePt,
-                Tracking: (run.CharacterSpacing ?? paragraph.CharacterSpacing) ?? 0),
-            VerticalText = run.VerticalText ?? paragraph.VerticalText,
+                Bold: ((run.Bold ?? bold) is true) || baseFormatting.Bold,
+                Italic: ((run.Italic ?? italic) is true) || baseFormatting.Italic,
+                SizePt: run.FontSize ?? fontSize ?? baseFormatting.FontSize ?? DefaultFontSizePt,
+                Tracking: (run.CharacterSpacing ?? characterSpacing) ?? 0),
+            VerticalText = run.VerticalText ?? verticalText,
             Decorations = new RunDecorations(
-                Color: run.Color ?? paragraph.Color ?? baseFormatting.Color,
+                Color: run.Color ?? color ?? baseFormatting.Color,
                 Underline: underlined,
                 UnderlineStyle: statedStyle ?? (underlined ? WordUnderline.Single : WordUnderline.None),
-                Strike: (run.Strike ?? paragraph.Strike) is true,
-                DoubleStrike: (run.DoubleStrike ?? paragraph.DoubleStrike) is true,
-                Highlight: run.Highlight ?? paragraph.Highlight),
+                Strike: (run.Strike ?? strike) is true,
+                DoubleStrike: (run.DoubleStrike ?? doubleStrike) is true,
+                Highlight: run.Highlight ?? highlight),
         };
     }
 

@@ -75,6 +75,8 @@ public sealed class WordParagraph : WordElement
         p.KeepLines = KeepLines;
         p.PageBreakBefore = PageBreakBefore;
         p.WidowControl = WidowControl;
+        foreach (var (side, border) in _borders)
+            p.BorderSides[side] = border;
         target.Add(p);
     }
 
@@ -319,6 +321,35 @@ public sealed class WordParagraph : WordElement
     /// <see langword="false"/> emits nothing — the reader's default answers.
     /// </summary>
     public bool WidowControl { get; set; }
+
+    /// <summary>
+    /// The lines this paragraph draws around itself, keyed by side
+    /// (<c>w:pBdr</c>). A document separates its sections with a bottom border on an
+    /// otherwise empty paragraph rather than with a <see cref="WordRule"/> element, so
+    /// the side has to survive the load or the divider is gone on the re-save.
+    /// </summary>
+    /// <remarks>
+    /// Internal, as on a table and a cell: a side's border is a detail of how the
+    /// paragraph is drawn, not a thing a caller holds.
+    /// <see cref="Borders(WordBorderSide, WordBorder, WordColor)"/> is how a caller
+    /// states one.
+    /// </remarks>
+    internal IDictionary<WordBorderSide, SideBorder> BorderSides => _borders;
+
+    private readonly Dictionary<WordBorderSide, SideBorder> _borders = new();
+
+    /// <summary>
+    /// Draws a line on one side of the paragraph (<c>w:pBdr</c>).
+    /// </summary>
+    /// <param name="side">The side to draw.</param>
+    /// <param name="style">The line style. <see cref="WordBorder.None"/> clears the side.</param>
+    /// <param name="color">The line's colour, or <see langword="null"/> for black.</param>
+    /// <returns>This paragraph, for chaining.</returns>
+    public WordParagraph Borders(WordBorderSide side, WordBorder style, WordColor? color = null)
+    {
+        _borders[side] = new SideBorder(style, color);
+        return this;
+    }
 
     private readonly List<WordRun> _runs = new();
 

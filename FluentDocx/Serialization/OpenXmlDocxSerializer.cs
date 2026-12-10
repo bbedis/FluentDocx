@@ -107,7 +107,8 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             // names this part the same way.
             mainDocument.ChangeIdOfPart(stylesPart, "rIdStyles");
             stylesPart.FeedData(new System.IO.MemoryStream(
-                System.Text.Encoding.UTF8.GetBytes(DefaultTemplate.StylesXmlWith(stylesDoc))));
+                System.Text.Encoding.UTF8.GetBytes(
+                    DefaultTemplate.StylesXmlWith(stylesDoc, model.Defaults))));
         }
 
         // Word's design tokens: the theme the default styles reference (fonts
@@ -163,13 +164,9 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         }
 
         // Build numbering definitions (if any list items)
-        var hasBulletItems = model.Elements.Any(e => e is WordListItem li && !li.IsNumbered);
-        var hasNumberItems = model.Elements.Any(e => e is WordListItem li && li.IsNumbered);
-        string? numberingNumId = null;
-        if (hasBulletItems || hasNumberItems)
-        {
-            numberingNumId = BuildNumberingPart(mainDocument, hasBulletItems, hasNumberItems);
-        }
+        string? numberingNumId = HasListItems(model)
+            ? BuildNumberingPart(mainDocument, model)
+            : null;
 
         // Render body elements via the visitor: polymorphic dispatch (OCP). A new element
         // type only needs a new Accept()/Visit() pair — this loop never changes.
@@ -297,7 +294,16 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         }
 
         public void Visit(WordParagraph paragraph, IRenderTarget? _)
-            => _body.AppendChild(ToParagraph(paragraph));
+            => _body.AppendChild(ToParagraph(paragraph, _main, NextHyperlinkRelId));
+
+        /// <summary>
+        /// The next deterministic hyperlink relationship id (E.0): derived from the
+        /// link's position in the document, so two saves of one model name the same
+        /// relationship the same way.
+        /// </summary>
+        private string NextHyperlinkRelId() =>
+            "rIdHyperlink"
+            + _hyperlinkIdCounter++.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
         public void Visit(WordTable table, IRenderTarget? _)
             => _body.AppendChild(ToTable(table));
@@ -318,8 +324,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         public void Visit(WordHyperlink hl, IRenderTarget? _)
         {
-            var relationshipId = "rIdHyperlink"
-                + _hyperlinkIdCounter++.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var relationshipId = NextHyperlinkRelId();
             _body.AppendChild(BuildHyperlinkElement(_main, hl, relationshipId));
         }
 
@@ -327,7 +332,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         {
             var para = BuildListItemParagraph(listItem);
             if (_numberingNumId is not null)
-                ApplyNumberingProperties(para, _numberingNumId!, listItem.IsNumbered);
+                ApplyNumberingProperties(para, _numberingNumId!, listItem.IsNumbered, listItem.IndentLevel);
             _body.AppendChild(para);
         }
 
@@ -628,7 +633,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         return sectionProperties;
     }
 
-    private static Paragraph ToParagraph(WordParagraph p)
+    private static Paragraph ToParagraph(WordParagraph p, MainDocumentPart main, Func<string> nextHyperlinkRelId)
     {
         var paragraph = new Paragraph();
         var pPr = new ParagraphProperties();
@@ -664,7 +669,26 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             var runElement = new Run();
             if (rPr.ChildElements.Count > 0) runElement.AppendChild(rPr);
             AppendRunText(runElement, run.Text ?? string.Empty);
-            paragraph.AppendChild(runElement);
+
+            // A run that states a URL is a link: Word writes it as a w:hyperlink
+            // around the run, the target as an external relationship — the shape a
+            // loaded document's inline links came in as, so the round-trip keeps
+            // the link inside its paragraph instead of detaching it.
+            if (run.HyperlinkUrl is string url)
+            {
+                var relId = nextHyperlinkRelId();
+
+                // The SDK refuses hyperlink-type relationships through
+                // AddExternalRelationship — AddHyperlinkRelationship is the door,
+                // and it takes the id, so the relationship stays deterministic (E.0).
+                main.AddHyperlinkRelationship(new System.Uri(url), isExternal: true, relId);
+
+                var hyperlink = new Hyperlink { Id = relId };
+                hyperlink.AppendChild(runElement);
+                paragraph.AppendChild(hyperlink);
+            }
+            else
+                paragraph.AppendChild(runElement);
         }
 
         return paragraph;
@@ -698,6 +722,12 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         if (p.WidowControl)
             pPr.AppendChild(new WidowControl());
+
+        // The lines the paragraph draws around itself (w:pBdr). CT_PPr is a sequence, so
+        // pBdr lands after widowControl and before tabs — a document that separates its
+        // sections with a bottom border on an empty paragraph keeps the divider here.
+        if (p.BorderSides.Count > 0)
+            pPr.AppendChild(ToParagraphBorders(p.BorderSides));
 
         if (p.TabStops.Count > 0)
         {
@@ -815,19 +845,27 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
     };
 
     /// <summary>
-    /// Appends a run's text, splitting on <c>'\t'</c>: each tab becomes a
-    /// <c>w:tab</c> between the text segments, which is what advances to the
-    /// next tab stop.
+    /// Appends a run's text, splitting on <c>'\t'</c> and <c>'\n'</c>: each tab becomes
+    /// a <c>w:tab</c> between the text segments, which is what advances to the next
+    /// tab stop, and each newline a <c>w:br</c> — the manual line break Word shows.
     /// </summary>
     private static void AppendRunText(OpenXmlCompositeElement run, string text)
     {
-        var segments = (text ?? string.Empty).Split('\t');
-        for (var i = 0; i < segments.Length; i++)
+        var source = text ?? string.Empty;
+        var start = 0;
+        for (var i = 0; i <= source.Length; i++)
         {
-            if (i > 0)
-                run.AppendChild(new TabChar());
+            if (i < source.Length && source[i] is not ('\t' or '\n'))
+                continue;
 
-            run.AppendChild(new Text(segments[i]) { Space = SpaceProcessingModeValues.Preserve });
+            run.AppendChild(new Text(source.Substring(start, i - start)) { Space = SpaceProcessingModeValues.Preserve });
+            if (i < source.Length)
+            {
+                OpenXmlElement separator = source[i] == '\t' ? new TabChar() : new Break();
+                run.AppendChild(separator);
+            }
+
+            start = i + 1;
         }
     }
 
@@ -920,6 +958,29 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         borders.LeftBorder = ToBorderElement<LeftBorder>(sides[1].Border);
         borders.BottomBorder = ToBorderElement<BottomBorder>(sides[2].Border);
         borders.RightBorder = ToBorderElement<RightBorder>(sides[3].Border);
+
+        return borders;
+    }
+
+    /// <summary>
+    /// The paragraph's <c>w:pBdr</c>, resolved side by side. CT_ParaBr is a sequence too —
+    /// top, left, bottom, right, between, bar — so the sides are appended in that order
+    /// rather than in the order the map happens to hold them.
+    /// </summary>
+    /// <param name="sides">The sides the paragraph states.</param>
+    /// <returns>The border element, carrying one child per stated side.</returns>
+    private static ParagraphBorders ToParagraphBorders(IDictionary<WordBorderSide, SideBorder> sides)
+    {
+        var borders = new ParagraphBorders();
+
+        if (sides.TryGetValue(WordBorderSide.Top, out var top))
+            borders.TopBorder = ToBorderElement<TopBorder>(top);
+        if (sides.TryGetValue(WordBorderSide.Left, out var left))
+            borders.LeftBorder = ToBorderElement<LeftBorder>(left);
+        if (sides.TryGetValue(WordBorderSide.Bottom, out var bottom))
+            borders.BottomBorder = ToBorderElement<BottomBorder>(bottom);
+        if (sides.TryGetValue(WordBorderSide.Right, out var right))
+            borders.RightBorder = ToBorderElement<RightBorder>(right);
 
         return borders;
     }
@@ -1400,63 +1461,114 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         var para = new Paragraph();
         para.PrependChild(pPr);
-        para.AppendChild(new Run(new Text(item.Text) { Space = SpaceProcessingModeValues.Preserve }));
+
+        // The item's runs are what its text is written in, and they carry their own
+        // formatting. An item built through AddBullet(text) holds no runs and reduces to
+        // the single run it was built from, which is the shape this wrote before.
+        var runs = item.Runs.Count > 0 ? item.Runs : [new WordRun(item.Text)];
+        foreach (var run in runs)
+        {
+            var rPr = new RunProperties();
+            RunPropertyMapper.AppendRunFormatting(rPr, RunPropertyMapper.Resolve(run));
+
+            var runElement = new Run();
+            if (rPr.ChildElements.Count > 0)
+                runElement.AppendChild(rPr);
+
+            AppendRunText(runElement, run.Text ?? string.Empty);
+            para.AppendChild(runElement);
+        }
+
         return para;
     }
 
-    private static string? BuildNumberingPart(MainDocumentPart main, bool hasBullets, bool hasNumbers)
+    /// <summary>Whether the model carries any list item.</summary>
+    private static bool HasListItems(DocumentModel model) =>
+        model.Elements.OfType<WordListItem>().Any();
+
+    /// <summary>
+    /// The glyph and face Word's bullet template gives a level: the Symbol bullet,
+    /// the Courier New circle and the Wingdings square — the set a document's own
+    /// levels arrive with, so a round trip shows the same bullet at the same level.
+    /// </summary>
+    private static (string Glyph, string Font) BulletGlyph(int level) => level switch
+    {
+        0 => ("&#61623;", "Symbol"),
+        1 => ("o", "Courier New"),
+        _ => ("&#61607;", "Wingdings"),
+    };
+
+    private static string? BuildNumberingPart(MainDocumentPart main, DocumentModel model)
     {
         var numberingPart = main.AddNewPart<NumberingDefinitionsPart>();
         // A deterministic relationship id (E.0), so the same document always
         // names this part the same way.
         main.ChangeIdOfPart(numberingPart, "rIdNumbering");
-        
-        // CT_Numbering is a sequence: every abstractNum first, then every num.
-        // The bullet level names its glyph (the Symbol font's U+F0B7) and its
-        // justification, and carries the hanging indent — without a lvlText the
-        // viewer has no bullet to draw.
-        var xml = @"<?xml version=""1.0"" encoding=""utf-8""?>
-<w:numbering xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main"">
-  <w:abstractNum w:abstractNumId=""0"">
-    <w:lvl w:ilvl=""0"">
-      <w:start w:val=""1""/>
-      <w:numFmt w:val=""bullet""/>
-      <w:lvlText w:val=""&#61623;""/>
-      <w:lvlJc w:val=""left""/>
-      <w:pPr><w:tabs><w:tab w:val=""num"" w:pos=""360""/></w:tabs><w:ind w:left=""360"" w:hanging=""360""/></w:pPr>
-      <w:rPr><w:rFonts w:ascii=""Symbol"" w:hAnsi=""Symbol"" w:hint=""default""/></w:rPr>
-    </w:lvl>
-  </w:abstractNum>
-";
-        if (hasNumbers)
-            xml += @"  <w:abstractNum w:abstractNumId=""1"">
-    <w:lvl w:ilvl=""0"">
-      <w:start w:val=""1""/>
-      <w:numFmt w:val=""decimal""/>
-      <w:lvlText w:val=""%1."" />
-      <w:lvlJc w:val=""left""/>
-      <w:pPr><w:ind w:left=""720"" w:hanging=""360""/></w:pPr>
-    </w:lvl>
-  </w:abstractNum>
-";
-        xml += @"  <w:num w:numId=""1"">
-    <w:abstractNumId w:val=""0""/>
-  </w:num>
-";
-        if (hasNumbers)
-            xml += @"  <w:num w:numId=""2"">
-    <w:abstractNumId w:val=""1""/>
-  </w:num>
-";
-        xml += @"</w:numbering>";
 
-        using var ms = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(xml));
+        var items = model.Elements.OfType<WordListItem>().ToList();
+        var bullets = items.Where(li => !li.IsNumbered).ToList();
+        var numbers = items.Where(li => li.IsNumbered).ToList();
+
+        // One level per numbering level the items sit at: the glyph names the bullet
+        // and the indent carries the level's hanging geometry, the numbers the items
+        // state when they load from a document and Word's template when they are
+        // created. Without a lvlText the viewer has no bullet to draw.
+        string Level(int level, bool bullet, IReadOnlyList<WordListItem> list)
+        {
+            var (glyph, font) = bullet ? BulletGlyph(level) : ("%1.", string.Empty);
+            var stated = list.FirstOrDefault(li => li.IndentLevel == level);
+            double left = stated?.LeftIndent ?? (bullet ? 18.0 * (level + 1) : 36.0 * (level + 1));
+            double hanging = stated?.HangingIndent ?? 18.0;
+            int leftTwips = (int)Math.Round(left * 20);
+            int hangingTwips = (int)Math.Round(hanging * 20);
+            string face = bullet
+                ? $"<w:rPr><w:rFonts w:ascii=\"{font}\" w:hAnsi=\"{font}\" w:hint=\"default\"/></w:rPr>"
+                : string.Empty;
+
+            return $"<w:lvl w:ilvl=\"{level}\">" +
+                   "<w:start w:val=\"1\"/>" +
+                   (bullet ? "<w:numFmt w:val=\"bullet\"/>" : "<w:numFmt w:val=\"decimal\"/>") +
+                   $"<w:lvlText w:val=\"{glyph}\"/>" +
+                   "<w:lvlJc w:val=\"left\"/>" +
+                   $"<w:pPr><w:tabs><w:tab w:val=\"num\" w:pos=\"{leftTwips}\"/></w:tabs>" +
+                   $"<w:ind w:left=\"{leftTwips}\" w:hanging=\"{hangingTwips}\"/></w:pPr>" +
+                   face +
+                   "</w:lvl>";
+        }
+
+        var xml = new System.Text.StringBuilder();
+        xml.Append("<?xml version=\"1.0\" encoding=\"utf-8\"?>")
+           .Append("<w:numbering xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">");
+
+        if (bullets.Count > 0)
+        {
+            xml.Append("<w:abstractNum w:abstractNumId=\"0\">");
+            for (int level = 0; level <= bullets.Max(li => li.IndentLevel); level++)
+                xml.Append(Level(level, bullet: true, bullets));
+            xml.Append("</w:abstractNum>");
+        }
+
+        if (numbers.Count > 0)
+        {
+            xml.Append("<w:abstractNum w:abstractNumId=\"1\">");
+            for (int level = 0; level <= numbers.Max(li => li.IndentLevel); level++)
+                xml.Append(Level(level, bullet: false, numbers));
+            xml.Append("</w:abstractNum>");
+        }
+
+        xml.Append("<w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num>");
+        if (numbers.Count > 0)
+            xml.Append("<w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/></w:num>");
+        xml.Append("</w:numbering>");
+
+        using var ms = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(xml.ToString()));
         numberingPart.FeedData(ms);
 
         return "1"; // numId base to reference
     }
 
-    private static void ApplyNumberingProperties(Paragraph para, string? numId, bool isNumbered)
+    private static void ApplyNumberingProperties(
+        Paragraph para, string? numId, bool isNumbered, int level)
     {
         // Remove the old pPr from para and rebuild it with numbering reference
         var existingPPr = (ParagraphProperties?)para.ChildElements.FirstOrDefault(e => e is ParagraphProperties);
@@ -1466,7 +1578,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         var newPPr = new DocumentFormat.OpenXml.Wordprocessing.ParagraphProperties();
         var targetId = isNumbered && numId == "1" ? "2" : "1";
         var numPrXml = $"<w:numPr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">" +
-                       $"<w:ilvl w:val=\"0\"/><w:numId w:val=\"{targetId}\"/></w:numPr>";
+                       $"<w:ilvl w:val=\"{level}\"/><w:numId w:val=\"{targetId}\"/></w:numPr>";
 
         newPPr.InnerXml = numPrXml;
         if (existingPPr != null)

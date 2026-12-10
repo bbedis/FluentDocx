@@ -54,7 +54,11 @@ public sealed class SkiaPdfExporter : IPdfExporter
         using var resolver = new SkiaFontResolver();
         var measurer = new SkiaTextMeasurer(resolver);
 
-        var blocks = new BlockLayout(measurer, geometry, model.Styles).Layout(model.Elements);
+        // The size a run resolves to when nothing states one is the document's own, which
+        // a loaded package states under w:docDefaults — not the engine's convention.
+        var blocks = new BlockLayout(
+            measurer, geometry, model.Styles,
+            model.Defaults?.FontSizePt ?? RunResolver.DefaultFontSizePt).Layout(model.Elements);
         var pages = new PageComposer(geometry).Compose(blocks);
 
         var context = new PageRenderingContext(

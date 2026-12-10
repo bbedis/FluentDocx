@@ -476,6 +476,10 @@ internal sealed class TableLayout
                 LineSpacing = paragraph.LineSpacing,
                 LineSpacingRule = paragraph.LineSpacingRule,
                 TabStops = paragraph.TabStops.ToList(),
+                // An empty cell paragraph still stands at one line of the mark's face.
+                EmptyLineFont = new FontSpec(
+                    baseFormatting.FontName, baseFormatting.Bold, baseFormatting.Italic,
+                    baseFormatting.FontSize ?? RunResolver.DefaultFontSizePt, 0),
             });
 
         return new ParagraphBlock

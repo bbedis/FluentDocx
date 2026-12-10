@@ -14,10 +14,64 @@ public sealed class WordListItem : WordElement
     {
         var copy = new WordListItem(Text, IsNumbered)
         {
+            IndentLevel = IndentLevel,
             LeftIndent = LeftIndent,
             HangingIndent = HangingIndent,
+            SpacingBefore = SpacingBefore,
+            SpacingAfter = SpacingAfter,
+            LineSpacing = LineSpacing,
+            LineSpacingRule = LineSpacingRule,
+            InheritedFontName = InheritedFontName,
+            InheritedFontSize = InheritedFontSize,
         };
+        foreach (var run in _runs)
+            copy._runs.Add(run.CloneWithFormatting());
         target.Add(copy);
+    }
+
+    private readonly List<WordRun> _runs = new();
+
+    /// <summary>
+    /// The item's runs, in order — what its text is <em>written in</em>. Empty for an item
+    /// built through <c>AddBullet(text)</c>, whose <see cref="Text"/> is the whole content.
+    /// </summary>
+    /// <remarks>
+    /// A list item is text plus the numbering and the indent; the family, the size and the
+    /// weight belong to the runs it came from. Flattening them into one string lost all
+    /// three with them, and a bullet loaded from a document that states them came back in
+    /// the engine's default face at the engine's default size.
+    /// </remarks>
+    internal IReadOnlyList<WordRun> Runs => _runs.AsReadOnly();
+
+    /// <summary>
+    /// The item's whole text, every run joined. Unlike <see cref="Text"/> this reads the
+    /// same regardless of how the text is fragmented across runs.
+    /// </summary>
+    public string FullText => _runs.Count > 0
+        ? string.Concat(_runs.Select(run => run.Text))
+        : Text;
+
+    /// <summary>
+    /// The family the item's runs inherit when they state none — what the document's
+    /// defaults and its style chain say, read at load.
+    /// </summary>
+    internal string? InheritedFontName { get; set; }
+
+    /// <summary>
+    /// The size in points the item's runs inherit when they state none, read at load from
+    /// the document's defaults and its style chain.
+    /// </summary>
+    internal double? InheritedFontSize { get; set; }
+
+    /// <summary>Sets the item's runs, replacing whatever it held.</summary>
+    /// <param name="runs">The runs, in document order.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="runs"/> is null.</exception>
+    internal void SetRuns(IEnumerable<WordRun> runs)
+    {
+        ArgumentNullException.ThrowIfNull(runs);
+        _runs.Clear();
+        foreach (var run in runs)
+            _runs.Add(run);
     }
 
     /// <summary>
@@ -30,6 +84,12 @@ public sealed class WordListItem : WordElement
     public bool IsNumbered { get; }
 
     /// <summary>
+    /// The numbering level the item sits at (<c>w:ilvl</c>): 0 is the outermost level.
+    /// A loaded document's deeper levels travel with their indent and their glyph.
+    /// </summary>
+    public int IndentLevel { get; set; }
+
+    /// <summary>
     /// The list's left indent in points, or null for the template's fixed geometry.
     /// Set through <c>AddBullet(item =&gt; …)</c> when a list needs its own numbers.
     /// </summary>
@@ -37,6 +97,22 @@ public sealed class WordListItem : WordElement
 
     /// <summary>The list's hanging indent in points, or null for the fixed one.</summary>
     public double? HangingIndent { get; set; }
+
+    /// <summary>Space above the item in points; null when the document states none.</summary>
+    public double? SpacingBefore { get; set; }
+
+    /// <summary>Space below the item in points; null when the document states none.</summary>
+    public double? SpacingAfter { get; set; }
+
+    /// <summary>
+    /// The line spacing the document states for this item — a multiple of single spacing
+    /// under an auto rule, a height in points under Exactly/AtLeast — or null when nothing
+    /// is stated.
+    /// </summary>
+    public double? LineSpacing { get; set; }
+
+    /// <summary>The line spacing rule stated with <see cref="LineSpacing"/>, or null.</summary>
+    public WordLineSpacingRule? LineSpacingRule { get; set; }
 
     internal WordListItem(string text, bool isNumbered)
     {

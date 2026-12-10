@@ -94,6 +94,24 @@ public sealed class CvFidelityTests
     }
 
     [Fact]
+    public void Docx_into_the_pdf()
+    {
+        using var doc = WordDocument.Load("/Users/bacembadis/Downloads/BADIS_Bacem_CV_2025-2.docx");
+        doc.SavePdf("/Users/bacembadis/Downloads/BADIS_Bacem_CV_2025-2.pdf");
+        
+        Assert.True(File.Exists("/Users/bacembadis/Downloads/BADIS_Bacem_CV_2025-2.pdf"), "PDF was not written.");
+    }
+
+    [Fact]
+    public void Docx_into_the_docx()
+    {
+        using var doc = WordDocument.Load("/Users/bacembadis/Downloads/BADIS_Bacem_CV_2025-2.docx");
+        doc.SaveAs("/Users/bacembadis/Downloads/BADIS_Bacem_CV_2025-3.docx");
+        
+        Assert.True(File.Exists("/Users/bacembadis/Downloads/BADIS_Bacem_CV_2025-2.pdf"), "PDF was not written.");
+    }
+
+    [Fact]
     public void The_cv_exports_to_a_pdf_that_opens()
     {
         using var doc = WordDocument.Load(AssetPath);
@@ -126,6 +144,28 @@ public sealed class CvFidelityTests
             missing.Count == 0,
             $"{missing.Count}/{modelLines.Count} model lines are missing from the PDF:" +
             string.Join("\n", missing.Take(20).Select(m => $"  - {m}")));
+    }
+
+    [Fact]
+    public void The_cv_loads_its_bullet_list_as_list_items()
+    {
+        using var doc = WordDocument.Load(AssetPath);
+
+        // The CV states its bullets through the ListBullet style, not on the paragraphs:
+        // the load has to walk the style chain to see them as a list at all.
+        Assert.NotEmpty(doc.Elements.OfType<WordListItem>());
+    }
+
+    [Fact]
+    public void The_bullets_reach_the_pdf()
+    {
+        using var doc = WordDocument.Load(AssetPath);
+        var pdfPath = ExportPdf(doc);
+
+        using var pdf = PdfDocument.Open(pdfPath);
+        var text = string.Join("\n", pdf.GetPages().Select(p => p.Text));
+
+        Assert.Contains('•', text);
     }
 
     [Fact]
