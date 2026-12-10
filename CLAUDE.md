@@ -9,8 +9,10 @@ paragraphs, headings (1–9), tables with borders, cell shading, col-span, repea
 
 Design docs are the source of truth under `docs/superpowers/`:
 v1: `2026-11-20-fluentdocx-design.md`, v2 slice 1:
-`2026-11-22-fluentdocx-v2-headers-footers-design.md`, next slice:
-`2026-11-23-fluentdocx-v3-reports-design.md` (not yet built).
+`2026-11-22-fluentdocx-v2-headers-footers-design.md`.
+The v7 Phase G Skia PDF engine and its Word-fidelity fixes are merged on main; the slice record,
+the eyeball comparisons and what remains (widow/orphan, table autofit, shaping-aware measurement,
+section chrome) live in `docs/superpowers/plans/2026-12-07-fluentdocx-v7-phase-g-skia-pdf-engine.md`.
 
 ## Goal
 

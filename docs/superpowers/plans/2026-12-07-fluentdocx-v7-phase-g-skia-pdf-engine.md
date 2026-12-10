@@ -504,3 +504,45 @@ coverage 97.98% (gate ≥ 95%); the touched classes: `TextLineLayout` 98.5% line
 `TableLayout` 99.6 / 92.2, `SkiaTextMeasurer` 100 / 100, `SkiaFontResolver` 90.6 / 86.4,
 `OpenXmlDocxLoader` 94.7 / 76.0 — the loader's branches are its defensive per-element catches,
 the same spread earlier slices recorded.
+
+## 13. The third eyeball comparison (2026-12-10 → 11): the CV, closed and recorded
+
+The reference CV (`BADIS_Bacem_CV_2025-2.docx`) side by side with Word and with the engine's own
+exports found six diffs. Each is closed, each pinned by a test, each recorded here the way §8 and
+§9 record theirs. Merged through PR #7.
+
+1. **The paragraph border was load-side only.** The rule that stands before a section heading is a
+   `w:pBdr`, not a table border: the loader read it, the serializer wrote it back — the `.docx` was
+   right all along — and the Skia renderer never painted it. `ParagraphBlock` now carries the
+   stated sides and the renderer draws them as the box around the text, top where the paragraph
+   begins, bottom where it ends, sides on every placement a split paragraph owns.
+2. **The blank lines were gone.** A text-less line stood at zero height; Word stands it at one
+   line of the paragraph mark's face under the paragraph's spacing rule. `TextLayoutOptions`
+   carries the mark face (`EmptyLineFont`) and `LineMetrics` applies the rule to it, so the blank
+   lines between sections stand where Word shows them and the pages carry the same rhythm.
+3. **The list indent was the engine's convention, not the document's.** Word gives a list its
+   indent from the numbering level; the engine hardcoded a quarter inch. The load now reads the
+   level's `w:ind` per (`numId`, `w:ilvl`) into `WordListItem.LeftIndent/HangingIndent`, and the
+   renderer's hanging geometry follows it.
+4. **The tab stops were relative, Word's are absolute.** A stop is a position in the text column;
+   the advance counts from the line's origin. On a hanging first line the old reading landed the
+   tabbed text at origin + stop — the marker and its text pulled apart. The stop is now converted
+   into the advance's frame before it places anything.
+5. **The lone page break placed a mark line.** A paragraph whose whole content is `w:br
+   w:type="page"` ends the page and, in Word, leaves nothing behind; the composer stood its mark
+   line at the top of the next page and the page carried one line less than Word's. An inkless
+   page-break paragraph now places nothing.
+6. **The round trip flattened the list.** Every level was written back as level 0 with one glyph —
+   the saved document showed a black square where the source showed the Symbol bullet.
+   `WordListItem.IndentLevel` travels, and the serializer writes one numbering level per level
+   used, with Word's template glyphs: the Symbol bullet, the Courier New circle, the Wingdings
+   square.
+
+**Validation at this point:** 1075 + 57 tests green; total line coverage 97.5% (gate ≥ 95%). The
+page-map probe read the exported CV's baselines and marker positions off the PDF: the section rule
+draws, the blank lines stand, the levels sit at 36/72/108 pt and the tabbed text at the stops.
+
+**Still open, from §10 and from this comparison:** the p2/p3 boundary of the CV has not been
+re-measured after the page-break fix — if it still differs by one bullet, the cause is the wrap
+parity of §10.4 (shaping-aware measurement), not pagination; section chrome (task 11), widow and
+orphan (task 8), table autofit (task 9) and the footnote page-bottom area remain later slices.
