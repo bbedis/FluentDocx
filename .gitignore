@@ -17,3 +17,7 @@ samples-output/
 
 ## OS
 .DS_Store
+
+## Personal files — never commit (name-bearing artifacts, any case)
+*bacem*
+*badis*

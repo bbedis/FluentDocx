@@ -1,4 +1,5 @@
 using DocumentFormat.OpenXml.Wordprocessing;
+using FluentDocx.Model;
 
 namespace FluentDocx.Serialization;
 
@@ -334,11 +335,22 @@ internal static class DefaultTemplate
     /// (docDefaults first, then styles) keeps the schema's order and the user
     /// styles keep exactly the XML the typed builder has always produced.
     /// </summary>
-    public static string StylesXmlWith(Styles userStyles)
+    public static string StylesXmlWith(Styles userStyles, DocumentDefaults? loadedDefaults = null)
     {
         ArgumentNullException.ThrowIfNull(userStyles);
 
         var xml = StylesXml;
+
+        // A loaded package's own defaults replace Word's. The source stated what it
+        // states — and a source whose w:pPrDefault is empty states no spacing at all —
+        // so stamping the template's over it would hand every paragraph spacing the
+        // document never gave it. A model that was created rather than loaded carries
+        // none, and keeps the template's.
+        if (loadedDefaults is not null)
+            xml = System.Text.RegularExpressions.Regex.Replace(
+                xml,
+                "<w:docDefaults>[\\s\\S]*?</w:docDefaults>",
+                _ => LoadedDocDefaultsXml(loadedDefaults));
 
         // A registered style that reuses a default style's id wins outright:
         // drop the default so the part never carries two styles with one id.
@@ -367,6 +379,64 @@ internal static class DefaultTemplate
         var insertAt = xml.LastIndexOf('<');
         return xml[..insertAt] + userPart + xml[insertAt..];
     }
+
+    /// <summary>
+    /// The <c>w:docDefaults</c> a loaded package stated, in the shape the template's
+    /// carries. The theme font and the language stay Word's — design tokens the source
+    /// package saw no need to repeat — while the size and the spacing become the
+    /// source's. A side the source left silent is emitted silent, never filled with the
+    /// template's value: that is the whole point of reading them.
+    /// </summary>
+    /// <param name="defaults">The defaults the load read.</param>
+    /// <returns>The block, ready to take the template's place.</returns>
+    internal static string LoadedDocDefaultsXml(DocumentDefaults defaults)
+    {
+        ArgumentNullException.ThrowIfNull(defaults);
+
+        // w:sz and w:szCs are carried in half-points; the model states points.
+        var size = defaults.FontSizePt is double points
+            ? ((int)Math.Round(points * 2)).ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : TemplateFontSize;
+
+        var spacing = new System.Text.StringBuilder();
+        if (defaults.SpacingBeforePt is double before)
+            spacing.Append(" w:before=\"").Append(Twips(before)).Append('"');
+        if (defaults.SpacingAfterPt is double after)
+            spacing.Append(" w:after=\"").Append(Twips(after)).Append('"');
+        if (defaults.LineSpacing is double line)
+        {
+            // The rule changes the unit of the line value: a multiple of single spacing
+            // under auto, a height under exact/atLeast — the same reading the loader's
+            // w:spacing reader uses, so the two agree.
+            spacing.Append(defaults.LineSpacingRule switch
+            {
+                Model.WordLineSpacingRule.Exactly =>
+                    " w:line=\"" + Twips(line) + "\" w:lineRule=\"exact\"",
+                Model.WordLineSpacingRule.AtLeast =>
+                    " w:line=\"" + Twips(line) + "\" w:lineRule=\"atLeast\"",
+                Model.WordLineSpacingRule.Single =>
+                    " w:line=\"240\" w:lineRule=\"auto\"",
+                _ => " w:line=\"" +
+                     ((int)Math.Round(line * 240)).ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                     "\" w:lineRule=\"auto\"",
+            });
+        }
+
+        var paragraphDefault = spacing.Length > 0
+            ? "<w:pPr><w:spacing" + spacing + "/></w:pPr>"
+            : string.Empty;
+
+        return $""""
+              <w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:asciiTheme="minorHAnsi" w:eastAsiaTheme="minorEastAsia" w:hAnsiTheme="minorHAnsi" w:cstheme="minorBidi"/><w:sz w:val="{size}"/><w:szCs w:val="{size}"/><w:lang w:val="en-US" w:eastAsia="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault><w:pPrDefault>{paragraphDefault}</w:pPrDefault></w:docDefaults>
+"""";
+    }
+
+    /// <summary>The run size Word's template states, in half-points.</summary>
+    private const string TemplateFontSize = "22";
+
+    /// <summary>Points to the twips string OOXML's length attributes carry.</summary>
+    private static string Twips(double points) =>
+        ((int)Math.Round(points * 20)).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>
     /// The Office theme: the colour scheme and font scheme Word's default

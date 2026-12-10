@@ -56,6 +56,23 @@ public sealed class BlockLayoutTests
     }
 
     [Fact]
+    public void A_paragraphs_stated_border_reaches_its_block()
+    {
+        var doc = WordDocument.Create();
+        doc.AddParagraph(p =>
+        {
+            p.Text = "ruled";
+            p.Borders(WordBorderSide.Bottom, WordBorder.Single, WordColor.Red);
+        });
+
+        var block = Assert.IsType<ParagraphBlock>(Assert.Single(LayoutFor(doc).Layout(doc.Model.Elements)));
+
+        Assert.True(block.Borders.TryGetValue(WordBorderSide.Bottom, out var border));
+        Assert.Equal(WordBorder.Single, border.Style);
+        Assert.Equal(WordColor.Red, border.Color);
+    }
+
+    [Fact]
     public void A_heading_resolves_bold_at_the_convention_size()
     {
         var doc = WordDocument.Create();
@@ -166,6 +183,20 @@ public sealed class BlockLayoutTests
         var block = Assert.IsType<ImageBlock>(Assert.Single(LayoutFor(doc).Layout(doc.Model.Elements)));
 
         Assert.Equal(0, block.HeightPt);
+    }
+
+    [Fact]
+    public void An_empty_paragraph_keeps_a_line_of_the_marks_face()
+    {
+        // The blank lines between the sections of a loaded document are paragraphs
+        // the model carries empty; they must not collapse to zero height.
+        var doc = WordDocument.Create();
+        doc.AddParagraph(p => p.Text = string.Empty);
+
+        var block = Assert.IsType<ParagraphBlock>(Assert.Single(LayoutFor(doc).Layout(doc.Model.Elements)));
+
+        Assert.Single(block.Lines);
+        Assert.Equal(11, block.HeightPt, precision: 6); // the 11 pt Word-Normal default
     }
 
     // --- Lists ---

@@ -47,4 +47,11 @@ public sealed record TextLayoutOptions
     /// (<see cref="TextLineLayout.DefaultTabIntervalPt"/>).
     /// </summary>
     public IReadOnlyList<WordTabStop> TabStops { get; init; } = [];
+
+    /// <summary>
+    /// The paragraph mark's face, for a paragraph that carries no ink at all: an empty
+    /// paragraph still stands at one line of it — Word's rule — under the spacing rules
+    /// above. Null keeps a text-less line at zero height.
+    /// </summary>
+    internal FontSpec? EmptyLineFont { get; init; }
 }

@@ -106,6 +106,51 @@ internal static class RunPropertyMapper
     };
 
     /// <summary>
+    /// Resolves one run with no paragraph beneath it — a list item's runs are resolved
+    /// this way. The item carries the numbering and the indent rather than the formatting,
+    /// so the run's own statements are the whole answer and nothing is inherited from a
+    /// paragraph. Deliberately not the paragraph overload with nulls folded in: there,
+    /// "the run said false" overrides the paragraph, and here there is no paragraph to
+    /// override, so the two would drift if they shared a body.
+    /// </summary>
+    /// <param name="run">The run to resolve.</param>
+    /// <returns>The settled formatting.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="run"/> is null.</exception>
+    public static RunFormatting Resolve(WordRun run)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+
+        return new RunFormatting
+        {
+            Bold = run.Bold is true,
+            Italic = run.Italic is true,
+            Underline = run.Underline is true,
+            Strike = run.Strike is true,
+            FontSize = run.FontSize,
+            FontName = run.FontName,
+            Color = run.Color,
+            Highlight = run.Highlight,
+            VerticalText = run.VerticalText,
+            CharacterSpacing = run.CharacterSpacing,
+            UnderlineStyle = run.UnderlineStyle,
+            AllCaps = run.AllCaps is true,
+            SmallCaps = run.SmallCaps is true,
+            DoubleStrike = run.DoubleStrike is true,
+            Emboss = run.Emboss is true,
+            Imprint = run.Imprint is true,
+            Hidden = run.Hidden is true,
+            WebHidden = run.WebHidden is true,
+            NoProof = run.NoProof is true,
+            Outline = run.Outline is true,
+            Shadow = run.Shadow is true,
+            RightToLeft = run.RightToLeft is true,
+            ComplexScript = run.ComplexScript is true,
+            SpecVanish = run.SpecVanish is true,
+            SnapToGrid = run.SnapToGrid is true,
+        };
+    }
+
+    /// <summary>
     /// Appends run-level formatting to <paramref name="target"/> in the order
     /// <c>CT_RPr</c> requires: <c>w:rFonts</c>, <c>w:b</c>, <c>w:i</c>,
     /// <c>w:caps</c>, <c>w:smallCaps</c>, <c>w:strike</c>, <c>w:dstrike</c>,

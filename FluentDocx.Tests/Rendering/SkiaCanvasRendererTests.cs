@@ -235,6 +235,107 @@ public sealed class SkiaCanvasRendererTests : IDisposable
         Assert.True(Draw(null, null, null, Paragraph(12, tracked)) > 0);
     }
 
+    /// <summary>Red ink somewhere in the window around <c>(x, y)</c>, within a point.</summary>
+    private static bool HasRedNear(SKBitmap bitmap, int x, int y)
+    {
+        for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            var pixel = bitmap.GetPixel(x + dx, y + dy);
+            if (pixel.Red > 200 && pixel.Green < 200 && pixel.Blue < 200)
+                return true;
+        }
+
+        return false;
+    }
+
+    [Fact]
+    public void A_paragraph_bottom_border_draws_at_the_paragraphs_foot()
+    {
+        var info = new SKImageInfo(200, 300);
+        using var bitmap = new SKBitmap(info);
+        using var surface = SKSurface.Create(info, bitmap.GetPixels(), bitmap.RowBytes);
+        Assert.NotNull(surface);
+
+        var block = new ParagraphBlock
+        {
+            HeightPt = 12,
+            Borders = new Dictionary<WordBorderSide, SideBorder>
+            {
+                [WordBorderSide.Bottom] = new SideBorder(WordBorder.Single, WordColor.Red),
+            },
+            Lines = [new LaidLine { Height = 12, Baseline = 9.6, Fragments = [Fragment("Hello")] }],
+        };
+
+        Renderer().RenderPage(surface!.Canvas, Page(new PlacedBlock(block, Y: 0, FirstLine: 0, LineCount: 1)));
+
+        // The foot sits one paragraph-height below the top margin: 20 + 12 = 32.
+        Assert.True(HasRedNear(bitmap, 100, 32), "the paragraph's bottom border drew no ink.");
+    }
+
+    [Fact]
+    public void A_paragraph_with_all_four_borders_draws_its_box()
+    {
+        var info = new SKImageInfo(200, 300);
+        using var bitmap = new SKBitmap(info);
+        using var surface = SKSurface.Create(info, bitmap.GetPixels(), bitmap.RowBytes);
+        Assert.NotNull(surface);
+
+        var block = new ParagraphBlock
+        {
+            HeightPt = 12,
+            Borders = new Dictionary<WordBorderSide, SideBorder>
+            {
+                [WordBorderSide.Top] = new SideBorder(WordBorder.Single, WordColor.Red),
+                [WordBorderSide.Left] = new SideBorder(WordBorder.Single, WordColor.Red),
+                [WordBorderSide.Bottom] = new SideBorder(WordBorder.Single, WordColor.Red),
+                [WordBorderSide.Right] = new SideBorder(WordBorder.Single, WordColor.Red),
+            },
+            Lines = [new LaidLine { Height = 12, Baseline = 9.6, Fragments = [Fragment("Hello")] }],
+        };
+
+        Renderer().RenderPage(surface!.Canvas, Page(new PlacedBlock(block, Y: 0, FirstLine: 0, LineCount: 1)));
+
+        // The box: margins of 20 put its edges at 20/180 horizontally, 20/32 vertically.
+        Assert.True(HasRedNear(bitmap, 100, 20), "the top border drew no ink.");
+        Assert.True(HasRedNear(bitmap, 100, 32), "the bottom border drew no ink.");
+        Assert.True(HasRedNear(bitmap, 20, 26), "the left border drew no ink.");
+        Assert.True(HasRedNear(bitmap, 180, 26), "the right border drew no ink.");
+    }
+
+    [Fact]
+    public void A_split_paragraph_keeps_its_sides_and_draws_its_caps_only_where_they_own()
+    {
+        var info = new SKImageInfo(200, 300);
+        using var bitmap = new SKBitmap(info);
+        using var surface = SKSurface.Create(info, bitmap.GetPixels(), bitmap.RowBytes);
+        Assert.NotNull(surface);
+
+        var block = new ParagraphBlock
+        {
+            HeightPt = 24,
+            Borders = new Dictionary<WordBorderSide, SideBorder>
+            {
+                [WordBorderSide.Top] = new SideBorder(WordBorder.Single, WordColor.Red),
+                [WordBorderSide.Bottom] = new SideBorder(WordBorder.Single, WordColor.Red),
+            },
+            Lines =
+            [
+                new LaidLine { Height = 12, Baseline = 9.6, Fragments = [Fragment("first")] },
+                new LaidLine { Height = 12, Baseline = 9.6, Fragments = [Fragment("second")] },
+            ],
+        };
+
+        // The second placement of a two-line paragraph: the top is owned by the first
+        // placement and the bottom by this one — only the bottom may draw ink here.
+        Renderer().RenderPage(
+            surface!.Canvas, Page(new PlacedBlock(block, Y: 0, FirstLine: 1, LineCount: 1)));
+
+        // The foot is the block's full height below the placement: 20 + 24 = 44.
+        Assert.True(HasRedNear(bitmap, 100, 44), "the bottom border drew no ink on the last placement.");
+        Assert.False(HasRedNear(bitmap, 100, 20), "the top border drew on a placement that does not own it.");
+    }
+
     [Fact]
     public void A_table_frame_and_inside_lines_draw()
     {

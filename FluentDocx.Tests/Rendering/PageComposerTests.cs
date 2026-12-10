@@ -18,11 +18,18 @@ public sealed class PageComposerTests
 
     private static ParagraphBlock Para(
         int lineCount, double lineHeight = 50, double spacingBefore = 0, double spacingAfter = 0,
-        bool keepWithNext = false, bool keepLines = false, bool pageBreakBefore = false)
+        bool keepWithNext = false, bool keepLines = false, bool pageBreakBefore = false,
+        string? text = null)
     {
         var lines = new List<LaidLine>();
         for (int i = 0; i < lineCount; i++)
-            lines.Add(new LaidLine { Height = lineHeight });
+            lines.Add(new LaidLine
+            {
+                Height = lineHeight,
+                Fragments = text is null
+                    ? []
+                    : [new TextFragment(text, 0, 0, new FontSpec(null, false, false, 12, 0))],
+            });
 
         return new ParagraphBlock
         {
@@ -39,6 +46,48 @@ public sealed class PageComposerTests
     private static RuleBlock Rule(double height) => new() { HeightPt = height, WeightPt = height };
 
     // --- Flow ---
+
+    [Fact]
+    public void APage_break_paragraph_with_no_content_leaves_no_line_behind()
+    {
+        // A lone w:br page break: the break ends the page and the paragraph that
+        // carried it places nothing at the top of the next one.
+        var pages = Composer().Compose(
+        [
+            Para(2),
+            new ParagraphBlock
+            {
+                PageBreakBefore = true,
+                Lines = [new LaidLine { Height = 11 }],
+            },
+            Para(1),
+        ]);
+
+        Assert.Equal(2, pages.Count);
+        var placement = Assert.Single(pages[1].Placements);
+        Assert.Equal(0, placement.Y);
+    }
+
+    [Fact]
+    public void APage_break_paragraph_with_content_still_places_its_content()
+    {
+        // The same break when the paragraph carries text after it: the content is
+        // placed at the top of the next page, the break is not dropped.
+        var pages = Composer().Compose(
+        [
+            Para(2),
+            new ParagraphBlock
+            {
+                PageBreakBefore = true,
+                HeightPt = 12,
+                Lines = [new LaidLine { Height = 12, Fragments = [new TextFragment("after", 0, 0, new FontSpec(null, false, false, 12, 0))] }],
+            },
+        ]);
+
+        Assert.Equal(2, pages.Count);
+        var placement = Assert.Single(pages[1].Placements);
+        Assert.Equal("after", Assert.Single(((ParagraphBlock)placement.Block).Lines[0].Fragments).Text);
+    }
 
     [Fact]
     public void Content_that_fits_composes_one_page()
@@ -89,7 +138,7 @@ public sealed class PageComposerTests
         var pages = Composer().Compose(
         [
             Para(1, 100),
-            Para(1, 100, pageBreakBefore: true),
+            Para(1, 100, pageBreakBefore: true, text: "after the break"),
             Para(1, 100),
         ]);
 

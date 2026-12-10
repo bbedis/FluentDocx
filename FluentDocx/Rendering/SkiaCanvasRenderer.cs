@@ -212,6 +212,8 @@ internal sealed class SkiaCanvasRenderer
     /// </summary>
     private void RenderParagraph(SKCanvas canvas, ParagraphBlock paragraph, PlacedBlock placement)
     {
+        RenderParagraphBorders(canvas, paragraph, placement);
+
         double y = _context.Geometry.MarginTopPt + placement.Y;
         int last = Math.Min(placement.FirstLine + placement.LineCount, paragraph.Lines.Count);
 
@@ -221,6 +223,53 @@ internal sealed class SkiaCanvasRenderer
             y += paragraph.Lines[index].Height;
         }
     }
+
+    /// <summary>
+    /// Draws a paragraph's own borders (<c>w:pBdr</c>): the box spans the text column
+    /// less the paragraph's indents. The top is drawn where the paragraph begins and
+    /// the bottom where it ends; a paragraph split across pages keeps its sides on
+    /// every placement and its cap lines only on the placements that own them.
+    /// </summary>
+    private void RenderParagraphBorders(SKCanvas canvas, ParagraphBlock paragraph, PlacedBlock placement)
+    {
+        if (paragraph.Borders.Count == 0)
+            return;
+
+        var geometry = _context.Geometry;
+        double top = geometry.MarginTopPt + placement.Y;
+        double bottom = top + paragraph.HeightPt;
+        double left = geometry.MarginLeftPt + paragraph.LeftIndentPt;
+        double right = geometry.WidthPt - geometry.MarginRightPt - paragraph.RightIndentPt;
+        bool startsHere = placement.FirstLine == 0;
+        bool endsHere = placement.FirstLine + placement.LineCount >= paragraph.Lines.Count;
+
+        foreach (var (side, border) in paragraph.Borders)
+        {
+            if (side == WordBorderSide.Top && !startsHere)
+                continue;
+            if (side == WordBorderSide.Bottom && !endsHere)
+                continue;
+
+            switch (side)
+            {
+                case WordBorderSide.Top:
+                    RenderBorderLine(canvas, left, top, right, top, ToCellBorder(border));
+                    break;
+                case WordBorderSide.Bottom:
+                    RenderBorderLine(canvas, left, bottom, right, bottom, ToCellBorder(border));
+                    break;
+                case WordBorderSide.Left:
+                    RenderBorderLine(canvas, left, top, left, bottom, ToCellBorder(border));
+                    break;
+                case WordBorderSide.Right:
+                    RenderBorderLine(canvas, right, top, right, bottom, ToCellBorder(border));
+                    break;
+            }
+        }
+    }
+
+    /// <summary>The model's resolved side border in the renderer's public-typed one.</summary>
+    private static CellBorder ToCellBorder(SideBorder border) => new(border.Style, border.Color);
 
     /// <summary>Draws one laid-out line at <c>(x, y)</c>: every fragment in its ink.</summary>
     private void RenderLine(SKCanvas canvas, LaidLine line, double x, double y)

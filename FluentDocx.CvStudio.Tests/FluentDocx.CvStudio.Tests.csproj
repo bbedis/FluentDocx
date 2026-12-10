@@ -13,6 +13,9 @@
     <PackageReference Include="coverlet.collector" Version="6.0.4" />
     <PackageReference Include="FluentAssertions" Version="8.2.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <!-- Test-only: the retarget chain reads its exported PDF back (page count, text)
+         with PdfPig — the plan's validation dep, per CLAUDE.md's allowed-deps table. -->
+    <PackageReference Include="PdfPig" Version="0.1.16" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
   </ItemGroup>
@@ -25,6 +28,11 @@
   <ItemGroup>
     <ProjectReference Include="..\FluentDocx.CvStudio\FluentDocx.CvStudio.csproj" />
     <ProjectReference Include="..\FluentDocx\FluentDocx.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Real-world fixtures copied beside the test binary (see DriverRetargetTests). -->
+    <None Update="Assets\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

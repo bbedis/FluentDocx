@@ -34,6 +34,29 @@ internal sealed class ParagraphBlock : LayoutBlock
 
     /// <summary>Whether the paragraph starts a new page (<c>w:pageBreakBefore</c>).</summary>
     public bool PageBreakBefore { get; init; }
+
+    /// <summary>
+    /// Whether the paragraph carries no ink at all — its lines are blank marks. A
+    /// paragraph whose whole content is a page break is one of these: Word ends the
+    /// page at the break and leaves no mark line behind it.
+    /// </summary>
+    internal bool IsInkless => Lines.Count > 0 && Lines.All(line => line.Fragments.Count == 0);
+
+    /// <summary>
+    /// The paragraph's own borders (<c>w:pBdr</c>), one entry per stated side; empty when
+    /// the paragraph states none. The renderer draws them as the box around the text.
+    /// </summary>
+    public IReadOnlyDictionary<WordBorderSide, SideBorder> Borders { get; init; } = NoBorders;
+
+    /// <summary>The left indent the border box starts at, in points.</summary>
+    public double LeftIndentPt { get; init; }
+
+    /// <summary>The right indent the border box ends at, in points.</summary>
+    public double RightIndentPt { get; init; }
+
+    /// <summary>The empty border map a paragraph that states none carries.</summary>
+    private static readonly IReadOnlyDictionary<WordBorderSide, SideBorder> NoBorders =
+        new Dictionary<WordBorderSide, SideBorder>();
 }
 
 /// <summary>A horizontal rule — a line, not a box.</summary>
@@ -111,7 +134,8 @@ internal sealed class BlockLayout : IElementVisitor
     /// <exception cref="ArgumentNullException">Any argument is null.</exception>
     public BlockLayout(
         ITextMeasurer measurer, PageGeometry geometry,
-        IReadOnlyDictionary<string, WordStyle> styles)
+        IReadOnlyDictionary<string, WordStyle> styles,
+        double defaultFontSizePt = RunResolver.DefaultFontSizePt)
     {
         ArgumentNullException.ThrowIfNull(measurer);
         ArgumentNullException.ThrowIfNull(geometry);
@@ -121,7 +145,24 @@ internal sealed class BlockLayout : IElementVisitor
         _tableLayout = new TableLayout(measurer, styles);
         _geometry = geometry;
         _styles = styles;
+        _defaultFontSizePt = defaultFontSizePt;
     }
+
+    /// <summary>
+    /// The size a run resolves to when neither the run, nor its paragraph, nor its style
+    /// states one — the document's own default, which a loaded package states under
+    /// <c>w:docDefaults</c> and a created document leaves at the engine's.
+    /// </summary>
+    private readonly double _defaultFontSizePt;
+
+    /// <summary>
+    /// Fills the base's size with the document's default when the base states none, so the
+    /// chain ends at what the document says rather than at the engine's convention.
+    /// </summary>
+    private RunResolver.BaseFormatting WithDocumentDefault(RunResolver.BaseFormatting baseFormatting)
+        => baseFormatting.FontSize is null
+            ? baseFormatting with { FontSize = _defaultFontSizePt }
+            : baseFormatting;
 
     /// <summary>Lays <paramref name="elements"/> out into the blocks they become.</summary>
     /// <param name="elements">The document's elements, in order.</param>
@@ -190,7 +231,7 @@ internal sealed class BlockLayout : IElementVisitor
     public void Visit(WordListItem listItem, IRenderTarget? target)
     {
         var marker = listItem.IsNumbered ? $"{++_numberCounter}." : "•";
-        _blocks.Add(ListItemBlock(marker + "\t" + (listItem.Text ?? string.Empty)));
+        _blocks.Add(ListItemBlock(listItem, marker));
     }
 
     /// <inheritdoc/>
@@ -249,7 +290,7 @@ internal sealed class BlockLayout : IElementVisitor
     /// </summary>
     private ParagraphBlock LayoutParagraph(WordParagraph paragraph)
     {
-        var baseFormatting = RunResolver.ResolveBase(paragraph, _styles);
+        var baseFormatting = WithDocumentDefault(RunResolver.ResolveBase(paragraph, _styles));
 
         var runs = new List<ResolvedRun>(paragraph.Runs.Count);
         foreach (var run in paragraph.Runs)
@@ -269,6 +310,10 @@ internal sealed class BlockLayout : IElementVisitor
             LineSpacingRule = paragraph.LineSpacingRule,
             // IList does not inherit IReadOnlyList — the stops are copied, not cast.
             TabStops = paragraph.TabStops.ToList(),
+            // An empty paragraph still stands at one line of the mark's face.
+            EmptyLineFont = new FontSpec(
+                baseFormatting.FontName, baseFormatting.Bold, baseFormatting.Italic,
+                baseFormatting.FontSize ?? RunResolver.DefaultFontSizePt, 0),
         };
 
         var lines = _lineLayout.LayOut(runs, options);
@@ -282,6 +327,11 @@ internal sealed class BlockLayout : IElementVisitor
             KeepWithNext = paragraph.KeepWithNext,
             KeepLines = paragraph.KeepLines,
             PageBreakBefore = paragraph.PageBreakBefore,
+            // A loaded document states its section rules as w:pBdr; the renderer draws
+            // them as the box around the text, so the block carries the stated sides.
+            Borders = new Dictionary<WordBorderSide, SideBorder>(paragraph.BorderSides),
+            LeftIndentPt = paragraph.LeftIndent ?? 0,
+            RightIndentPt = paragraph.RightIndent ?? 0,
         };
     }
 
@@ -327,30 +377,82 @@ internal sealed class BlockLayout : IElementVisitor
     /// A list item: the marker, a tab to the indent, then the text — laid out with a
     /// hanging indent so the wrapped lines align at the indent, not under the marker.
     /// </summary>
-    private ParagraphBlock ListItemBlock(string text)
+    private ParagraphBlock ListItemBlock(WordListItem item, string marker)
     {
-        var run = new ResolvedRun
+        // The item's runs are what its text is written in. An item built through
+        // AddBullet(text) carries none, and reduces to the single run it was built from —
+        // resolved against the family and the size the document's layers state, so a
+        // bullet loaded from a document comes back in that document's face rather than
+        // in the engine's default at the engine's default size.
+        var baseFormatting = new RunResolver.BaseFormatting(
+            Bold: false, Italic: false,
+            FontSize: item.InheritedFontSize ?? _defaultFontSizePt,
+            FontName: item.InheritedFontName,
+            Color: null, Alignment: null);
+
+        // The marker and the tab to the indent go ahead of the item's own text. The
+        // marker is the engine's, not the document's, so it takes the face the item's
+        // text resolves to rather than a face of its own.
+        var prefix = marker + "\t";
+
+        ResolvedRun[] runs;
+        if (item.Runs.Count > 0)
         {
-            Text = text,
-            Font = new FontSpec(null, false, false, RunResolver.DefaultFontSizePt, 0),
-        };
+            var resolved = new List<ResolvedRun>(item.Runs.Count);
+            foreach (var run in item.Runs)
+            {
+                var settled = RunResolver.Resolve(run, baseFormatting);
+                resolved.Add(resolved.Count == 0
+                    ? new ResolvedRun
+                    {
+                        Text = prefix + settled.Text,
+                        Font = settled.Font,
+                        VerticalText = settled.VerticalText,
+                        Decorations = settled.Decorations,
+                    }
+                    : settled);
+            }
+
+            runs = [.. resolved];
+        }
+        else
+        {
+            runs =
+            [
+                new ResolvedRun
+                {
+                    Text = prefix + (item.Text ?? string.Empty),
+                    Font = new FontSpec(
+                        baseFormatting.FontName, false, false,
+                        baseFormatting.FontSize ?? RunResolver.DefaultFontSizePt, 0),
+                },
+            ];
+        }
 
         var lines = _lineLayout.LayOut(
-            [run],
+            runs,
             new TextLayoutOptions
             {
                 Width = _geometry.ContentWidth,
-                LeftIndent = ListIndentPt,
+                LeftIndent = item.LeftIndent ?? ListIndentPt,
                 // A hanging indent is a first-line indent back past the left margin: the
                 // first line starts at the left and is that much wider.
-                FirstLineIndent = -ListIndentPt,
+                FirstLineIndent = -(item.HangingIndent ?? ListIndentPt),
                 // The tab after the marker lands the text at the indent.
-                TabStops = [new WordTabStop(ListIndentPt, WordTabAlignment.Left)],
+                TabStops = [new WordTabStop(item.LeftIndent ?? ListIndentPt, WordTabAlignment.Left)],
+                LineSpacing = item.LineSpacing,
+                LineSpacingRule = item.LineSpacingRule,
+                // An empty item still stands at one line of the mark's face.
+                EmptyLineFont = new FontSpec(
+                    baseFormatting.FontName, false, false,
+                    baseFormatting.FontSize ?? RunResolver.DefaultFontSizePt, 0),
             });
 
         return new ParagraphBlock
         {
             HeightPt = lines.Sum(line => line.Height),
+            SpacingBeforePt = item.SpacingBefore ?? 0,
+            SpacingAfterPt = item.SpacingAfter ?? 0,
             Lines = lines,
         };
     }

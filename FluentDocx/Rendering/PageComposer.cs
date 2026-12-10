@@ -85,6 +85,15 @@ internal sealed class PageComposer
             if (block is ParagraphBlock { PageBreakBefore: true } && PageHasContent)
                 EndPage();
 
+            // A paragraph whose whole content is the break carries nothing of its own:
+            // the break ends the page and the paragraph leaves no line behind — the
+            // way Word shows a document that breaks pages with a lone w:br.
+            if (block is ParagraphBlock { PageBreakBefore: true } inkless && inkless.IsInkless)
+            {
+                index++;
+                continue;
+            }
+
             // A kept group: the paragraph itself when it states KeepLines, plus the
             // chain of paragraphs its KeepWithNext statements pull along.
             var group = CollectGroup(index);

@@ -24,7 +24,19 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
             return;
 
         // Extract numbering definitions to detect bullet/numbered paragraphs.
-        var (bulletNumIds, numberedNumIds) = ExtractNumberingInfo(doc);
+        var numbering = ExtractNumberingInfo(doc);
+
+        // The layers Word puts under a paragraph's own w:pPr: the document defaults and
+        // the style chain. A document that states its lists and spacing only in styles
+        // and defaults — a CV generated against python-docx's List Bullet — would load
+        // as plain, crammed paragraphs without these.
+        var inheritance = StyleInheritance.FromStyles(mainPart.StyleDefinitionsPart?.Styles);
+
+        // The package's own docDefaults travel with the model. The serializer would
+        // otherwise re-save the document under Word's template defaults, and a source
+        // whose w:pPrDefault is empty would come back carrying spacing it never stated.
+        try { target.Model.Defaults = ReadDocumentDefaults(mainPart.StyleDefinitionsPart?.Styles); }
+        catch { /* Best-effort: an unreadable defaults block leaves the model's null. */ }
 
         // Resolve note text once per load so a w:footnoteReference / w:endnoteReference
         // in the body can be turned back into a model element.
@@ -49,18 +61,31 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
                 switch (element)
                 {
                     case Paragraph paragraph:
-                        if (paragraph.Elements<Hyperlink>().Any())
+                        // A paragraph whose entire content is links reads back as
+                        // WordHyperlink elements — the shape the serializer emits. A
+                        // paragraph that interleaves links with text of its own keeps
+                        // them all in one paragraph: the link runs carry their URL as
+                        // WordRun.HyperlinkUrl, the way Word wrote them — detaching the
+                        // links would reorder the text and drop the paragraph's own
+                        // formatting with it.
+                        if (paragraph.Elements<Hyperlink>().Any() && !paragraph.Elements<Run>().Any())
                             ExtractHyperlinks(target, paragraph, mainPart);
-                        else if (IsListParagraph(paragraph, bulletNumIds))
-                            ExtractListParagraph(target, paragraph, isNumbered: false);
-                        else if (IsListParagraph(paragraph, numberedNumIds))
-                            ExtractListParagraph(target, paragraph, isNumbered: true);
                         else
-                            ExtractParagraph(target, paragraph, notes, comments);
+                        {
+                            // The numbering id may sit on the paragraph or on any style in
+                            // its chain — Word resolves it the same way for both.
+                            var numId = inheritance.NumberingIdFor(paragraph);
+                            if (numId is int bulletId && numbering.Bullets.Contains(bulletId))
+                                ExtractListParagraph(target, paragraph, isNumbered: false, mainPart, inheritance, numbering);
+                            else if (numId is int numberId && numbering.Numbered.Contains(numberId))
+                                ExtractListParagraph(target, paragraph, isNumbered: true, mainPart, inheritance, numbering);
+                            else
+                                ExtractParagraph(target, paragraph, mainPart, notes, comments, inheritance);
+                        }
                         break;
 
                     case Table table:
-                        ExtractTable(target, table);
+                        ExtractTable(target, table, mainPart, inheritance);
                         break;
 
                     case SdtBlock sdt:
@@ -141,11 +166,9 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
                 if (runProperties.RunFonts is RunFonts runFonts && runFonts.Ascii != null)
                     wordStyle.FontName = runFonts.Ascii.ToString();
 
-                var colorHex = runProperties.Color?.Val?.ToString()?.TrimStart('#');
-                if (colorHex is { Length: 6 } &&
-                    long.TryParse(colorHex, System.Globalization.NumberStyles.HexNumber,
-                        System.Globalization.CultureInfo.InvariantCulture, out _))
-                    wordStyle.Color = WordColor.FromHex(colorHex);
+                var styleColor = runProperties.Color?.Val?.ToString();
+                if (IsHexColor(styleColor))
+                    wordStyle.Color = WordColor.FromHex(styleColor!);
             }
 
             target.Model.DefineStyle(wordStyle);
@@ -153,7 +176,42 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
     }
 
     /// <summary>
-    /// Turns the <c>w:hyperlink</c> elements a paragraph carries back into
+    /// Reads the package's <c>w:docDefaults</c> into the model: the paragraph spacing
+    /// and the run size every paragraph and run inherits before its own properties are
+    /// read. A package with a styles part always answers — a styles part without a
+    /// <c>w:docDefaults</c> states no defaults, which is a different answer from a
+    /// model that was never loaded.
+    /// </summary>
+    /// <param name="styles">The package's styles part content, or null.</param>
+    /// <returns>The defaults, or null when the package carries no styles part.</returns>
+    private static DocumentDefaults? ReadDocumentDefaults(Styles? styles)
+    {
+        if (styles is null)
+            return null;
+
+        var defaults = styles.Elements<DocDefaults>().FirstOrDefault();
+        if (defaults is null)
+            return new DocumentDefaults(null, null, null, null, null);
+
+        var spacing = StyleInheritance.ReadSpacing(
+            defaults.ParagraphPropertiesDefault?.ParagraphPropertiesBaseStyle?.SpacingBetweenLines);
+
+        // w:sz is carried in half-points, the same unit the runs state.
+        double? fontSize = null;
+        if (defaults.RunPropertiesDefault?.RunPropertiesBaseStyle?.FontSize?.Val is { } size &&
+            int.TryParse(size.ToString(), out var halfPoints))
+            fontSize = halfPoints / 2.0;
+
+        return new DocumentDefaults(
+            spacing.SpacingBefore,
+            spacing.SpacingAfter,
+            spacing.LineSpacing,
+            spacing.LineSpacingRule,
+            fontSize);
+    }
+
+    /// <summary>
+    /// Turns the <c>w:hyperlink</c> elements a link-only paragraph carries back into
     /// <see cref="WordHyperlink"/> model elements: the text comes from the runs
     /// inside the link, the URL from the relationship its <c>r:id</c> names.
     /// </summary>
@@ -161,15 +219,14 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
     /// <para>
     /// This is the read side of the round-trip the loader's docstring already
     /// promised. The serializer emits a hyperlink as a paragraph whose only
-    /// content is the link, so the common case is one link per paragraph.
+    /// content is the link, so the common case is one link per paragraph. A
+    /// paragraph that interleaves links with text of its own never reaches here —
+    /// the router keeps it as one paragraph whose link runs state their URL.
     /// </para>
     /// <para>
     /// A relationship that cannot be resolved — no <c>r:id</c>, or one that is
     /// not external — loses the link but not the text: the text is recovered as
-    /// an ordinary paragraph rather than dropped. Runs outside the link are
-    /// recovered the same way; the model cannot interleave a link with
-    /// surrounding text, so a foreign document that does is read as the link
-    /// followed by the text, best-effort.
+    /// an ordinary paragraph rather than dropped.
     /// </para>
     /// </remarks>
     private static void ExtractHyperlinks(WordDocument target, Paragraph paragraph, MainDocumentPart mainPart)
@@ -177,35 +234,69 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         foreach (Hyperlink hyperlink in paragraph.Elements<Hyperlink>())
         {
             var text = string.Concat(hyperlink.Descendants<Text>().Select(t => t.Text));
-
-            // Resolving an id the part does not carry throws; that is the
-            // unresolvable case, not a reason to drop the paragraph. Caught
-            // here so the text below still recovers — the loader is
-            // best-effort per element everywhere else too.
-            string? url = null;
-            if (hyperlink.Id?.Value is string id)
-            {
-                try { url = mainPart.GetExternalRelationship(id)?.Uri?.ToString(); }
-                catch { url = null; }
-            }
+            var url = ResolveLinkUrl(mainPart, hyperlink);
 
             if (url is not null)
                 target.AddElement(new WordHyperlink(text, url));
             else
                 target.AddElement(new WordParagraph(text));
         }
+    }
 
-        // Recover any text outside the links so nothing is silently lost. The
-        // serializer's hyperlink-only paragraphs have none, so this is the
-        // foreign-document path.
-        var surrounding = new System.Text.StringBuilder();
-        foreach (Run run in paragraph.Elements<Run>())
-            foreach (Text textElement in run.Elements<Text>())
-                if (!string.IsNullOrEmpty(textElement.Text))
-                    surrounding.Append(textElement.Text);
+    /// <summary>
+    /// Resolves a <c>w:hyperlink</c>'s target URL through the relationship its
+    /// <c>r:id</c> names, or <see langword="null"/> when it names none or the
+    /// part carries nothing by that id.
+    /// </summary>
+    /// <remarks>
+    /// The SDK keeps the two shapes of external target in separate collections:
+    /// a Word document's links are <see cref="HyperlinkRelationship"/>s, read
+    /// through <see cref="MainDocumentPart.HyperlinkRelationships"/>, while a
+    /// relationship this library wrote with
+    /// <see cref="OpenXmlPart.AddExternalRelationship(string, Uri, string)"/>
+    /// is read through <c>GetExternalRelationship</c> — which throws for an id
+    /// it does not carry, so the lookup swallows that and yields null. Searching
+    /// only the second collection is what made every link in a real document
+    /// degrade to plain text.
+    /// </remarks>
+    private static string? ResolveLinkUrl(MainDocumentPart? mainPart, Hyperlink hyperlink)
+    {
+        if (mainPart is null || hyperlink.Id?.Value is not string id)
+            return null;
 
-        if (surrounding.Length > 0)
-            target.AddElement(new WordParagraph(surrounding.ToString()));
+        foreach (HyperlinkRelationship relationship in mainPart.HyperlinkRelationships)
+            if (relationship.Id == id)
+                return relationship.Uri?.ToString();
+
+        try { return mainPart.GetExternalRelationship(id)?.Uri?.ToString(); }
+        catch (KeyNotFoundException) { return null; }
+    }
+
+    /// <summary>
+    /// Every <c>w:r</c> the paragraph carries, in document order: its direct runs
+    /// and the runs inside its <c>w:hyperlink</c> elements alike, each paired with
+    /// the URL of the link it sits in — <see langword="null"/> for a run outside
+    /// any link. Word interleaves links with text inside one paragraph, and the
+    /// model reads that order back through <see cref="WordRun.HyperlinkUrl"/>
+    /// rather than detaching the links into elements of their own.
+    /// </summary>
+    private static IEnumerable<(Run Run, string? Url)> OrderedRuns(Paragraph paragraph, MainDocumentPart? mainPart)
+    {
+        foreach (OpenXmlElement child in paragraph.ChildElements)
+        {
+            switch (child)
+            {
+                case Run run:
+                    yield return (run, null);
+                    break;
+
+                case Hyperlink hyperlink:
+                    var url = ResolveLinkUrl(mainPart, hyperlink);
+                    foreach (Run linked in hyperlink.Elements<Run>())
+                        yield return (linked, url);
+                    break;
+            }
+        }
     }
 
     /// <summary>
@@ -264,12 +355,23 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
     /// Extracts bullet and numbered numId mappings from numbering definitions.
     /// Returns a tuple of (bulletNumIds, numberedNumIds).
     /// </summary>
-    private static (HashSet<int> bullets, HashSet<int> numbered) ExtractNumberingInfo(WordprocessingDocument doc)
+    /// <summary>
+    /// What the numbering part states: which numIds are bullets or numbered lists, and
+    /// the indent each level gives its items — the left and hanging indent in points,
+    /// keyed by (numId, level). A list that states no indent is absent from the map.
+    /// </summary>
+    private sealed record NumberingInfo(
+        HashSet<int> Bullets,
+        HashSet<int> Numbered,
+        Dictionary<(int NumId, int Ilvl), (double Left, double Hanging)> Indents);
+
+    private static NumberingInfo ExtractNumberingInfo(WordprocessingDocument doc)
     {
         var bullets = new HashSet<int>();
         var numbered = new HashSet<int>();
+        var indents = new Dictionary<(int, int), (double, double)>();
         var numberingPart = doc.MainDocumentPart?.NumberingDefinitionsPart;
-        if (numberingPart?.Numbering == null) return (bullets, numbered);
+        if (numberingPart?.Numbering == null) return new NumberingInfo(bullets, numbered, indents);
 
         // Parse the numbering part as raw XML so we robustly map each <w:num> to its
         // <w:numFmt> via the referenced abstractNum, tolerating hand-written parts.
@@ -282,17 +384,40 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
 
         var xdoc = System.Xml.Linq.XDocument.Parse(xml);
         var root = xdoc.Root;
-        if (root == null) return (bullets, numbered);
+        if (root == null) return new NumberingInfo(bullets, numbered, indents);
         var w = root.Name.Namespace;
 
-        // abstractNumId -> numFmt value
+        // abstractNumId -> numFmt value, and the indent each level's w:pPr/w:ind states.
         var fmtByAbstract = new Dictionary<string, string>();
+        var lvlIndents = new Dictionary<string, Dictionary<int, (int, int)>>();
         foreach (var an in root.Elements(w + "abstractNum"))
         {
             var id = an.Attribute(w + "abstractNumId")?.Value;
+            if (id == null) continue;
+
             var fmt = an.Descendants(w + "numFmt").FirstOrDefault()?.Attribute(w + "val")?.Value;
-            if (id != null && fmt != null)
+            if (fmt != null)
                 fmtByAbstract[id] = fmt;
+
+            var perLvl = new Dictionary<int, (int, int)>();
+            foreach (var lvl in an.Elements(w + "lvl"))
+            {
+                if (lvl.Attribute(w + "ilvl")?.Value == null ||
+                    !int.TryParse(lvl.Attribute(w + "ilvl")!.Value, out var level))
+                    continue;
+
+                var ind = lvl.Element(w + "pPr")?.Element(w + "ind");
+                if (ind == null) continue;
+
+                // w:hanging states the hanging indent; a level that states no ind, or
+                // states firstLine instead, leaves the level out of the map.
+                if (int.TryParse(ind.Attribute(w + "left")?.Value, out var left) &&
+                    int.TryParse(ind.Attribute(w + "hanging")?.Value, out var hanging))
+                    perLvl[level] = (left, hanging);
+            }
+
+            if (perLvl.Count > 0)
+                lvlIndents[id] = perLvl;
         }
 
         foreach (var num in root.Elements(w + "num"))
@@ -314,20 +439,243 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
             else if (fmt is "decimal" or "number" or "upperRoman" or "lowerRoman"
                    or "upperAlpha" or "lowerAlpha" or "ordinal" or "cardinalText")
                 numbered.Add(numId);
+
+            if (lvlIndents.TryGetValue(absId, out var perLvl))
+                foreach (var (level, indent) in perLvl)
+                    indents[(numId, level)] = (indent.Item1 / 20.0, indent.Item2 / 20.0);
         }
 
-        return (bullets, numbered);
+        return new NumberingInfo(bullets, numbered, indents);
     }
 
-    private static bool IsListParagraph(Paragraph para, HashSet<int> numIds)
+/// <summary>
+/// The paragraph properties a <c>w:p</c> inherits before its own <c>w:pPr</c> is read:
+/// the document defaults' statement and the named style chain's, merged the way Word
+/// merges them — docDefaults ← style chain (each <c>w:basedOn</c> layer overriding the
+/// one below it). A paragraph states its numbering and spacing in any of the three
+/// layers; reading only the direct one loses a document that states them in styles and
+/// defaults — the CV generated against python-docx's List Bullet loads as plain, crammed
+/// paragraphs without this.
+/// </summary>
+internal sealed class StyleInheritance
+{
+    /// <summary>What one layer states; a null field means the layer is silent.</summary>
+    internal readonly record struct Stated(
+        double? SpacingBefore,
+        double? SpacingAfter,
+        double? LineSpacing,
+        WordLineSpacingRule? LineSpacingRule,
+        int? NumberingId,
+        double? FontSize,
+        string? FontName);
+
+    private static readonly Stated Silent =
+        new(null, null, null, null, null, null, null);
+
+    private readonly Stated _docDefaults;
+    private readonly Dictionary<string, (string? BasedOn, Stated Stated)> _styles =
+        new(StringComparer.Ordinal);
+
+    private StyleInheritance(Stated docDefaults) => _docDefaults = docDefaults;
+
+    /// <summary>
+    /// Reads the styles part into the two inherited layers. An absent or unreadable
+    /// part yields silence — the paragraph then answers only from its own <c>w:pPr</c>.
+    /// </summary>
+    /// <param name="styles">The package's styles part content, or null.</param>
+    /// <returns>The inheritance layers.</returns>
+    public static StyleInheritance FromStyles(Styles? styles)
     {
-        var numPr = para.ParagraphProperties?.NumberingProperties;
-        if (numPr?.NumberingId?.Val?.ToString() is string idStr &&
-            int.TryParse(idStr, out var id) &&
-            numIds.Contains(id))
-            return true;
-        return false;
+        if (styles is null)
+            return new StyleInheritance(Silent);
+
+        Stated docDefaults = Silent;
+        foreach (var defaults in styles.Elements<DocDefaults>())
+        {
+            // A package carries at most one docDefaults; the first one read is the one.
+            // The run side is read beside the paragraph side: a document states its default
+            // size and family under w:rPrDefault, and a paragraph that states none of its
+            // own inherits them — which is how a CV's bullets come out at the size Word
+            // shows them rather than at the engine's.
+            var runProperties = defaults.RunPropertiesDefault?.RunPropertiesBaseStyle;
+            var (fontSize, fontName) = ReadFont(runProperties?.FontSize, runProperties?.RunFonts);
+            docDefaults = ReadSpacing(defaults.ParagraphPropertiesDefault?.ParagraphPropertiesBaseStyle?
+                    .SpacingBetweenLines)
+                with { FontSize = fontSize, FontName = fontName };
+            break;
+        }
+
+        var inheritance = new StyleInheritance(docDefaults);
+        foreach (Style style in styles.Elements<Style>())
+        {
+            // The enum carries its name through ToString, the same reading the
+            // spacing rule switch below uses.
+            if (style.Type?.ToString() is not string type ||
+                !string.Equals(type, "paragraph", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var styleId = style.StyleId?.Value;
+            if (styleId is null)
+                continue;
+
+            var (styleFontSize, styleFontName) =
+                ReadFont(style.StyleRunProperties?.FontSize, style.StyleRunProperties?.RunFonts);
+
+            var stated = ReadSpacing(style.StyleParagraphProperties?.SpacingBetweenLines)
+                with
+                {
+                    NumberingId = ReadNumberingId(
+                        style.StyleParagraphProperties?.NumberingProperties),
+                    FontSize = styleFontSize,
+                    FontName = styleFontName,
+                };
+
+            inheritance._styles[styleId] = (style.BasedOn?.Val?.ToString(), stated);
+        }
+
+        return inheritance;
     }
+
+    /// <summary>
+    /// Reads <c>w:sz</c> and <c>w:rFonts</c> off one run-properties layer. <c>w:sz</c> is
+    /// carried in half-points, the unit the runs state; <c>w:rFonts/@w:ascii</c> names the
+    /// family. A layer that states neither is silent and the layer below it answers.
+    /// </summary>
+    /// <param name="size">The layer's <c>w:sz</c>, or null.</param>
+    /// <param name="fonts">The layer's <c>w:rFonts</c>, or null.</param>
+    /// <returns>The size in points and the family, either null when unstated.</returns>
+    private static (double? FontSize, string? FontName) ReadFont(FontSize? size, RunFonts? fonts)
+    {
+        double? fontSize = null;
+        if (size?.Val is { } val && int.TryParse(val.ToString(), out var halfPoints))
+            fontSize = halfPoints / 2.0;
+
+        var fontName = fonts?.Ascii?.ToString();
+        return (fontSize, string.IsNullOrEmpty(fontName) ? null : fontName);
+    }
+
+    /// <summary>
+    /// The numbering id a paragraph resolves to: its own <c>w:numPr</c> first, then the
+    /// first layer of its style chain that states one. Null when no layer states one.
+    /// </summary>
+    /// <param name="paragraph">The body paragraph to resolve.</param>
+    /// <returns>The effective numbering id, or null.</returns>
+    public int? NumberingIdFor(Paragraph paragraph)
+    {
+        var pPr = paragraph.ParagraphProperties;
+        return ReadNumberingId(pPr?.NumberingProperties)
+            ?? For(pPr?.ParagraphStyleId?.Val).NumberingId;
+    }
+
+    /// <summary>
+    /// The spacing and line spacing a paragraph inherits, its direct <c>w:pPr</c>
+    /// overriding whatever the layers state.
+    /// </summary>
+    /// <param name="paragraph">The body paragraph to resolve.</param>
+    /// <returns>The merged statement.</returns>
+    public Stated StatedFor(Paragraph paragraph)
+    {
+        var pPr = paragraph.ParagraphProperties;
+        return Merge(For(pPr?.ParagraphStyleId?.Val), ReadSpacing(pPr?.SpacingBetweenLines));
+    }
+
+    /// <summary>
+    /// The merged docDefaults ← style-chain statement for one style id. The chain walks
+    /// <c>w:basedOn</c> upwards and is applied root-first, so a nearer style wins; a
+    /// cycle or an unknown id ends the walk without throwing.
+    /// </summary>
+    /// <param name="styleId">The style the paragraph references, or null.</param>
+    /// <returns>The merged statement of every layer below the paragraph.</returns>
+    private Stated For(string? styleId)
+    {
+        var chain = new List<Stated>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        var cursor = styleId;
+        while (cursor is not null && seen.Add(cursor) && _styles.TryGetValue(cursor, out var entry))
+        {
+            chain.Add(entry.Stated);
+            cursor = entry.BasedOn;
+        }
+
+        var merged = _docDefaults;
+        for (int i = chain.Count - 1; i >= 0; i--)
+            merged = Merge(merged, chain[i]);
+
+        return merged;
+    }
+
+    /// <summary>Overlays one statement on another: the over layer wins where it speaks.</summary>
+    private static Stated Merge(Stated under, Stated over) => new(
+        over.SpacingBefore ?? under.SpacingBefore,
+        over.SpacingAfter ?? under.SpacingAfter,
+        over.LineSpacing ?? under.LineSpacing,
+        over.LineSpacingRule ?? under.LineSpacingRule,
+        over.NumberingId ?? under.NumberingId,
+        over.FontSize ?? under.FontSize,
+        over.FontName ?? under.FontName);
+
+    /// <summary>
+    /// Reads <c>w:spacing</c> into points: before/after in twentieths, the line value
+    /// per its rule — a multiple of single spacing under auto, a height under
+    /// exact/atLeast — the same reading the direct <c>w:pPr</c> uses.
+    /// </summary>
+    /// <param name="spacing">The layer's <c>w:spacing</c>, or null when it states none.</param>
+    /// <returns>The statement, silent when the spacing is absent or unreadable.</returns>
+    internal static Stated ReadSpacing(SpacingBetweenLines? spacing)
+    {
+        if (spacing is null)
+            return Silent;
+
+        double? before = null;
+        double? after = null;
+        double? line = null;
+        WordLineSpacingRule? rule = null;
+
+        if (spacing.Before is StringValue beforeValue && beforeValue.Value != null &&
+            int.TryParse(beforeValue.Value.ToString(), out var beforeTwips))
+            before = beforeTwips / 20.0;
+
+        if (spacing.After is StringValue afterValue && afterValue.Value != null &&
+            int.TryParse(afterValue.Value.ToString(), out var afterTwips))
+            after = afterTwips / 20.0;
+
+        if (spacing.Line is StringValue lineValue && lineValue.Value != null &&
+            int.TryParse(lineValue.Value.ToString(), out var lineTwips))
+        {
+            switch (spacing.LineRule?.ToString())
+            {
+                case "exact":
+                    line = lineTwips / 20.0;
+                    rule = WordLineSpacingRule.Exactly;
+                    break;
+                case "atLeast":
+                    line = lineTwips / 20.0;
+                    rule = WordLineSpacingRule.AtLeast;
+                    break;
+                default:
+                    line = lineTwips / 240.0;
+                    break;
+            }
+        }
+
+        // A w:spacing layer states no family and no size — those live on the run side —
+        // so the font fields stay silent here and the caller overlays them.
+        return new Stated(before, after, line, rule, null, null, null);
+    }
+
+    /// <summary>Reads <c>w:numPr/w:numId</c> into an id, or null when unreadable.</summary>
+    /// <param name="numPr">The layer's numbering properties, or null.</param>
+    /// <returns>The stated numbering id, or null.</returns>
+    private static int? ReadNumberingId(NumberingProperties? numPr)
+    {
+        if (numPr?.NumberingId?.Val?.ToString() is string idStr &&
+            int.TryParse(idStr, out var id))
+            return id;
+
+        return null;
+    }
+}
 
     #endregion
 
@@ -426,15 +774,62 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         _ => null,
     };
 
-    private static void ExtractListParagraph(WordDocument target, Paragraph paragraph, bool isNumbered = true)
+    private static void ExtractListParagraph(
+        WordDocument target, Paragraph paragraph, bool isNumbered,
+        MainDocumentPart? mainPart, StyleInheritance inheritance, NumberingInfo numbering)
     {
         var textBuilder = new System.Text.StringBuilder();
-        foreach (Run run in paragraph.Elements<Run>())
-            foreach (Text textEl in run.Elements<Text>())
-                if (!string.IsNullOrEmpty(textEl.Text))
-                    textBuilder.Append(textEl.Text);
+        // The item's text runs over every run the paragraph carries — the runs inside
+        // its links included, in document order. A WordListItem is text, so a link
+        // inside one contributes its text; the URL has nowhere to live and is left.
+        foreach (var (run, _) in OrderedRuns(paragraph, null))
+            foreach (OpenXmlElement child in run.Elements())
+            {
+                if (child is Text textElement && !string.IsNullOrEmpty(textElement.Text))
+                    textBuilder.Append(textElement.Text);
+                else if (child is TabChar)
+                    textBuilder.Append('\t');
+                else if (child is Break)
+                    textBuilder.Append('\n');
+            }
 
-        target.AddElement(new WordListItem(textBuilder.ToString(), isNumbered));
+        // The spacing Word shows a list item with comes from the layers under the
+        // paragraph's own w:pPr — the item carries it so a renderer can honour it.
+        var stated = inheritance.StatedFor(paragraph);
+
+        var item = new WordListItem(textBuilder.ToString(), isNumbered)
+        {
+            SpacingBefore = stated.SpacingBefore,
+            SpacingAfter = stated.SpacingAfter,
+            LineSpacing = stated.LineSpacing,
+            LineSpacingRule = stated.LineSpacingRule,
+            // What the item's text is written in travels with it: the runs themselves,
+            // and the family and size the layers under the paragraph state, which a run
+            // that states none of its own inherits. Flattening the item to a string lost
+            // both, and a bullet came back in the engine's default face at the engine's
+            // default size — tighter than the document it came from.
+            InheritedFontName = stated.FontName,
+            InheritedFontSize = stated.FontSize,
+        };
+
+        // The runs are read with the paragraph's own main part so a link inside a bullet
+        // keeps its URL the way a paragraph's does.
+        item.SetRuns(BuildRuns(paragraph, mainPart));
+
+        // The indent Word gives a list item comes from the numbering level, not from the
+        // paragraph: the marker hangs at left-hanging and the wrapped text sits at left.
+        // Without it the engine's convention (18 pt) wraps every line wider than the
+        // document's own list and the page breaks move.
+        var numId = inheritance.NumberingIdFor(paragraph);
+        var ilvl = paragraph.ParagraphProperties?.NumberingProperties?.NumberingLevelReference?.Val?.Value ?? 0;
+        item.IndentLevel = ilvl;
+        if (numId is int id && numbering.Indents.TryGetValue((id, ilvl), out var indent))
+        {
+            item.LeftIndent = indent.Left;
+            item.HangingIndent = indent.Hanging;
+        }
+
+        target.AddElement(item);
     }
 
     #region Notes (footnotes / endnotes)
@@ -567,13 +962,137 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
 
     #endregion
 
-    private static void ExtractParagraph(WordDocument target, Paragraph paragraph, NoteTexts notes, IReadOnlyDictionary<int, CommentData> comments)
+    private static void ExtractParagraph(WordDocument target, Paragraph paragraph, MainDocumentPart mainPart, NoteTexts notes, IReadOnlyDictionary<int, CommentData> comments, StyleInheritance inheritance)
     {
-        var wordParagraph = BuildParagraph(paragraph);
-        target.AddElement(wordParagraph);
+        // A page-break run (w:br w:type="page") ends the page where it stands: the
+        // paragraph splits at it, and every segment after the first starts on a new
+        // page — the shape the composer already honours through PageBreakBefore.
+        foreach (var segment in SplitAtPageBreaks(paragraph))
+            target.AddElement(BuildParagraph(segment, mainPart, inheritance));
+
         ExtractNoteReferences(target, paragraph, notes);
         ExtractCommentReferences(target, paragraph, comments);
     }
+
+    /// <summary>
+    /// Splits a paragraph at its page-break runs (<c>w:br w:type="page"</c>): Word ends
+    /// the page at the break, and everything after it — including the rest of the same
+    /// paragraph — starts on the next one. Each segment keeps the paragraph's <c>w:pPr</c>
+    /// and its runs (and links) in order; the break runs themselves are consumed — the
+    /// segment boundary is the break — and every segment after the first carries a fresh
+    /// <c>w:pageBreakBefore</c>, so the model says "new page" without carrying a break
+    /// element of its own. A paragraph without a page break is returned as it stands.
+    /// </summary>
+    /// <remarks>
+    /// A contentless segment is dropped unless it is the last: nothing renders before
+    /// the break, but the paragraph mark itself lands on the new page, and Word shows
+    /// it as an empty line there. Elements the model does not read from a paragraph
+    /// (proofing marks, bookmarks) stay with the original — the note and comment
+    /// extraction runs over it, not the segments.
+    /// </remarks>
+    private static List<Paragraph> SplitAtPageBreaks(Paragraph paragraph)
+    {
+        if (!paragraph.Descendants<Break>().Any(IsPageBreak))
+            return [paragraph];
+
+        var segments = new List<Paragraph>();
+        var current = NewSegment(paragraph);
+
+        foreach (OpenXmlElement child in paragraph.ChildElements)
+        {
+            switch (child)
+            {
+                case Run run:
+                {
+                    OpenXmlElement? runClone = null;
+                    foreach (OpenXmlElement runChild in run.ChildElements)
+                    {
+                        if (runChild is Break runBreak && IsPageBreak(runBreak))
+                        {
+                            if (runClone is not null)
+                            {
+                                current.AppendChild(runClone);
+                                runClone = null;
+                            }
+
+                            segments.Add(current);
+                            current = NewSegment(paragraph);
+                            continue;
+                        }
+
+                        runClone ??= NewRun(run);
+                        runClone.AppendChild(runChild.CloneNode(true));
+                    }
+
+                    if (runClone is not null)
+                        current.AppendChild(runClone);
+                    break;
+                }
+
+                case Hyperlink hyperlink:
+                    // A link moves as a whole: a break inside one is the link's own
+                    // content, not a paragraph boundary.
+                    current.AppendChild(hyperlink.CloneNode(true));
+                    break;
+            }
+        }
+
+        segments.Add(current);
+
+        // Mark first, then drop: every segment after the first starts on a new page,
+        // and the marking has to read the indices while the pre-break segment is
+        // still in place — dropping it first would leave the first post-break
+        // segment at index 0, where the marking loop never looks.
+        for (var i = 1; i < segments.Count; i++)
+        {
+            var pPr = segments[i].ParagraphProperties;
+            if (pPr is null)
+            {
+                pPr = new ParagraphProperties();
+                segments[i].InsertAt(pPr, 0);
+            }
+
+            // The segments never reach the package as written — the model reads them
+            // and the serializer rebuilds the XML — so the append position need not
+            // honour CT_PPr's order.
+            pPr.AppendChild(new PageBreakBefore());
+        }
+
+        // Drop the contentless segments before the first break — Word renders nothing
+        // there — and keep the last one whatever it holds: the paragraph mark itself
+        // lands on the new page.
+        while (segments.Count > 1 && !HasInk(segments[0]))
+            segments.RemoveAt(0);
+
+        return segments;
+    }
+
+    /// <summary>Whether the break is a page break (<c>w:br w:type="page"</c>).</summary>
+    private static bool IsPageBreak(Break breakElement) =>
+        string.Equals(breakElement.Type?.ToString(), "page", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A fresh segment carrying the paragraph's properties, ready for its runs.</summary>
+    private static Paragraph NewSegment(Paragraph paragraph)
+    {
+        var segment = new Paragraph();
+        if (paragraph.ParagraphProperties is { } pPr)
+            segment.AppendChild((ParagraphProperties)pPr.CloneNode(true));
+        return segment;
+    }
+
+    /// <summary>A fresh run carrying the original run's properties, ready for its content.</summary>
+    private static Run NewRun(Run run)
+    {
+        var clone = new Run();
+        if (run.RunProperties is { } rPr)
+            clone.AppendChild((RunProperties)rPr.CloneNode(true));
+        return clone;
+    }
+
+    /// <summary>Whether the segment carries ink — text or a tab — rather than only properties.</summary>
+    private static bool HasInk(Paragraph segment) =>
+        segment.Descendants<Text>().Any(t => !string.IsNullOrEmpty(t.Text)) ||
+        segment.Descendants<TabChar>().Any();
 
     /// <summary>
     /// Builds the model paragraph one <c>w:p</c> carries: the paragraph properties from
@@ -582,9 +1101,13 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
     /// runs disagree (a bold label followed by plain text) stays disagreeing instead of
     /// being flattened to whichever run stated last.
     /// </summary>
-    private static WordParagraph BuildParagraph(Paragraph paragraph)
+    private static WordParagraph BuildParagraph(Paragraph paragraph, MainDocumentPart? mainPart, StyleInheritance inheritance)
     {
         var pPr = paragraph.ParagraphProperties;
+
+        // The layers under the paragraph's own w:pPr seed the spacing: docDefaults, then
+        // the style chain. The direct w:pPr block below overrides where it speaks.
+        var inherited = inheritance.StatedFor(paragraph);
 
         var textBuilder = new System.Text.StringBuilder();
         var hasBold   = false;
@@ -613,10 +1136,10 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         string? fontName = null;
         int? headingLevel = null;
         WordAlignment? alignment = null;
-        double? spacingBefore = null;
-        double? spacingAfter = null;
-        double? lineSpacing = null;
-        WordLineSpacingRule? lineSpacingRule = null;
+        double? spacingBefore = inherited.SpacingBefore;
+        double? spacingAfter = inherited.SpacingAfter;
+        double? lineSpacing = inherited.LineSpacing;
+        WordLineSpacingRule? lineSpacingRule = inherited.LineSpacingRule;
         double? leftIndent = null;
         double? rightIndent = null;
         double? firstLineIndent = null;
@@ -626,8 +1149,12 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         var keepLines = false;
         var pageBreakBefore = false;
         var widowControl = false;
+        var borders = new Dictionary<WordBorderSide, SideBorder>();
 
-        foreach (Run run in paragraph.Elements<Run>())
+        // Every run the paragraph carries in document order — the runs inside its
+        // links included — because a link's run states its own formatting like any
+        // other, and hoisting one run's statement to the paragraph must weigh it too.
+        foreach (var (run, _) in OrderedRuns(paragraph, mainPart))
         {
             if (run.RunProperties is RunProperties rPr)
             {
@@ -695,13 +1222,20 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
             }
 
             // Read the run's children in document order: a w:tab is a literal
-            // tab in the text, so a re-save reproduces the same paragraph.
+            // tab in the text, so a re-save reproduces the same paragraph. A w:br
+            // is the paragraph's line break — '\n' — and a re-save writes it back
+            // as a w:br. A page break never reaches here in the body path (the
+            // paragraph was split at it), but one inside a table cell keeps its
+            // text as a line break: the closest the model can say to "the page
+            // ends here" when the cell's rows must stay whole.
             foreach (OpenXmlElement child in run.Elements())
             {
                 if (child is Text textElement && !string.IsNullOrEmpty(textElement.Text))
                     textBuilder.Append(textElement.Text);
                 else if (child is TabChar)
                     textBuilder.Append('\t');
+                else if (child is Break)
+                    textBuilder.Append('\n');
             }
         }
 
@@ -788,6 +1322,13 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
             if (pPr.KeepLines is not null) keepLines = true;
             if (pPr.PageBreakBefore is not null) pageBreakBefore = true;
             if (pPr.WidowControl is not null) widowControl = true;
+
+            // The lines the paragraph draws around itself. A document separates its
+            // sections with a bottom border on an otherwise empty paragraph rather than
+            // with a rule element, so the side has to be read or the divider is gone on
+            // the re-save.
+            if (pPr.ParagraphBorders is { } paragraphBorders)
+                ReadParagraphBorders(paragraphBorders, borders);
         }
 
         var wordParagraph = new WordParagraph(text);
@@ -797,7 +1338,7 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         // statement to the paragraph would bleed it over the runs that said otherwise.
         // A single-run paragraph has no such conflict, so its run's statement also
         // answers at the paragraph — the flat reading consumers of the model expect.
-        var runs = BuildRuns(paragraph);
+        var runs = BuildRuns(paragraph, mainPart);
         bool hoist = runs.Count <= 1;
 
         if (hoist)
@@ -845,6 +1386,8 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         wordParagraph.KeepLines = keepLines;
         wordParagraph.PageBreakBefore = pageBreakBefore;
         wordParagraph.WidowControl = widowControl;
+        foreach (var (side, border) in borders)
+            wordParagraph.BorderSides[side] = border;
 
         if (runs.Count > 0)
             wordParagraph.SetRuns(runs);
@@ -854,14 +1397,16 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
 
     /// <summary>
     /// One <see cref="WordRun"/> per <c>w:r</c> that carries text, each with the
-    /// formatting its own <c>w:rPr</c> states. A run with no text carries no ink, so
-    /// it is dropped rather than laid out as an empty span.
+    /// formatting its own <c>w:rPr</c> states — and, for a run inside a
+    /// <c>w:hyperlink</c>, the link's URL as <see cref="WordRun.HyperlinkUrl"/>.
+    /// A run with no text carries no ink, so it is dropped rather than laid out as
+    /// an empty span.
     /// </summary>
-    private static List<WordRun> BuildRuns(Paragraph paragraph)
+    private static List<WordRun> BuildRuns(Paragraph paragraph, MainDocumentPart? mainPart)
     {
         var runs = new List<WordRun>();
 
-        foreach (Run run in paragraph.Elements<Run>())
+        foreach (var (run, url) in OrderedRuns(paragraph, mainPart))
         {
             var text = new System.Text.StringBuilder();
             foreach (OpenXmlElement child in run.Elements())
@@ -870,12 +1415,18 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
                     text.Append(textElement.Text);
                 else if (child is TabChar)
                     text.Append('\t');
+                else if (child is Break)
+                    text.Append('\n');
             }
 
             if (text.Length == 0)
                 continue;
 
-            runs.Add(BuildRun(run, text.ToString()));
+            var wordRun = BuildRun(run, text.ToString());
+            if (url is not null)
+                wordRun.HyperlinkUrl = url;
+
+            runs.Add(wordRun);
         }
 
         return runs;
@@ -926,11 +1477,9 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
 
         // A run colour: "auto" and an unparseable triplet mean "the document's text
         // colour", which the renderer already answers with black — stated as null.
-        var colorHex = rPr.Color?.Val?.ToString()?.TrimStart('#');
-        if (colorHex is { Length: 6 } &&
-            long.TryParse(colorHex, System.Globalization.NumberStyles.HexNumber,
-                System.Globalization.CultureInfo.InvariantCulture, out _))
-            wordRun.Color = WordColor.FromHex(colorHex);
+        var runColor = rPr.Color?.Val?.ToString();
+        if (IsHexColor(runColor))
+            wordRun.Color = WordColor.FromHex(runColor!);
 
         if (rPr.Highlight?.Val?.ToString() is string highlightName)
             wordRun.Highlight = ParseHighlight(highlightName);
@@ -1015,19 +1564,27 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
     /// best-effort per element, so an unparseable colour must not take the content with it.
     /// </remarks>
     private static WordColor ReadBorderColour(string? value)
+        => IsHexColor(value) ? WordColor.FromHex(value!.TrimStart('#')) : WordColor.Black;
+
+    /// <summary>
+    /// True when the value is a six-digit hexadecimal colour. OOXML spells "no colour"
+    /// as <c>auto</c> on both <c>w:color</c> and <c>w:fill</c>, and an <c>auto</c> or a
+    /// truncated value must not be read as one.
+    /// </summary>
+    /// <param name="value">The attribute value as written, or null.</param>
+    /// <returns>True when the value names a parseable RGB triplet.</returns>
+    private static bool IsHexColor(string? value)
     {
         var hex = value?.TrimStart('#');
         return hex is { Length: 6 } &&
                long.TryParse(hex, System.Globalization.NumberStyles.HexNumber,
-                   System.Globalization.CultureInfo.InvariantCulture, out _)
-            ? WordColor.FromHex(hex!)
-            : WordColor.Black;
+                   System.Globalization.CultureInfo.InvariantCulture, out _);
     }
 
     /// <summary>
     /// Extracts a table from OOXML, producing WordTable with rows, cells, and metadata.
     /// </summary>
-    private static void ExtractTable(WordDocument target, Table table)
+    private static void ExtractTable(WordDocument target, Table table, MainDocumentPart mainPart, StyleInheritance inheritance)
     {
         var wordTable = new WordTable();
 
@@ -1154,7 +1711,12 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
                 var shadingEl = cell.Descendants<Shading>().FirstOrDefault();
                 if (shadingEl != null)
                 {
-                    shading = shadingEl.Fill?.ToString();
+                    // w:fill is ST_HexColorAuto: "auto" is a legal value stating no fill,
+                    // and it does not parse as hex. Reading it as one throws, and the
+                    // throw costs the whole table — the same trap w:color="auto" set on
+                    // borders, closed in ReadBorderColour.
+                    var fill = shadingEl.Fill?.ToString();
+                    shading = IsHexColor(fill) ? fill : null;
                     if (!string.IsNullOrEmpty(shadingEl.Val?.ToString()))
                         borderColor = shadingEl.Val.ToString();
                 }
@@ -1162,13 +1724,21 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
                 // The cell's paragraphs, kept as paragraphs: a cell carrying three
                 // lines is three lines, not one run of concatenated text — the
                 // structure and the per-run formatting both survive the load.
-                var paragraphs = cell.Elements<Paragraph>().Select(BuildParagraph).ToList();
+                var paragraphs = cell.Elements<Paragraph>()
+                    .Select(cellPara => BuildParagraph(cellPara, mainPart, inheritance))
+                    .ToList();
 
                 foreach (Paragraph cellPara in cell.Elements<Paragraph>())
-                    foreach (Run run in cellPara.Elements<Run>())
-                        foreach (Text textEl in run.Elements<Text>())
-                            if (!string.IsNullOrEmpty(textEl.Text))
-                                textBuilder.Append(textEl.Text);
+                    foreach (var (run, _) in OrderedRuns(cellPara, mainPart))
+                        foreach (OpenXmlElement child in run.Elements())
+                        {
+                            if (child is Text textElement && !string.IsNullOrEmpty(textElement.Text))
+                                textBuilder.Append(textElement.Text);
+                            else if (child is TabChar)
+                                textBuilder.Append('\t');
+                            else if (child is Break)
+                                textBuilder.Append('\n');
+                        }
 
                 var borders = ReadCellBorders(cell);
 
@@ -1267,6 +1837,45 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
     /// <summary>The empty border map a padded cell carries — a padded cell names no side.</summary>
     private static readonly IReadOnlyDictionary<WordBorderSide, SideBorder> NoBorders =
         new Dictionary<WordBorderSide, SideBorder>();
+
+    /// <summary>
+    /// Reads the paragraph's own <c>w:pBdr</c>: the sides it names, each as the style and
+    /// the colour it states. Read the way a cell's <c>w:tcBorders</c> is — a side stated
+    /// <c>nil</c> or <c>none</c> is an explicit clear, and a side the paragraph does not
+    /// name is left out rather than invented.
+    /// </summary>
+    /// <param name="borders">The paragraph's border element.</param>
+    /// <param name="into">The map the stated sides are read into.</param>
+    private static void ReadParagraphBorders(
+        ParagraphBorders borders, IDictionary<WordBorderSide, SideBorder> into)
+    {
+        (WordBorderSide, BorderType?)[] sides =
+        [
+            (WordBorderSide.Top, borders.TopBorder),
+            (WordBorderSide.Left, borders.LeftBorder),
+            (WordBorderSide.Bottom, borders.BottomBorder),
+            (WordBorderSide.Right, borders.RightBorder),
+        ];
+
+        foreach (var (side, border) in sides)
+        {
+            if (border is null)
+                continue;
+
+            var val = border.Val?.ToString();
+            if (val is "nil" or "none")
+            {
+                into[side] = new SideBorder(WordBorder.None, null);
+                continue;
+            }
+
+            var style = ParseBorderStyle(val);
+            if (style is null)
+                continue;
+
+            into[side] = new SideBorder(style.Value, ReadBorderColour(border.Color?.ToString()));
+        }
+    }
 
     /// <summary>
     /// Reads the cell's own <c>w:tcBorders</c>: the four edges, each as the style and
