@@ -45,10 +45,10 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         // relationship id resolved through GetIdOfPart(part).
         var headerPart = model.HeaderContent is null
             ? null
-            : BuildHeaderPart(mainDocument, model.HeaderContent);
+            : BuildHeaderPart(mainDocument, model.HeaderContent, "rIdHeader");
         var footerPart = model.FooterContent is null
             ? null
-            : BuildFooterPart(mainDocument, model.FooterContent);
+            : BuildFooterPart(mainDocument, model.FooterContent, "rIdFooter");
         var headerId = headerPart is null ? null : mainDocument.GetIdOfPart(headerPart);
         var footerId = footerPart is null ? null : mainDocument.GetIdOfPart(footerPart);
 
@@ -268,6 +268,10 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         // always names its links the same way (E.0 — deterministic serialisation).
         private int _hyperlinkIdCounter;
 
+        // Monotonic counter for the per-section chrome parts, so every section that
+        // states its own header or footer gets a deterministic, unique id (E.0).
+        private int _sectionChromeCounter;
+
         // Notes (footnotes/endnotes) need their own package parts and id space, so
         // that lifecycle is delegated rather than inlined here.
         private readonly NotesPartWriter _notes = new();
@@ -312,7 +316,27 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             => _body.AppendChild(ToRule(rule));
 
         public void Visit(WordSection section, IRenderTarget? _)
-            => _body.AppendChild(ToSectionBreakParagraph(_headerId, _footerId, _model));
+        {
+            // A section that states its own chrome gets parts of its own; a section that
+            // states none shares the document's — the same id on every break, so the
+            // header/footer repeats the way Word's does.
+            var headerId = _headerId;
+            var footerId = _footerId;
+
+            if (section.HeaderContent is { } header)
+            {
+                var part = BuildHeaderPart(_main, header, $"rIdHeaderSection{++_sectionChromeCounter}");
+                headerId = _main.GetIdOfPart(part);
+            }
+
+            if (section.FooterContent is { } footer)
+            {
+                var part = BuildFooterPart(_main, footer, $"rIdFooterSection{++_sectionChromeCounter}");
+                footerId = _main.GetIdOfPart(part);
+            }
+
+            _body.AppendChild(ToSectionBreakParagraph(headerId, footerId, _model, section));
+        }
 
         public void Visit(WordImage image, IRenderTarget? _)
         {
@@ -475,21 +499,21 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
     #region Core serialization (paragraph, table, section)
 
-    private static HeaderPart BuildHeaderPart(MainDocumentPart main, WordPageContent content)
+    private static HeaderPart BuildHeaderPart(MainDocumentPart main, WordPageContent content, string relationshipId)
     {
         var part = main.AddNewPart<HeaderPart>();
         // A deterministic relationship id (E.0), so the same document always
         // names this part the same way.
-        main.ChangeIdOfPart(part, "rIdHeader");
+        main.ChangeIdOfPart(part, relationshipId);
         var header = part.Header ??= new Header();
         header.AppendChild(ToPageContentParagraph(content));
         return part;
     }
 
-    private static FooterPart BuildFooterPart(MainDocumentPart main, WordPageContent content)
+    private static FooterPart BuildFooterPart(MainDocumentPart main, WordPageContent content, string relationshipId)
     {
         var part = main.AddNewPart<FooterPart>();
-        main.ChangeIdOfPart(part, "rIdFooter");
+        main.ChangeIdOfPart(part, relationshipId);
         var footer = part.Footer ??= new Footer();
         footer.AppendChild(ToPageContentParagraph(content));
         return part;
@@ -554,21 +578,25 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
     }
 
     // A section break: an empty paragraph whose pPr carries a w:sectPr with
-    // SectionType = nextPage plus the shared header/footer references.
+    // SectionType = nextPage plus the header/footer references — the section's own
+    // chrome when it states any, the document's when it does not.
     private static Paragraph ToSectionBreakParagraph(
-        string? headerId, string? footerId, DocumentModel model)
+        string? headerId, string? footerId, DocumentModel model, WordSection? section = null)
     {
         var properties = new ParagraphProperties();
-        properties.AppendChild(ToSectionProperties(nextPage: true, headerId, footerId, model));
+        properties.AppendChild(ToSectionProperties(nextPage: true, headerId, footerId, model, section));
         var paragraph = new Paragraph();
         paragraph.AppendChild(properties);
         return paragraph;
     }
 
-    // Builds a w:sectPr referencing the shared header/footer parts (same id on every section,
-    // so the header/footer repeats) and, when nextPage, marks a new-section-on-new-page break.
+    // Builds a w:sectPr referencing the header/footer parts the caller resolved and,
+    // when nextPage, marks a new-section-on-new-page break. The geometry is the section's
+    // when it states any, side by side, else the document's — a document that mixes
+    // portrait and landscape sections writes each break its own w:pgSz/w:pgMar.
     private static SectionProperties ToSectionProperties(
-        bool nextPage, string? headerId, string? footerId, DocumentModel model)
+        bool nextPage, string? headerId, string? footerId, DocumentModel model,
+        WordSection? section = null)
     {
         var sectionProperties = new SectionProperties();
 
@@ -597,33 +625,40 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             sectionProperties.AppendChild(new SectionType { Val = SectionMarkValues.NextPage });
         }
 
-        // Page size — the model's stated geometry wins when it has one (v7 Phase G:
-        // a loaded document round-trips its w:pgSz/w:pgMar); otherwise the default:
-        // 8.5x11in, oriented by the model. w:pgSz follows the references and
-        // the section type in CT_SectPr, so it is appended last — with w:pgMar after it.
-        var landscape = model.PageOrientation == WordPageOrientation.Landscape;
+        // Page size — the section's stated geometry wins when it has one, side by
+        // side, else the model's (v7 Phase G: a loaded document round-trips its
+        // w:pgSz/w:pgMar); otherwise the default: 8.5x11in, oriented by the model.
+        // A section that states both sizes is oriented by them — w > h is landscape,
+        // the way Word reads it. w:pgSz follows the references and the section type
+        // in CT_SectPr, so it is appended last — with w:pgMar after it.
+        var width = section?.PageWidthPt ?? model.PageWidthPt;
+        var height = section?.PageHeightPt ?? model.PageHeightPt;
+        var landscape = section is { PageWidthPt: double statedWidth, PageHeightPt: double statedHeight }
+            ? statedWidth > statedHeight
+            : model.PageOrientation == WordPageOrientation.Landscape;
         sectionProperties.AppendChild(new PageSize
         {
-            Width = (uint)((model.PageWidthPt ?? (landscape ? 792 : 612)) * 20),
-            Height = (uint)((model.PageHeightPt ?? (landscape ? 612 : 792)) * 20),
+            Width = (uint)((width ?? (landscape ? 792 : 612)) * 20),
+            Height = (uint)((height ?? (landscape ? 612 : 792)) * 20),
             Orient = landscape ? PageOrientationValues.Landscape : null,
         });
 
-        // Page margins — the model's stated sides win; an unstated side falls back to
-        // the defaults Word's own template carries (1" top/bottom, 1.25" left/right,
-        // 0.5" header/footer, twips), so a viewer never has to guess. "Unset" is not
-        // "zero" (the D2 lesson) — hence the fallbacks, not zeros. CT_SectPr order
-        // after w:pgSz: w:pgMar, then w:cols, then — much later — w:docGrid.
+        // Page margins — the section's stated sides win, side by side, else the
+        // model's; an unstated side falls back to the defaults Word's own template
+        // carries (1" top/bottom, 1.25" left/right, 0.5" header/footer, twips), so a
+        // viewer never has to guess. "Unset" is not "zero" (the D2 lesson) — hence
+        // the fallbacks, not zeros. CT_SectPr order after w:pgSz: w:pgMar, then
+        // w:cols, then — much later — w:docGrid.
         sectionProperties.AppendChild(new PageMargin
         {
             // The SDK types these sides inconsistently — Top/Bottom are Int32Value,
             // Left/Right UInt32Value — so each side casts to its own.
-            Top = (int)((model.MarginTopPt ?? 72) * 20),
-            Bottom = (int)((model.MarginBottomPt ?? 72) * 20),
-            Left = (uint)((model.MarginLeftPt ?? 90) * 20),
-            Right = (uint)((model.MarginRightPt ?? 90) * 20),
-            Header = 720,
-            Footer = 720,
+            Top = (int)((section?.MarginTopPt ?? model.MarginTopPt ?? 72) * 20),
+            Bottom = (int)((section?.MarginBottomPt ?? model.MarginBottomPt ?? 72) * 20),
+            Left = (uint)((section?.MarginLeftPt ?? model.MarginLeftPt ?? 90) * 20),
+            Right = (uint)((section?.MarginRightPt ?? model.MarginRightPt ?? 90) * 20),
+            Header = (uint)((section?.HeaderDistancePt ?? model.HeaderDistancePt ?? 36) * 20),
+            Footer = (uint)((section?.FooterDistancePt ?? model.FooterDistancePt ?? 36) * 20),
             Gutter = 0,
         });
         // w:space is exposed as StringValue by the SDK 3.x schema binding.

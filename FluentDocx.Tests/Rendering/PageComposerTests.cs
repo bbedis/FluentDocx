@@ -340,5 +340,54 @@ public sealed class PageComposerTests
         Assert.Equal(3, pages[1].Placements[1].FirstLine); // the row that moved
     }
 
+    // --- Sections ---
+
+    [Fact]
+    public void A_break_carries_the_next_sections_geometry_and_chrome()
+    {
+        // A document that mixes portrait and landscape: the break states the next
+        // section's box and chrome, and the pages after it are begun at them — the
+        // pages before it keep the geometry and chrome the flow began on.
+        var landscape = new PageGeometry(300, 100, 0, 0, 0, 0);
+        var header = new PageChrome(ChromeAlignment.Center, [new ChromeItem("Top", ChromeField.None)]);
+        var footer = new PageChrome(ChromeAlignment.Right, [new ChromeItem("Bottom", ChromeField.None)]);
+
+        var pages = Composer().Compose(
+        [
+            Para(2),
+            new PageBreakBlock { Geometry = landscape, Header = header, Footer = footer },
+            Para(2),
+        ]);
+
+        Assert.Equal(2, pages.Count);
+        Assert.Equal(100, pages[0].Geometry.WidthPt);
+        Assert.Equal(300, pages[0].Geometry.HeightPt);
+        Assert.Null(pages[0].Header);
+        Assert.Null(pages[0].Footer);
+        Assert.Equal(300, pages[1].Geometry.WidthPt);
+        Assert.Equal(100, pages[1].Geometry.HeightPt);
+        Assert.Same(header, pages[1].Header);
+        Assert.Same(footer, pages[1].Footer);
+    }
+
+    [Fact]
+    public void A_break_that_states_nothing_keeps_the_flow_s_section()
+    {
+        // A bare page break states no section of its own: the pages after it are
+        // begun at the same geometry and under the same chrome — the way a section
+        // that states no w:pgSz keeps the document's.
+        var pages = Composer().Compose(
+        [
+            Para(1),
+            new PageBreakBlock(),
+            Para(1),
+        ]);
+
+        Assert.Equal(2, pages.Count);
+        Assert.Equal(100, pages[1].Geometry.WidthPt);
+        Assert.Equal(300, pages[1].Geometry.HeightPt);
+        Assert.Null(pages[1].Header);
+    }
+
     private static LaidRow Row(double height) => new() { Height = height };
 }

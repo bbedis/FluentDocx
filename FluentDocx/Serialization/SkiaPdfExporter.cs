@@ -43,11 +43,11 @@ public sealed class SkiaPdfExporter : IPdfExporter
 
         var model = doc.Model;
 
-        var geometry = PageGeometry.Resolve(
-            model.PageWidthPt, model.PageHeightPt,
-            model.PageOrientation == WordPageOrientation.Landscape,
-            model.MarginTopPt, model.MarginBottomPt,
-            model.MarginLeftPt, model.MarginRightPt);
+        // The elements split at every section break: each range carries the geometry and
+        // the chrome of the section the break ending it states, the last range the
+        // document-global statement. A section that states none of a side falls back to
+        // the document-global one, side by side.
+        var ranges = SectionRanges(model);
 
         // The resolver owns the cached typefaces and is disposed once the pages are
         // written; the PDF document is disposed before it, so nothing draws afterwards.
@@ -56,22 +56,45 @@ public sealed class SkiaPdfExporter : IPdfExporter
 
         // The size a run resolves to when nothing states one is the document's own, which
         // a loaded package states under w:docDefaults — not the engine's convention.
-        var blocks = new BlockLayout(
-            measurer, geometry, model.Styles,
-            model.Defaults?.FontSizePt ?? RunResolver.DefaultFontSizePt).Layout(model.Elements);
-        var pages = new PageComposer(geometry).Compose(blocks);
+        // One layout instance flows every range: the counters carry over a section
+        // break, the way Word carries them, while each range wraps into its own box.
+        var blocks = new List<LayoutBlock>();
+        var layout = new BlockLayout(
+            measurer, ranges[0].Geometry, model.Styles,
+            model.Defaults?.FontSizePt ?? RunResolver.DefaultFontSizePt);
 
-        var context = new PageRenderingContext(
-            geometry, model.Watermark,
-            ToChrome(model.HeaderContent), ToChrome(model.FooterContent),
-            pages.Count);
+        for (int range = 0; range < ranges.Count; range++)
+        {
+            if (range > 0)
+            {
+                // The break that ended the previous section opens this one: the pages
+                // after it are begun at its geometry and drawn under its chrome.
+                blocks.Add(new PageBreakBlock
+                {
+                    Geometry = ranges[range].Geometry,
+                    Header = ranges[range].Header,
+                    Footer = ranges[range].Footer,
+                });
+            }
+
+            blocks.AddRange(layout.LayoutRange(ranges[range].Elements, ranges[range].Geometry));
+        }
+
+        var pages = new PageComposer(
+            ranges[0].Geometry, ranges[0].Header, ranges[0].Footer).Compose(blocks);
 
         using var pdf = SKDocument.CreatePdf(target, ToMetadata(model));
-        var renderer = new SkiaCanvasRenderer(measurer, resolver, context);
 
         foreach (var page in pages)
         {
-            var canvas = pdf.BeginPage((float)geometry.WidthPt, (float)geometry.HeightPt);
+            // Every canvas is begun at its own page's geometry — Skia places no limit
+            // here, the pages are begun per page anyway, and a document that mixes
+            // portrait and landscape sections gets each page its own.
+            var context = new PageRenderingContext(
+                page.Geometry, model.Watermark, page.Header, page.Footer, pages.Count);
+            var renderer = new SkiaCanvasRenderer(measurer, resolver, context);
+
+            var canvas = pdf.BeginPage((float)page.Geometry.WidthPt, (float)page.Geometry.HeightPt);
             // White paper: a Word page is white, and a transparent PDF renders
             // inconsistently across viewers — the clear makes the two agree.
             canvas.Clear(SKColors.White);
@@ -79,6 +102,64 @@ public sealed class SkiaPdfExporter : IPdfExporter
             pdf.EndPage();
         }
     }
+
+    /// <summary>
+    /// The document's elements as section ranges: split at every section break, each
+    /// range resolved to the geometry and the chrome of the section the break ending it
+    /// states — the last range the document-global statement.
+    /// </summary>
+    private static List<SectionRange> SectionRanges(DocumentModel model)
+    {
+        var ranges = new List<SectionRange>();
+        var elements = new List<WordElement>();
+
+        foreach (var element in model.Elements)
+        {
+            if (element is WordSection section)
+            {
+                ranges.Add(ResolveRange(model, section, elements));
+                elements = [];
+            }
+            else
+            {
+                elements.Add(element);
+            }
+        }
+
+        ranges.Add(ResolveRange(model, null, elements));
+        return ranges;
+    }
+
+    /// <summary>Resolves one section range: its geometry, its chrome, its elements.</summary>
+    private static SectionRange ResolveRange(
+        DocumentModel model, WordSection? section, List<WordElement> elements)
+    {
+        var geometry = PageGeometry.Resolve(
+            section?.PageWidthPt ?? model.PageWidthPt,
+            section?.PageHeightPt ?? model.PageHeightPt,
+            model.PageOrientation == WordPageOrientation.Landscape,
+            section?.MarginTopPt ?? model.MarginTopPt,
+            section?.MarginBottomPt ?? model.MarginBottomPt,
+            section?.MarginLeftPt ?? model.MarginLeftPt,
+            section?.MarginRightPt ?? model.MarginRightPt,
+            section?.HeaderDistancePt ?? model.HeaderDistancePt,
+            section?.FooterDistancePt ?? model.FooterDistancePt);
+
+        return new SectionRange(
+            geometry,
+            ToChrome(section?.HeaderContent ?? model.HeaderContent),
+            ToChrome(section?.FooterContent ?? model.FooterContent),
+            elements);
+    }
+
+    /// <summary>One section's flow: the box and chrome it states, and its elements.</summary>
+    /// <param name="Geometry">The geometry the section's pages are begun at.</param>
+    /// <param name="Header">The section's header, or null for none.</param>
+    /// <param name="Footer">The section's footer, or null for none.</param>
+    /// <param name="Elements">The section's elements, in order.</param>
+    private sealed record SectionRange(
+        PageGeometry Geometry, PageChrome? Header, PageChrome? Footer,
+        IReadOnlyList<WordElement> Elements);
 
     /// <summary>
     /// Maps the model's header or footer onto what the renderer draws; a document with

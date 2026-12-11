@@ -647,3 +647,45 @@ Bounded honestly, recorded here:
 CV-shaped two-column table, the scale-down reaching the autofit, the empty column at its
 margins); stated-width and stated-scale-down pins untouched and green. Suite green: 1088 + 57;
 line coverage 97.5% (gate ≥ 95%).
+
+## 17. Task 11 built (2026-12-11): section chrome and per-section geometry
+
+Word carries geometry and chrome **per section**; the model carried one document-global
+statement and every page flowed through it. Now:
+
+- `WordSection` carries the geometry and the chrome of the section it **ends** — page size,
+  margins, the header/footer distances, and the section's own header and footer content —
+  cloned through `ApplyTo` like any element.
+- The **loader** reads every `w:sectPr`: a section-start one becomes a `WordSection` in the
+  stream after the paragraph that carries it, its references resolved to their parts and
+  their text and PAGE/NUMPAGES fields read into the model's page content (the field's state
+  runs across the paragraph's runs — begin, instruction, separate, cached value and end each
+  stand in a run of their own, the way Word writes them). The body-level one keeps feeding
+  the document-global statement, now with the chrome distances (`w:pgMar/@w:header`,
+  `@w:footer`) it never read before.
+- The **composer** resolves the geometry and chrome per page: a `PageBreakBlock` carries the
+  section it opens, `LaidPage` stamps the box and chrome its page was composed in, and a
+  section that states none keeps what the flow has — Word's inheritance, side by side.
+- The **exporter** splits the elements at every break, lays each range out at its own
+  geometry (one `BlockLayout` instance, counters carrying over the break the way Word
+  carries them), and begins every canvas at its own page's geometry — Skia places no limit
+  here, the pages are begun per page anyway.
+- The **renderer** draws chrome at its fixed distance from the page edge — Word's
+  header-from-edge, the header's text top at the header distance, the footer's text bottom
+  at the footer distance — not centred in the margin band.
+- The **serializer** writes each break's own `w:pgSz`/`w:pgMar` when its section states any,
+  a section that states its own chrome gets parts of its own (deterministic ids, E.0), and a
+  section that states none shares the document's — the same id on every break, so the
+  chrome repeats the way Word's does. A section that states both sizes is oriented by them
+  (w > h is landscape); one that states neither keeps the document's orientation.
+
+**Bounded honestly, recorded here:** a header's paragraphs flatten into the model's single
+alignment and item list (Word states one alignment for a whole header in practice); a
+section's chrome falls back to the document-global one, not Word's previous-section
+inheritance across loads; runs nested inside a header hyperlink are not read.
+
+**Validation:** nine tests new — the composer's break-carries-geometry-and-chrome and bare-
+break-keeps-the-section, the geometry's default and stated chrome distances, the renderer's
+chrome-at-fixed-distance ink bands, the exporter's mixed-orientation page sizes and per-
+section chrome, and the loader's full section-setup round trip plus the document-global
+distances. Suite green: 1097 + 57; line coverage 97.5% (gate ≥ 95%).

@@ -67,4 +67,22 @@ public sealed class PageGeometryTests
         Assert.Equal(595.28 - 144, geometry.ContentWidth, precision: 6);
         Assert.Equal(841.89 - 144, geometry.ContentHeight, precision: 6);
     }
+
+    [Fact]
+    public void The_chrome_distances_default_to_word_s_half_inch()
+    {
+        var geometry = PageGeometry.Resolve(null, null, false, null, null, null, null);
+
+        Assert.Equal(36, geometry.HeaderDistancePt);
+        Assert.Equal(36, geometry.FooterDistancePt);
+    }
+
+    [Fact]
+    public void Stated_chrome_distances_are_honoured_side_by_side()
+    {
+        var geometry = PageGeometry.Resolve(null, null, false, null, null, null, null, 50, 60);
+
+        Assert.Equal(50, geometry.HeaderDistancePt);
+        Assert.Equal(60, geometry.FooterDistancePt);
+    }
 }

@@ -93,6 +93,21 @@ internal sealed class TableBlock : LayoutBlock
 /// <summary>A hard page break — a <see cref="WordSection"/>.</summary>
 internal sealed class PageBreakBlock : LayoutBlock
 {
+    /// <summary>
+    /// The geometry of the section the break opens, or null when it states none — the
+    /// flow keeps the geometry it has, the way a section that states no <c>w:pgSz</c>
+    /// keeps the document's.
+    /// </summary>
+    public PageGeometry? Geometry { get; init; }
+
+    /// <summary>
+    /// The header of the section the break opens, or null when it states none — the
+    /// flow keeps the header it has, the way Word's sections inherit the one above.
+    /// </summary>
+    public PageChrome? Header { get; init; }
+
+    /// <summary>The footer of the section the break opens, or null when it states none.</summary>
+    public PageChrome? Footer { get; init; }
 }
 
 /// <summary>
@@ -117,7 +132,7 @@ internal sealed class BlockLayout : IElementVisitor
 
     private readonly TextLineLayout _lineLayout;
     private readonly TableLayout _tableLayout;
-    private readonly PageGeometry _geometry;
+    private PageGeometry _geometry;
     private readonly IReadOnlyDictionary<string, WordStyle> _styles;
     private readonly List<LayoutBlock> _blocks = new();
     private int _footnoteCounter;
@@ -176,6 +191,26 @@ internal sealed class BlockLayout : IElementVisitor
         _footnoteCounter = 0;
         _endnoteCounter = 0;
         _numberCounter = 0;
+
+        return LayoutRange(elements, _geometry);
+    }
+
+    /// <summary>
+    /// Lays one section's elements out into the blocks they become, at the geometry that
+    /// section states: the counters keep running across the calls — a numbered list and
+    /// the note numbers carry over a section break, the way Word carries them — while the
+    /// box the text wraps into and the tables size against is this section's.
+    /// </summary>
+    /// <param name="elements">The section's elements, in order.</param>
+    /// <param name="geometry">The geometry the section states.</param>
+    /// <returns>The blocks, appended to the ones already laid.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="elements"/> is null.</exception>
+    internal IReadOnlyList<LayoutBlock> LayoutRange(IReadOnlyList<WordElement> elements, PageGeometry geometry)
+    {
+        ArgumentNullException.ThrowIfNull(elements);
+        ArgumentNullException.ThrowIfNull(geometry);
+
+        _geometry = geometry;
 
         foreach (var element in elements)
         {
