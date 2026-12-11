@@ -30,6 +30,11 @@
          the same layout draws to an SKSurface for image previews). MIT, in the allowed-deps
          table at the verified version. -->
     <PackageReference Include="SkiaSharp" Version="4.159.0" />
+    <!-- v7 Phase G task 10: shaping-aware measurement and draw. SKShaper runs HarfBuzz over
+         the text so kerning and ligatures enter the advance — the same shaping engine
+         Aspose.Words bundles behind its layout seam. MIT, official SkiaSharp companion at
+         the matching version; pulls HarfBuzzSharp (MIT) as the shaping engine. -->
+    <PackageReference Include="SkiaSharp.HarfBuzz" Version="4.159.0" />
   </ItemGroup>
 
   <ItemGroup>

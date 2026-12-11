@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using SkiaSharp;
+using SkiaSharp.HarfBuzz;
 
 namespace FluentDocx.Rendering;
 
@@ -27,6 +28,7 @@ namespace FluentDocx.Rendering;
 internal sealed class SkiaFontResolver : IDisposable
 {
     private readonly ConcurrentDictionary<FontKey, SKTypeface> _cache = new();
+    private readonly ConcurrentDictionary<SKTypeface, SKShaper> _shapers = new();
     private readonly ConcurrentDictionary<string, byte> _substitutions = new();
     private bool _disposed;
 
@@ -59,6 +61,23 @@ internal sealed class SkiaFontResolver : IDisposable
 
         var key = new FontKey(familyName, bold, italic);
         return _cache.GetOrAdd(key, Create);
+    }
+
+    /// <summary>
+    /// The shaping engine for a resolved typeface: HarfBuzz behind <see cref="SKShaper"/>,
+    /// cached per typeface because a shaper is expensive to build and the resolver hands
+    /// out one instance per face. The measurer shapes advances through it and the renderer
+    /// draws shaped text through it, so the geometry and the ink come from one shaper.
+    /// </summary>
+    /// <param name="typeface">The face to shape for — one this resolver handed out.</param>
+    /// <returns>The face's shaper — never null.</returns>
+    /// <exception cref="ObjectDisposedException">The resolver has been disposed.</exception>
+    public SKShaper Shaper(SKTypeface typeface)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(typeface);
+
+        return _shapers.GetOrAdd(typeface, static face => new SKShaper(face));
     }
 
     /// <summary>
@@ -138,6 +157,11 @@ internal sealed class SkiaFontResolver : IDisposable
             return;
 
         _disposed = true;
+        foreach (var shaper in _shapers.Values)
+            shaper.Dispose();
+
+        _shapers.Clear();
+
         foreach (var typeface in _cache.Values)
             typeface.Dispose();
 

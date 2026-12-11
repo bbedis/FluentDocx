@@ -10,10 +10,17 @@ namespace FluentDocx.Rendering;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Tracking is added per character — SkiaSharp 4.x exposes no letter-spacing knob on
-/// either <see cref="SKFont"/> or <see cref="SKPaint"/>, so the advance is the measured
-/// text plus the tracking times the character count. The layout engine measures
-/// through this same seam, so wrapping stays correct under tracking.
+/// The advance is the <b>shaped</b> width: the text goes through HarfBuzz
+/// (<c>SkiaSharp.HarfBuzz</c>'s <see cref="SKShaper"/>), so kerning and ligatures enter
+/// it — <c>SKFont.MeasureText</c> does not shape, and the face's own kern table is not
+/// consulted by the draw path either. The renderer draws through the same shaper, so a
+/// fragment's laid-out advance and its ink are the same numbers.
+/// </para>
+/// <para>
+/// Tracking is added per character on top — SkiaSharp 4.x exposes no letter-spacing knob
+/// on either <see cref="SKFont"/> or <see cref="SKPaint"/>, so the advance is the shaped
+/// text plus the tracking times the character count. The layout engine measures through
+/// this same seam, so wrapping stays correct under tracking.
 /// </para>
 /// <para>
 /// Skia reports the ascent as a negative distance (its y axis grows downward); the
@@ -42,7 +49,12 @@ internal sealed class SkiaTextMeasurer : ITextMeasurer
 
         var typeface = _resolver.Resolve(spec);
         using var font = new SKFont(typeface, (float)spec.SizePt);
-        double measured = font.MeasureText(text);
+
+        // The shaped advance: HarfBuzz places the glyphs, so kerning and ligatures
+        // enter the width — the same shaping engine Aspose.Words bundles behind its
+        // layout seam. The renderer draws the same text through the same shaper, so
+        // the geometry and the ink agree to the glyph.
+        double measured = _resolver.Shaper(typeface).Shape(text, 0, 0, font).Width;
 
         // One tracking step per character, trailing included — the same reading the
         // deterministic test measurer uses, so the two agree on what tracking costs.
