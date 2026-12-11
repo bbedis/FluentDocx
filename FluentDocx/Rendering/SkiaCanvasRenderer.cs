@@ -15,7 +15,11 @@ namespace FluentDocx.Rendering;
 /// The canvas speaks points: a page is begun at the geometry's width and height, and
 /// every placement is offset by the margins. Nothing here measures for wrapping — the
 /// layout did that — but it does measure for alignment (a centred header, a centred
-/// watermark) and for the per-glyph advance tracking needs.
+/// watermark) and for the per-glyph marginal advances every glyph is drawn at: the
+/// text engine's shaped widths, one character at a time, so the ink and the geometry
+/// agree to the glyph. The glyphs are drawn whole rather than through a shaped run —
+/// the PDF backend does not round-trip a shaped run's text, and that cost is recorded
+/// on <see cref="DrawTextShaped"/>.
 /// </para>
 /// <para>
 /// Tables are task 3: a <see cref="TableBlock"/> draws nothing until
@@ -103,7 +107,8 @@ internal sealed class SkiaCanvasRenderer
         var spec = new FontSpec(null, false, false, watermark.FontSize, 0);
         double width = _measurer.MeasureWidth(spec, watermark.Text);
 
-        using var font = new SKFont(_resolver.Resolve(spec), (float)watermark.FontSize);
+        var typeface = _resolver.Resolve(spec);
+        using var font = new SKFont(typeface, (float)watermark.FontSize);
         font.GetFontMetrics(out var metrics);
 
         using var paint = new SKPaint
@@ -119,12 +124,11 @@ internal sealed class SkiaCanvasRenderer
         canvas.RotateDegrees(45);
 
         // The baseline sits half a text-height below the centre, so the glyphs straddle
-        // it rather than hanging above it.
-        canvas.DrawText(
-            watermark.Text,
-            (float)(-width / 2),
-            (float)(-(metrics.Ascent + metrics.Descent) / 2),
-            SKTextAlign.Left, font, paint);
+        // it rather than hanging above it. The text is drawn at its shaped marginal
+        // positions — the width the centring counted is the width the ink lands at.
+        DrawTextShaped(
+            canvas, font, paint, spec, watermark.Text,
+            -width / 2, -(metrics.Ascent + metrics.Descent) / 2);
 
         canvas.Restore();
     }
@@ -168,12 +172,16 @@ internal sealed class SkiaCanvasRenderer
             ? _context.Geometry.MarginTopPt / 2
             : _context.Geometry.HeightPt - _context.Geometry.MarginBottomPt / 2;
 
-        using var font = new SKFont(_resolver.Resolve(spec), (float)ChromeFontSizePt);
+        var typeface = _resolver.Resolve(spec);
+        using var font = new SKFont(typeface, (float)ChromeFontSizePt);
         font.GetFontMetrics(out var metrics);
         baseline -= (metrics.Ascent + metrics.Descent) / 2;
 
         using var paint = new SKPaint { Color = SKColors.Black, IsAntialias = true };
-        canvas.DrawText(text, (float)x, (float)baseline, SKTextAlign.Left, font, paint);
+
+        // Drawn at the shaped marginal positions: the alignment counted the shaped
+        // width, so the ink lands where the geometry says.
+        DrawTextShaped(canvas, font, paint, spec, text, x, baseline);
     }
 
     // --- Body blocks ---
@@ -461,8 +469,8 @@ internal sealed class SkiaCanvasRenderer
 
     /// <summary>
     /// Draws one fragment: the highlight rect behind the glyphs when there is one, the
-    /// glyphs themselves — per-glyph when tracking is stated, whole when it is not —
-    /// then the underline and the strike at the positions the font metrics report.
+    /// glyphs themselves at their shaped marginal positions, then the underline and the
+    /// strike at the positions the font metrics report.
     /// </summary>
     private void RenderFragment(SKCanvas canvas, TextFragment fragment, double x, double baselineY)
     {
@@ -495,29 +503,56 @@ internal sealed class SkiaCanvasRenderer
             IsAntialias = true,
         };
 
-        if (spec.Tracking != 0)
-        {
-            // SkiaSharp 4.x exposes no letter-spacing knob, so the advance is manual —
-            // one glyph at a time, each followed by its tracking step. Kerning between
-            // the glyphs is the recorded cost of tracking.
-            double penX = x;
-            foreach (var character in fragment.Text)
-            {
-                var value = character.ToString();
-                canvas.DrawText(value, (float)penX, (float)baselineY, SKTextAlign.Left, font, paint);
-                penX += _measurer.MeasureWidth(spec, value) + spec.Tracking;
-            }
-        }
-        else
-        {
-            canvas.DrawText(fragment.Text, (float)x, (float)baselineY, SKTextAlign.Left, font, paint);
-        }
+        // One glyph at a time, each placed at the marginal advance the layout
+        // counted — the same marginals, through the same seam, so the ink and the
+        // geometry agree to the glyph.
+        DrawTextShaped(canvas, font, paint, spec, fragment.Text, x, baselineY);
 
         if (fragment.Decorations.Underline && fragment.Decorations.UnderlineStyle != WordUnderline.None)
             RenderUnderline(canvas, fragment, x, baselineY, metrics, width);
 
         if (fragment.Decorations.Strike)
             RenderStrike(canvas, fragment, x, baselineY, metrics, width);
+    }
+
+    /// <summary>
+    /// Draws <paramref name="text"/> one glyph at a time, each at the marginal advance
+    /// the layout counted: the seam's width of the text so far plus one character,
+    /// minus the seam's width of the text so far. The marginals are the layout's own
+    /// numbers through the same seam, so the ink lands exactly where the geometry
+    /// says — kerning included, because the marginal of a kerned pair is narrower
+    /// than either glyph's advance alone.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The glyphs are drawn whole, not through <c>DrawShapedText</c>: the PDF backend
+    /// does not round-trip a shaped run's text — on the Carlito face a kerned pair
+    /// extracts as a NUL and a ligature extracts as the ligature character, which
+    /// would silently corrupt every kerned word of an exported document. Drawing the
+    /// glyphs one at a time keeps the positions shaped and the text extractable; the
+    /// ligature glyph is the recorded cost, the same family of cost as the tracking
+    /// path's. A raster preview loses the ligature ink too, so the preview and the
+    /// PDF agree.
+    /// </para>
+    /// </remarks>
+    private void DrawTextShaped(
+        SKCanvas canvas, SKFont font, SKPaint paint, FontSpec spec,
+        string text, double x, double baselineY)
+    {
+        double penX = x;
+        double previous = 0; // the seam's width of the text before this character
+        string prefix = string.Empty;
+
+        foreach (var character in text)
+        {
+            var value = character.ToString();
+            canvas.DrawText(value, (float)penX, (float)baselineY, SKTextAlign.Left, font, paint);
+
+            double ahead = _measurer.MeasureWidth(spec, prefix + value);
+            penX += ahead - previous;
+            previous = ahead;
+            prefix += value;
+        }
     }
 
     /// <summary>

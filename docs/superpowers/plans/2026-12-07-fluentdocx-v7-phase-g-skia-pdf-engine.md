@@ -546,3 +546,57 @@ draws, the blank lines stand, the levels sit at 36/72/108 pt and the tabbed text
 re-measured after the page-break fix — if it still differs by one bullet, the cause is the wrap
 parity of §10.4 (shaping-aware measurement), not pagination; section chrome (task 11), widow and
 orphan (task 8), table autofit (task 9) and the footnote page-bottom area remain later slices.
+
+## 14. Task 10 built (2026-12-11): shaping-aware measurement and draw
+
+`SkiaSharp.HarfBuzz` 4.159.0 + `HarfBuzzSharp` 15.0.0.100 joined the allowed-deps table (amended
+2026-12-11): the same HarfBuzz engine Aspose.Words bundles behind its layout seam. Aspose hides it
+inside its own binary; in .NET it arrives through the two official SkiaSharp companion packages at
+the matching version line.
+
+**What the probes found, in the order they were found:**
+
+1. `SKFont.MeasureText` does not shape — whole == per-char sum on every face tested, the macOS
+   faces expose no kern data (`HasGetKerningPairAdjustments=False`), and the `DrawText` path does
+   not kern (one-call vs two-call ink diff 0.00). The engine was self-consistent; shaping simply
+   was not there.
+2. `SKShaper` shapes: Arial "AV" 13.88 pt shaped vs 14.67 unshaped, "ffl" 8.36 vs 8.56 (the
+   ligature fires), ~0.9 µs a call — cheap enough to shape every prefix the layout measures.
+3. HarfBuzz is not additive across splits: "A B" ≠ A + space + B (−0.60 pt on Arial, −0.19 on
+   Times; the adjustment is font- and pair-specific, sub-point). The shaping unit therefore has to
+   be the unit the renderer draws — a fragment — and the layout has to advance by the fragment's
+   own prefix marginals, which telescope to its shaped width.
+4. **The PDF backend does not round-trip a shaped run's text.** `DrawShapedText` into an
+   `SKDocument`: on the Carlito face a kerned pair extracts as a NUL ("navette" → "nave\0e") and
+   a ligature extracts as the ligature character (ﬁ) on every face. The CV fidelity test caught it
+   at once — 18 of 33 lines "missing" from the PDF that was on screen correct.
+
+**What changed:**
+
+- `SkiaTextMeasurer.MeasureWidth` is the shaped width (HarfBuzz) plus the tracking step per
+  character — one path, so the layout's marginals and the seam's width agree whatever the tracking.
+- `SkiaFontResolver` owns a per-typeface `SKShaper` cache, disposed with the typefaces.
+- `TextLineLayout` advances by the marginal prefix advances of the open fragment's text; the
+  space and word lookaheads shape in the context the renderer will draw them in (the first
+  same-face group continues the open fragment, a face change inside a word shapes standalone).
+  The per-character sum is gone from the Skia path; the deterministic measurers degenerate to it
+  exactly, so every pre-existing wrap test still pins the same geometry.
+- `SkiaCanvasRenderer` draws every text — fragments, watermark, chrome — one glyph at a time at
+  its shaped marginal position. The ink and the geometry agree to the glyph and the PDF text
+  extracts clean. **The ligature glyph is the recorded cost**, the same family of cost as the
+  tracking path's: positions and advances are shaped, the glyphs are drawn whole. A raster
+  preview loses the ligature ink too, so the preview and the PDF agree.
+- A pre-existing tracking double-count fixed on the way: the renderer added the tracking step on
+  top of the seam's width, which already carries it — tracked glyphs spread wider than the layout
+  counted, and the underline fell short of the last glyph.
+
+**Validation:** six tests new — four deterministic (a kerning measurer whose pair advances are the
+pair's whole number; the break positions pinned against fixed expectations: the same 23 pt box
+keeps "AV AV" whole under shaping and breaks it additive, the same 24 pt box cuts "AVAVAV" at the
+fifth character shaped and the fourth additive) and two on the real seam (a kerned pair and a
+ligature both measure narrower than their characters' sum). 1084 tests green; line coverage 97.5%
+(gate ≥ 95%).
+
+**Still open:** the p2/p3 boundary re-measurement of §13 — the wrap parity this task targeted —
+belongs to task 12's validation; section chrome (task 11), widow and orphan (task 8), table
+autofit (task 9) remain.

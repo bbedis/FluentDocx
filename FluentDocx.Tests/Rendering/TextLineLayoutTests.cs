@@ -110,6 +110,63 @@ public sealed class TextLineLayoutTests
         Assert.Equal(0, lines[0].Fragments[0].X);
     }
 
+    // --- Shaping ---
+
+    /// <summary>
+    /// The same box, laid out by a shaping-aware engine: the kerned pair enters the
+    /// advance, so the break moves to where the shaper puts it.
+    /// </summary>
+    private static readonly TextLineLayout ShapingLayout = new(new KerningMeasurer());
+
+    [Fact]
+    public void A_shaped_word_keeps_the_line_whole_where_the_additive_engine_broke_it()
+    {
+        // "AV AV" is 25 pt at 5 pt a character; shaped, its two AV pairs kern to
+        // 23. At 23 pt the shaping-aware engine keeps both words on one line; the
+        // additive engine breaks at the space — the break moved, as Word's shaper
+        // moves it.
+        var lines = ShapingLayout.LayOut([Run("AV AV")], Options(width: 23));
+
+        Assert.Single(lines);
+        Assert.Equal("AV AV", string.Concat(lines[0].Fragments.Select(f => f.Text)));
+    }
+
+    [Fact]
+    public void The_additive_engine_breaks_the_same_text_at_the_same_width()
+    {
+        // The same 23 pt box, measured additively: 25 pt do not fit, and the line
+        // breaks at the space — the break the shaping-aware test above moved past.
+        var lines = Layout.LayOut([Run("AV AV")], Options(width: 23));
+
+        Assert.Equal(2, lines.Count);
+        Assert.Equal("AV", string.Concat(lines[0].Fragments.Select(f => f.Text)));
+        Assert.Equal("AV", string.Concat(lines[1].Fragments.Select(f => f.Text)));
+    }
+
+    [Fact]
+    public void A_word_too_long_for_the_width_is_cut_at_its_shaped_marginals()
+    {
+        // "AVAVAV" is 30 pt additive, 27 shaped. At 24 the shaping-aware engine
+        // cuts after the fifth character (23 pt — two whole pairs and a kerned A);
+        // the additive engine cuts after the fourth (20 pt; the fifth would make
+        // 25, which does not fit).
+        var lines = ShapingLayout.LayOut([Run("AVAVAV")], Options(width: 24));
+
+        Assert.Equal(2, lines.Count);
+        Assert.Equal("AVAVA", string.Concat(lines[0].Fragments.Select(f => f.Text)));
+        Assert.Equal("V", string.Concat(lines[1].Fragments.Select(f => f.Text)));
+    }
+
+    [Fact]
+    public void The_additive_engine_cuts_the_same_word_earlier_at_the_same_width()
+    {
+        var lines = Layout.LayOut([Run("AVAVAV")], Options(width: 24));
+
+        Assert.Equal(2, lines.Count);
+        Assert.Equal("AVAV", string.Concat(lines[0].Fragments.Select(f => f.Text)));
+        Assert.Equal("AV", string.Concat(lines[1].Fragments.Select(f => f.Text)));
+    }
+
     // --- Super/subscript ---
 
     [Fact]
@@ -523,4 +580,29 @@ internal sealed class FixedWidthMeasurer(double emPerCharacter, double leadingEm
     public double MeasureDescent(FontSpec spec) => spec.SizePt * 0.2;
 
     public double MeasureLineHeight(FontSpec spec) => spec.SizePt * (1.0 + leadingEm);
+}
+
+/// <summary>
+/// A shaping-aware deterministic measurer: half an em per character, minus one point
+/// for every "AV" pair — the kerned pair's advance is the whole pair's number, the
+/// way HarfBuzz gives it. Its vertical metrics are <see cref="FixedWidthMeasurer"/>'s,
+/// so a test that swaps the measurer isolates the shaping and nothing else.
+/// </summary>
+internal sealed class KerningMeasurer : ITextMeasurer
+{
+    public double MeasureWidth(FontSpec spec, string text)
+    {
+        int pairs = 0;
+        for (int i = 0; i + 1 < text.Length; i++)
+            if (text[i] == 'A' && text[i + 1] == 'V')
+                pairs++;
+
+        return text.Length * (spec.SizePt * 0.5 + spec.Tracking) - pairs;
+    }
+
+    public double MeasureAscent(FontSpec spec) => spec.SizePt * 0.8;
+
+    public double MeasureDescent(FontSpec spec) => spec.SizePt * 0.2;
+
+    public double MeasureLineHeight(FontSpec spec) => spec.SizePt;
 }

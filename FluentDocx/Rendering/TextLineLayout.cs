@@ -18,6 +18,14 @@ namespace FluentDocx.Rendering;
 /// cannot fit on an empty line is broken between characters instead. Spaces that fall at
 /// a break are dropped, so a wrapped line never starts late.
 /// </para>
+/// <para>
+/// <b>The shaped advance.</b> Every advance is the shaped width of the text the renderer
+/// will draw: a fragment's characters advance by the marginal prefix advances of the
+/// fragment's text, which telescope to the fragment's whole shaped width — kerning and
+/// ligatures included — so the geometry and the ink agree to the glyph. A shaping run
+/// ends where a fragment does (a font or painting change) and where a word does (a
+/// space, tab or break), which is where Word's own shaper ends its runs.
+/// </para>
 /// </remarks>
 internal sealed class TextLineLayout
 {
@@ -68,8 +76,58 @@ internal sealed class TextLineLayout
         ArgumentNullException.ThrowIfNull(options);
 
         var characters = Flatten(runs);
-        var widths = new Dictionary<Ch, double>();
         var stops = options.TabStops.OrderBy(stop => stop.Position).ToArray();
+
+        // A memo of every advance the seam is asked for this layout: (font, text) ->
+        // the shaped advance. The line loop measures prefix advances through it, so a
+        // fragment's advance telescopes to the shaped width of its whole text — the
+        // width the renderer draws it at — and a prefix measured once is not measured
+        // again.
+        var advances = new Dictionary<(FontSpec, string), double>();
+
+        double Advance(FontSpec font, string text)
+        {
+            if (text.Length == 0)
+                return 0;
+
+            if (!advances.TryGetValue((font, text), out double width))
+            {
+                width = _measurer.MeasureWidth(font, text);
+                advances.Add((font, text), width);
+            }
+
+            return width;
+        }
+
+        // The advance of the text from `start` up to the next space, tab or line
+        // break, shaped the way the renderer will draw it: consecutive same-face
+        // characters are one shaping group, and the first group continues the open
+        // fragment's context when the caller passes one — a face change inside the
+        // word starts a fragment of its own, which shapes standalone.
+        double SpanWidth(int start, string? context, FontSpec contextFont)
+        {
+            double total = 0;
+            int i = start;
+
+            while (i < characters.Count && !IsBreakCharacter(characters[i].Value))
+            {
+                var groupFont = characters[i].Font;
+                int end = i;
+                while (end < characters.Count && !IsBreakCharacter(characters[end].Value) &&
+                       characters[end].Font.Equals(groupFont))
+                    end++;
+
+                var group = new string(characters.GetRange(i, end - i).ConvertAll(c => c.Value).ToArray());
+                total += context is not null && contextFont.Equals(groupFont)
+                    ? Advance(groupFont, context + group) - Advance(contextFont, context)
+                    : Advance(groupFont, group);
+
+                context = null; // only the first group continues the context
+                i = end;
+            }
+
+            return total;
+        }
 
         double baseWidth = options.Width - options.LeftIndent - options.RightIndent;
         double firstLineIndent = options.FirstLineIndent ?? 0;
@@ -160,7 +218,7 @@ internal sealed class TextLineLayout
                     // stop is an absolute position in the text column while the advance
                     // counts from the line's origin — a hanging first line starts left
                     // of the margin, and the stop must not move with it.
-                    double following = MeasureAhead(characters, index + 1, widths);
+                    double following = SpanWidth(index + 1, null, default);
                     var stop = FirstStop(stops, origin + advance);
                     double target = stop.Alignment switch
                     {
@@ -195,8 +253,25 @@ internal sealed class TextLineLayout
                         continue;
                     }
 
-                    double spaceWidth = Width(characters[index], widths) * (next - index);
-                    double wordWidth = next < characters.Count ? WidthOfWord(characters, next, widths) : 0;
+                    // The run's advance, shaped in the context the renderer will draw
+                    // it in: the run continues the open fragment when its face matches,
+                    // and a run that opens a fragment of its own shapes standalone.
+                    var spaceFont = characters[index].Font;
+                    var spaces = new string(' ', next - index);
+                    double spaceWidth = fragmentOpen && font.Equals(spaceFont)
+                        ? Advance(spaceFont, text.ToString() + spaces) - Advance(spaceFont, text.ToString())
+                        : Advance(spaceFont, spaces);
+
+                    // The word after the run, shaped the same way: its first group
+                    // continues the space run's fragment when the face matches, and a
+                    // face change inside the word shapes standalone — the way the
+                    // renderer's fragments will draw it.
+                    string wordContext = fragmentOpen && font.Equals(spaceFont)
+                        ? text.ToString() + spaces
+                        : spaces;
+                    double wordWidth = next < characters.Count
+                        ? SpanWidth(next, wordContext, spaceFont)
+                        : 0;
 
                     if (next >= characters.Count || advance + spaceWidth + wordWidth > available)
                         break;
@@ -208,7 +283,15 @@ internal sealed class TextLineLayout
                     continue;
                 }
 
-                double characterWidth = Width(character, widths);
+                // The character's advance, shaped in the context the renderer will
+                // draw it in: the marginal prefix advance of the open fragment's
+                // text — the prefix advances telescope to the fragment's shaped
+                // width, exactly what the renderer draws — or the standalone single
+                // character when the character opens a fragment of its own.
+                double characterWidth = fragmentOpen && font.Equals(character.Font)
+                    ? Advance(font, text.ToString() + character.Value) - Advance(font, text.ToString())
+                    : Advance(character.Font, character.Value.ToString());
+
                 if (!firstOnLine && advance + characterWidth > available)
                     break;
 
@@ -315,50 +398,11 @@ internal sealed class TextLineLayout
     }
 
     /// <summary>
-    /// The advance of one character, memoised per (font, character) so a paragraph of a
-    /// thousand characters measures a few dozen distinct glyphs rather than a thousand.
+    /// Whether a character ends a shaping group: a space, a tab or a line break — the
+    /// word boundaries the wrap rule and the shaper both break at.
     /// </summary>
-    private double Width(Ch character, Dictionary<Ch, double> widths)
-    {
-        if (!widths.TryGetValue(character, out double width))
-        {
-            width = _measurer.MeasureWidth(character.Font, character.Value.ToString());
-            widths[character] = width;
-        }
-
-        return width;
-    }
-
-    /// <summary>The advance of the word starting at <paramref name="start"/>.</summary>
-    private double WidthOfWord(IReadOnlyList<Ch> characters, int start, Dictionary<Ch, double> widths)
-    {
-        double width = 0;
-        int index = start;
-        while (index < characters.Count && characters[index].Value != ' ' && characters[index].Value != '\t' && characters[index].Value != '\n')
-        {
-            width += Width(characters[index], widths);
-            index++;
-        }
-
-        return width;
-    }
-
-    /// <summary>
-    /// The advance of the text following a tab, up to the next space, tab or end of the
-    /// paragraph — the span a right- or centre-aligned stop places.
-    /// </summary>
-    private double MeasureAhead(IReadOnlyList<Ch> characters, int start, Dictionary<Ch, double> widths)
-    {
-        double width = 0;
-        int index = start;
-        while (index < characters.Count && characters[index].Value != ' ' && characters[index].Value != '\t' && characters[index].Value != '\n')
-        {
-            width += Width(characters[index], widths);
-            index++;
-        }
-
-        return width;
-    }
+    private static bool IsBreakCharacter(char value) =>
+        value is ' ' or '\t' or '\n';
 
     /// <summary>
     /// The first stop after <paramref name="advance"/>: the paragraph's own when it has

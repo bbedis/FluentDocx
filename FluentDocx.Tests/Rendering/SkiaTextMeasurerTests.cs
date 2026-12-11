@@ -48,6 +48,36 @@ public sealed class SkiaTextMeasurerTests : IDisposable
     }
 
     [Fact]
+    public void A_kerned_pair_measures_narrower_than_its_characters()
+    {
+        // HarfBuzz shapes the pair: the kerned advance is the pair's whole number,
+        // narrower than either glyph's advance alone — the shaping
+        // SKFont.MeasureText never showed.
+        var spec = Spec(size: 11, family: "Arial");
+        double pair = _measurer.MeasureWidth(spec, "AV");
+        double characters = _measurer.MeasureWidth(spec, "A") + _measurer.MeasureWidth(spec, "V");
+
+        Assert.True(pair < characters,
+            $"the pair measured {pair}, the characters {characters} — the face did not shape");
+    }
+
+    [Fact]
+    public void A_ligature_enters_the_advance()
+    {
+        // "ffl" shapes to one ligature glyph whose advance is narrower than the
+        // three characters' sum — the ligature is in the width, not just the ink.
+        var spec = Spec(size: 11, family: "Arial");
+        double ligature = _measurer.MeasureWidth(spec, "ffl");
+        double characters =
+            _measurer.MeasureWidth(spec, "f") +
+            _measurer.MeasureWidth(spec, "f") +
+            _measurer.MeasureWidth(spec, "l");
+
+        Assert.True(ligature < characters,
+            $"the ligature measured {ligature}, the characters {characters} — the face did not shape");
+    }
+
+    [Fact]
     public void A_bigger_size_measures_wider()
     {
         double small = _measurer.MeasureWidth(Spec(size: 10), "hello world");
