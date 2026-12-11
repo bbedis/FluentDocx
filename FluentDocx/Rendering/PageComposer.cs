@@ -30,8 +30,8 @@ internal sealed class LaidPage
 /// simplified and recorded: a row is atomic (task 3 gives tables their rows), a
 /// <see cref="PageBreakBlock"/> or a paragraph's <c>PageBreakBefore</c> is a hard break,
 /// a kept group moves together when it fits and is laid out anyway when it cannot fit
-/// an empty page, and a split paragraph never leaves a line behind — the line-level flow
-/// is what keeps at least one line over and one down.
+/// an empty page, and a split paragraph obeys Word's widow and orphan control — two
+/// lines over and two down, or the paragraph moves whole when it can.
 /// </summary>
 /// <remarks>
 /// The composer decides <em>where</em> things go; the renderer decides <em>how</em> they
@@ -214,6 +214,8 @@ internal sealed class PageComposer
     /// Flows a paragraph's lines down the page. A line that would cross the bottom ends
     /// the page and the rest continues on the next; the first line of a run is placed
     /// even when it overflows, so a line taller than the page cannot loop forever.
+    /// A split obeys Word's widow and orphan control: two lines over and two down
+    /// (<see cref="AdjustSplitForWidowOrphan"/>).
     /// </summary>
     private void PlaceParagraph(ParagraphBlock paragraph)
     {
@@ -230,6 +232,18 @@ internal sealed class PageComposer
 
             if (PageHasContent && _cursorY + lineHeight > _geometry.ContentHeight)
             {
+                int splitAt = AdjustSplitForWidowOrphan(paragraph, runStart, lineIndex);
+
+                if (splitAt != lineIndex)
+                {
+                    // The lines the split moved to the next page give their height
+                    // back to the cursor.
+                    for (int moved = splitAt; moved < lineIndex; moved++)
+                        _cursorY -= paragraph.Lines[moved].Height;
+
+                    lineIndex = splitAt;
+                }
+
                 // A run that has placed lines closes here; a run that has not placed a
                 // line yet simply moves — the page keeps no empty trace of it.
                 if (lineIndex > runStart)
@@ -238,6 +252,7 @@ internal sealed class PageComposer
                 EndPage();
                 runStart = lineIndex;
                 runY = 0;
+                continue; // the line the split moved re-measures at the top of the new page
             }
 
             _cursorY += lineHeight;
@@ -248,6 +263,49 @@ internal sealed class PageComposer
             _placements.Add(new PlacedBlock(paragraph, runY, runStart, lineIndex - runStart));
 
         _cursorY += paragraph.SpacingAfterPt;
+    }
+
+    /// <summary>
+    /// Word's widow and orphan control at a split: the next page carries at least two
+    /// lines down and the page keeps at least two lines over, so a split never leaves a
+    /// lone line behind it. When the paragraph cannot afford two and two — too short to
+    /// split, or already mid-paragraph — and it fits a blank page, the whole paragraph
+    /// moves; when it cannot fit one either, the split stands as the line-level flow
+    /// made it (content taller than a page is placed as it must be). Returns the line
+    /// the next page starts at.
+    /// </summary>
+    private int AdjustSplitForWidowOrphan(ParagraphBlock paragraph, int runStart, int lineIndex)
+    {
+        int keep = lineIndex - runStart;
+        if (keep == 0)
+            return lineIndex; // the run has placed nothing: the whole paragraph moves anyway
+
+        int total = paragraph.Lines.Count;
+        int remaining = total - lineIndex;
+
+        // The paragraph moves whole when it is this paragraph's first run and it fits
+        // a blank page — a run already split once cannot be pulled back.
+        bool movesWhole = runStart == 0 && paragraph.HeightPt <= _geometry.ContentHeight;
+
+        if (remaining < 2)
+        {
+            // A lone line would stand at the top of the next page (a widow): push the
+            // split up so two lines go down, when the paragraph affords it.
+            int adjusted = total - 2;
+            if (adjusted >= runStart + 2)
+                return adjusted;
+
+            return movesWhole ? runStart : lineIndex;
+        }
+
+        if (keep < 2)
+        {
+            // A lone line would stand at the bottom of this page (an orphan): the
+            // paragraph moves whole when it can.
+            return movesWhole ? runStart : lineIndex;
+        }
+
+        return lineIndex;
     }
 
     /// <summary>

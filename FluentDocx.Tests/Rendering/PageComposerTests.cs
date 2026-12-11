@@ -102,12 +102,58 @@ public sealed class PageComposerTests
     [Fact]
     public void ALine_that_would_cross_the_bottom_ends_the_page()
     {
-        // Four 100 pt lines in a 300 pt box: three stay, the fourth moves.
+        // Four 100 pt lines in a 300 pt box: three would stay and one move, but the
+        // lone line at the top of the next page is a widow — the split moves up so
+        // two lines stand over and two down.
         var pages = Composer().Compose([Para(4, 100)]);
 
         Assert.Equal(2, pages.Count);
-        Assert.Equal(3, pages[0].Placements[0].LineCount);
-        Assert.Equal(1, pages[1].Placements[0].LineCount);
+        Assert.Equal(2, pages[0].Placements[0].LineCount);
+        Assert.Equal(2, pages[1].Placements[0].LineCount);
+    }
+
+    [Fact]
+    public void A_split_that_would_leave_one_line_at_the_bottom_moves_the_paragraph_whole()
+    {
+        // Two 100 pt paragraphs fill the first 200 pt; the third's first line fits at
+        // 300 and its rest would follow — but a one-line bottom is an orphan, and the
+        // 300 pt paragraph fits a blank page, so Word moves the whole thing.
+        var pages = Composer().Compose([Para(2, 100), Para(3, 100)]);
+
+        Assert.Equal(2, pages.Count);
+        var moved = pages[1].Placements.Single();
+        Assert.Equal(3, moved.LineCount);
+        Assert.Equal(0, moved.Y);
+    }
+
+    [Fact]
+    public void A_paragraph_too_short_to_split_two_and_two_moves_whole_when_it_fits()
+    {
+        // 100 pt used, then a three-line paragraph: two lines fit and the third would
+        // stand alone at the top of the next page — a widow the paragraph cannot
+        // afford to split against (three lines are not two and two), so the whole
+        // paragraph moves and stands complete on the next page.
+        var pages = Composer().Compose([Para(1, 100), Para(3, 100)]);
+
+        Assert.Equal(2, pages.Count);
+        var moved = pages[1].Placements.Single();
+        Assert.Equal(3, moved.LineCount);
+        Assert.Equal(0, moved.Y);
+    }
+
+    [Fact]
+    public void A_paragraph_taller_than_a_page_splits_naturally_when_two_and_two_is_out_of_reach()
+    {
+        // 200 pt used, then a five-line paragraph (500 pt — taller than the page):
+        // one line fits, the widow control cannot pull the split to two and two
+        // without eating a placed run, and the paragraph cannot move whole, so the
+        // line-level flow stands: the pages carry what they can.
+        var pages = Composer().Compose([Para(2, 100), Para(5, 100)]);
+
+        Assert.Equal(3, pages.Count);
+        Assert.Equal(1, pages[0].Placements[1].LineCount); // the paragraph's first line
+        Assert.Equal(2, pages[1].Placements[0].LineCount); // widow control: two down
+        Assert.Equal(2, pages[2].Placements[0].LineCount); // the rest
     }
 
     [Fact]
