@@ -600,3 +600,24 @@ ligature both measure narrower than their characters' sum). 1084 tests green; li
 **Still open:** the p2/p3 boundary re-measurement of §13 — the wrap parity this task targeted —
 belongs to task 12's validation; section chrome (task 11), widow and orphan (task 8), table
 autofit (task 9) remain.
+
+## 15. Task 8 built (2026-12-11): widow and orphan
+
+`PageComposer` kept one line over and one down; Word's default keeps **two and two** under its
+widow control. `PlaceParagraph` now runs every split through `AdjustSplitForWidowOrphan`:
+
+- a split that would leave one line at the top of the next page (a widow) pushes the split up so
+  two lines go down — when the paragraph affords it;
+- a split that would leave one line at the bottom of this page (an orphan) moves the whole
+  paragraph when it is the first run and it fits a blank page;
+- a paragraph that cannot afford two and two — too short to split, or taller than a page — splits
+  as the line-level flow made it: content Word cannot keep, Word places anyway.
+
+The keep-group rules are unchanged; the groups' members split under the same control. The model's
+`WordParagraph.WidowControl` flag round-trips but does not yet gate the composer — the task's
+scope is the composer, and Word's default is the rule implemented; gating on a document that
+turns the control off is a later refinement.
+
+**Validation:** the 3/1 split pin became 2/2, three tests new (orphan moves whole, too-short-to-
+split moves whole, taller-than-a-page splits naturally with the widow control still pulling its
+reachable splits). Suite green: 1085 + 57; line coverage 97.5% (gate ≥ 95%).
