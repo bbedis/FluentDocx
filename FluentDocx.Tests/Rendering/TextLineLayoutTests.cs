@@ -506,6 +506,19 @@ public sealed class TextLineLayoutTests
         Assert.Equal(18, Assert.Single(lines).Height, precision: 6);
     }
 
+    [Fact]
+    public void A_trailing_space_run_ends_the_paragraph_and_stands_no_mark_line()
+    {
+        // Word drops a space run at the paragraph's end with the wrap: the trailing
+        // space stands on the last text line and no blank line follows it. The CV's
+        // "Contexte technique :" paragraphs — text plus a lone space run — showed the
+        // blank line otherwise, and a paragraph too tall by one line.
+        var lines = Layout.LayOut([Run("Contexte technique :"), Run(" ")], Options());
+
+        var line = Assert.Single(lines);
+        Assert.Equal("Contexte technique :", line.Fragments.Single().Text);
+    }
+
     // --- Decorations ---
 
     [Fact]

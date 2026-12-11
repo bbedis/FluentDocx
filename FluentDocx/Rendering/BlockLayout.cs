@@ -265,8 +265,36 @@ internal sealed class BlockLayout : IElementVisitor
     /// <inheritdoc/>
     public void Visit(WordListItem listItem, IRenderTarget? target)
     {
-        var marker = listItem.IsNumbered ? $"{++_numberCounter}." : "•";
-        _blocks.Add(ListItemBlock(listItem, marker));
+        if (listItem.IsNumbered)
+        {
+            _blocks.Add(ListItemBlock(listItem, $"{++_numberCounter}.", null));
+            return;
+        }
+
+        var (glyph, family) = BulletMarker(listItem);
+        _blocks.Add(ListItemBlock(listItem, glyph, family));
+    }
+
+    /// <summary>
+    /// The marker a bullet item carries: the glyph the document's numbering states
+    /// in <c>w:lvlText</c>, translated out of the private-use band when the marker
+    /// font is Symbol or Wingdings — the engine substitutes those faces anyway, and
+    /// the translated character is the one any face draws. A marker the translation
+    /// leaves alone keeps the family the level states; a translated one — or none
+    /// stated — takes the item's own face, the engine's bullet when nothing is.
+    /// </summary>
+    private static (string Glyph, string? Family) BulletMarker(WordListItem item)
+    {
+        if (string.IsNullOrEmpty(item.MarkerGlyph))
+            return ("•", null);
+
+        var glyph = item.MarkerGlyph
+            .Replace('', '•')  // Symbol bullet
+            .Replace('', '▪'); // Wingdings square
+
+        return glyph == item.MarkerGlyph
+            ? (glyph, item.MarkerFontName)
+            : (glyph, null);
     }
 
     /// <inheritdoc/>
@@ -345,10 +373,13 @@ internal sealed class BlockLayout : IElementVisitor
             LineSpacingRule = paragraph.LineSpacingRule,
             // IList does not inherit IReadOnlyList — the stops are copied, not cast.
             TabStops = paragraph.TabStops.ToList(),
-            // An empty paragraph still stands at one line of the mark's face.
+            // An empty paragraph still stands at one line of the mark's face: the face
+            // w:pPr/w:rPr states when it states one, the paragraph's own face otherwise.
             EmptyLineFont = new FontSpec(
-                baseFormatting.FontName, baseFormatting.Bold, baseFormatting.Italic,
-                baseFormatting.FontSize ?? RunResolver.DefaultFontSizePt, 0),
+                paragraph.MarkFontName ?? baseFormatting.FontName,
+                baseFormatting.Bold, baseFormatting.Italic,
+                paragraph.MarkFontSizePt ?? baseFormatting.FontSize
+                    ?? RunResolver.DefaultFontSizePt, 0),
         };
 
         var lines = _lineLayout.LayOut(runs, options);
@@ -412,7 +443,7 @@ internal sealed class BlockLayout : IElementVisitor
     /// A list item: the marker, a tab to the indent, then the text — laid out with a
     /// hanging indent so the wrapped lines align at the indent, not under the marker.
     /// </summary>
-    private ParagraphBlock ListItemBlock(WordListItem item, string marker)
+    private ParagraphBlock ListItemBlock(WordListItem item, string marker, string? markerFont)
     {
         // The item's runs are what its text is written in. An item built through
         // AddBullet(text) carries none, and reduces to the single run it was built from —
@@ -425,41 +456,39 @@ internal sealed class BlockLayout : IElementVisitor
             FontName: item.InheritedFontName,
             Color: null, Alignment: null);
 
-        // The marker and the tab to the indent go ahead of the item's own text. The
-        // marker is the engine's, not the document's, so it takes the face the item's
-        // text resolves to rather than a face of its own.
-        var prefix = marker + "\t";
-
         ResolvedRun[] runs;
         if (item.Runs.Count > 0)
         {
-            var resolved = new List<ResolvedRun>(item.Runs.Count);
+            var resolved = new List<ResolvedRun>(item.Runs.Count + 1);
             foreach (var run in item.Runs)
-            {
-                var settled = RunResolver.Resolve(run, baseFormatting);
-                resolved.Add(resolved.Count == 0
-                    ? new ResolvedRun
-                    {
-                        Text = prefix + settled.Text,
-                        Font = settled.Font,
-                        VerticalText = settled.VerticalText,
-                        Decorations = settled.Decorations,
-                    }
-                    : settled);
-            }
+                resolved.Add(RunResolver.Resolve(run, baseFormatting));
 
-            runs = [.. resolved];
+            // The tab to the indent goes ahead of the item's own text; the marker is a
+            // run of its own so it can stand in a face of its own.
+            var first = resolved[0];
+            resolved[0] = new ResolvedRun
+            {
+                Text = "\t" + first.Text,
+                Font = first.Font,
+                VerticalText = first.VerticalText,
+                Decorations = first.Decorations,
+            };
+
+            runs = [MarkerRun(marker, markerFont, first.Font), .. resolved];
         }
         else
         {
+            var font = new FontSpec(
+                baseFormatting.FontName, false, false,
+                baseFormatting.FontSize ?? RunResolver.DefaultFontSizePt, 0);
+
             runs =
             [
+                MarkerRun(marker, markerFont, font),
                 new ResolvedRun
                 {
-                    Text = prefix + (item.Text ?? string.Empty),
-                    Font = new FontSpec(
-                        baseFormatting.FontName, false, false,
-                        baseFormatting.FontSize ?? RunResolver.DefaultFontSizePt, 0),
+                    Text = "\t" + (item.Text ?? string.Empty),
+                    Font = font,
                 },
             ];
         }
@@ -491,6 +520,20 @@ internal sealed class BlockLayout : IElementVisitor
             Lines = lines,
         };
     }
+
+    /// <summary>
+    /// The marker's own run. It takes the face the numbering level states when it
+    /// states one — the Courier New circle at level one, say — and the item's own
+    /// face otherwise, at the item's size either way.
+    /// </summary>
+    private static ResolvedRun MarkerRun(string marker, string? markerFont, FontSpec itemFont)
+        => new ResolvedRun
+        {
+            Text = marker,
+            Font = markerFont is null
+                ? itemFont
+                : new FontSpec(markerFont, false, false, itemFont.SizePt, 0),
+        };
 
     /// <summary>
     /// A paragraph block carrying one run of inline text — the shape every

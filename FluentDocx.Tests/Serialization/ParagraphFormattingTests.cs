@@ -21,6 +21,29 @@ public class ParagraphFormattingTests
     }
 
     [Fact]
+    public void RoundTrip_ParagraphMarkFace_RoundTrips()
+    {
+        var doc = WordDocument.Create();
+        doc.AddParagraph(p =>
+        {
+            p.MarkFontName = "Trebuchet MS";
+            p.MarkFontSizePt = 12;
+        });
+
+        var bytes = Render(doc);
+        using var d = WordprocessingDocument.Open(new MemoryStream(bytes), false);
+        var mark = Assert.Single(
+            d.MainDocumentPart!.Document!.Body!.Descendants<ParagraphMarkRunProperties>());
+        Assert.Equal("Trebuchet MS", (string?)mark.GetFirstChild<RunFonts>()!.Ascii);
+        Assert.Equal("24", (string?)mark.GetFirstChild<FontSize>()!.Val);
+
+        using var back = WordDocument.Load(new MemoryStream(bytes));
+        var paragraph = Assert.IsType<WordParagraph>(back.Elements[0]);
+        Assert.Equal("Trebuchet MS", paragraph.MarkFontName);
+        Assert.Equal(12, paragraph.MarkFontSizePt);
+    }
+
+    [Fact]
     public void RoundTrip_TextPathParagraphFontSize_EmitsFontSize()
     {
         var doc = WordDocument.Create();

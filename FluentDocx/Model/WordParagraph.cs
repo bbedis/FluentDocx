@@ -38,6 +38,8 @@ public sealed class WordParagraph : WordElement
         p.HeadingLevel = HeadingLevel;
         p.FontSize = FontSize;
         p.FontName = FontName;
+        p.MarkFontName = MarkFontName;
+        p.MarkFontSizePt = MarkFontSizePt;
         p.Alignment = Alignment;
         p.SpacingBefore = SpacingBefore;
         p.SpacingAfter = SpacingAfter;
@@ -119,6 +121,19 @@ public sealed class WordParagraph : WordElement
 
     /// <summary>Font family name, when set explicitly.</summary>
     public string? FontName { get; set; }
+
+    /// <summary>
+    /// The face name the paragraph mark states in <c>w:pPr/w:rPr</c>, or
+    /// <see langword="null"/>. An empty line and a break's mark line stand at this
+    /// face's line height — the way Word shows them — when it is stated.
+    /// </summary>
+    public string? MarkFontName { get; set; }
+
+    /// <summary>
+    /// The size the paragraph mark states in <c>w:pPr/w:rPr w:sz</c>, in points, or
+    /// <see langword="null"/>. Reads with <see cref="MarkFontName"/>.
+    /// </summary>
+    public double? MarkFontSizePt { get; set; }
 
     /// <summary>Paragraph text alignment (DOCX w:jc / PDF alignment). Default is Left.</summary>
     public WordAlignment? Alignment { get; set; }

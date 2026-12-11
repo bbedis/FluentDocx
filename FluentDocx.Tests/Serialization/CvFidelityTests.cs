@@ -107,8 +107,8 @@ public sealed class CvFidelityTests
     {
         using var doc = WordDocument.Load("/Users/bacembadis/Downloads/BADIS_Bacem_CV_2025-2.docx");
         doc.SaveAs("/Users/bacembadis/Downloads/BADIS_Bacem_CV_2025-3.docx");
-        
-        Assert.True(File.Exists("/Users/bacembadis/Downloads/BADIS_Bacem_CV_2025-2.pdf"), "PDF was not written.");
+
+        Assert.True(File.Exists("/Users/bacembadis/Downloads/BADIS_Bacem_CV_2025-3.docx"), "DOCX was not written.");
     }
 
     [Fact]

@@ -273,7 +273,17 @@ internal sealed class TextLineLayout
                         ? SpanWidth(next, wordContext, spaceFont)
                         : 0;
 
-                    if (next >= characters.Count || advance + spaceWidth + wordWidth > available)
+                    // A space run at the paragraph's end ends the paragraph, not a line:
+                    // Word drops the trailing space with the wrap and stands no mark line
+                    // after it. The index moves past the spaces so the outer loop ends
+                    // here instead of opening a blank line for the dropped spaces.
+                    if (next >= characters.Count)
+                    {
+                        index = next;
+                        break;
+                    }
+
+                    if (advance + spaceWidth + wordWidth > available)
                         break;
 
                     Emit(character, advance);

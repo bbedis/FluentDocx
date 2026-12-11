@@ -689,3 +689,133 @@ break-keeps-the-section, the geometry's default and stated chrome distances, the
 chrome-at-fixed-distance ink bands, the exporter's mixed-orientation page sizes and per-
 section chrome, and the loader's full section-setup round trip plus the document-global
 distances. Suite green: 1097 + 57; line coverage 97.5% (gate ≥ 95%).
+
+## 18. Task 12 built (2026-12-11): validation against Word — the CV, re-measured
+
+The reference CV (`BADIS_Bacem_CV_2025-2.docx`, the §13 file) exported at HEAD f0d23d4 (tasks
+8–11 merged): the PDF (13 pages), the round-trip `.docx`, and thirteen PNG previews
+(`/tmp/fdx-diag/task12/`). The measurements read the exported PDF with PdfPig and the source
+package's own declarations — `w:pgMar`, `w:docDefaults`, `w:spacing`, `w:br`,
+`w:lastRenderedPageBreak`. The export is deterministic: today's PDF is byte-identical
+(`md5 d88f7a9b…`) to the one the task-11-era probe read.
+
+**What agrees with the source's own declarations:**
+
+1. **Geometry.** A4 595×842; the margins 70.85 pt on all four sides (`w:pgMar` 1417 twips);
+   every page's first baseline stands at the margin plus the face's ascent (81 pt = 70.85 +
+   10.33, the 11 pt heading face).
+2. **Face and pitch.** The body runs state no size: `w:docDefaults` sz=24 → 12 pt on the
+   Trebuchet MS face. The line stands 13.93 pt (ascent 11.27 + descent 2.67 + leading 0); the
+   measured median pitch on the body pages is 14 (integer-rounded), single-spaced lines 13–14 —
+   the face stands at the height Word gives it.
+3. **The explicit breaks.** The source states two `w:br w:type="page"` paragraphs (34 and 99);
+   the export honours both — p2 opens at paragraph 35 ("PARCOURS PROFESSIONNEL"), p4 at
+   paragraph 102 ("Ingénieur Développeur Senior – Sarenza"). The inkless-break rule (§13.5)
+   holds: p3's ink ends at the TDD bullet (paragraph 95) and the trailing empties and the break
+   paragraph leave nothing behind.
+4. **The one table.** One column, three rows, no `w:tblBorders` — borderless by the source; the
+   export draws it borderless. Parity, not a diff.
+5. **The previews.** Every page composes and encodes; the PNGs show the nested bullet levels,
+   the bold headings and the hyperlink.
+
+**The diffs, recorded:**
+
+1. **The p2/p3 boundary is one bullet early — and the Word pages say why.** The user supplied
+   the Word-rendered pages (13 PNGs, `Downloads/BADIS_Bacem_CV_2025-2.png/`, row-profiled by
+   probe: `-0`=p1, `-1`=p2, `-2`=p3, `-3`=p4 by first line). Word's p2 ends after the whole
+   "Intégration docstore/cibsearch…" bullet (paragraph 68) with ~10 pt to spare; p3 opens at
+   "Usage outillé…" (paragraph 69). The export: p2 ends at "•gRPC retenu…" (paragraph 67);
+   p3 opens at the Intégration bullet. What the images settle:
+   - **Wrap parity holds.** All 41 lines the two p2s share break at the same points — same text
+     per line, same wrap points, bullet levels and bold runs included. The wrap candidate (c)
+     is dead.
+   - **Pitch parity holds.** Single-spaced pitch 14 pt on both (Word's band deltas 13–14, the
+     export's 13.93); geometry identical.
+   - **The divergence is inter-paragraph vertical space.** Word's gap "Contexte technique :" →
+     its first bullet is 14 pt (one pitch); the engine's is 26 pt — the engine adds ~12 pt
+     where Word adds none. At two heading gaps ("Projet : ECONOMIC RESEARCH", the second
+     "Contexte technique :") Word stands a full pitch (28 pt) where the engine stands 26. The
+     source declares **no `w:spacing` at any of those paragraphs**, so the engine's +12 is its
+     own decision, not the document's. Net, the engine's p2 runs ~10 pt taller by its last line
+     and spends the room Word kept for the bullet; the engine splits after the bullet's first
+     line and the widow control (task 8) moves the whole bullet down.
+   - **The mechanism, found and fixed.** Two engine-side defects, neither the document's:
+     (i) a space-only run at a paragraph's end opened a phantom blank line — the wrap broke
+     at the spaces without advancing past them, so the outer loop stood a mark line for them
+     where Word drops the trailing space with the wrap; (ii) the blank lines stood at the
+     resolver's default face (12.0 pt) instead of the paragraph mark's face — the loader never
+     read `w:pPr/w:rPr`, so `EmptyLineFont` fell back to the default (12.0 pt) where Word
+     stands the blank at its mark (Trebuchet 12 → 13.93 pt). Fixed: a trailing space run ends
+     the paragraph; the model carries `MarkFontName`/`MarkFontSizePt`, the loader reads
+     `w:pPr/w:rPr`, the serializer writes it back, and both `EmptyLineFont` sites (paragraph
+     and table cell) prefer the mark. Bounded: the mark's bold and colour are not carried —
+     the blank's height reads name and size only.
+   - **The boundary now agrees.** Re-exported after the fix: p2 stands 43 lines and ends at
+     the whole Intégration bullet; p3 opens at "Usage outillé…" — the Word page's own
+     boundary, to the line. The page count stays 13. Three tests pin the fixes: the trailing
+     space stands no mark line, the blank line stands at the mark's size not the
+     paragraph's, and the mark face round-trips through the serializer and the loader.
+2. **The source's embedded `w:lastRenderedPageBreak` marks are stale.** Nine marks (paragraphs
+   35/69/132/165/191/263/293/324/359) from an earlier save of the CV. The proof: the mark at
+   paragraph 132 would have Word's p3 flow across the explicit page break at paragraph 99,
+   which Word never does; and the marks imply 63–85 paragraphs on single pages (p3: 69–131,
+   p6: 191–262, p10: 359–443), physically impossible at a 13.93 pt pitch (~49 lines a page).
+   The p2/p3 pair (35/69) agrees with the user-observed map — the early content is unchanged
+   between saves. The Word images corroborate: Word's p4 opens at the Sarenza section
+   (paragraph 102, image `-3`), not at paragraph 132 as the mark claims. **Consequence: the
+   embedded marks cannot serve as the Word side of this comparison; the user's pages can.**
+3. **Page 9's 4 pt pitch is a measurement artifact, not layout.** The superscript runs ("ème",
+   `w:vertAlign`) group as their own line ~10 pt above the body line in the Y-grouping; the
+   Word images show the same inline superscripts sitting in the body line. Recorded so the
+   next round does not chase it.
+4. **The page count agrees.** The user's Word renderings are 13 images for the 13 exported
+   pages (2026-12-11). The count closes; with it dies the marks' implication of a shorter
+   document. The boundary of diff 1 is the only pagination diff left.
+
+**What remains:** nothing on this document's boundary — the CV now paginates, spaces and
+breaks like the Word page of the same file, to the line and to the page count. The standing
+check stays standing: re-run it when a new Word rendering arrives. Diffs 2 and 3 stand as
+recorded (the embedded marks are stale; the superscript grouping is an artifact). The
+arc's definition of done is met on the reference CV.
+
+## 19. The bullet markers (2026-12-12): the CV at 300 dpi, pixel against the Word page
+
+The §18 fix was re-measured at the Word pages' own resolution: the engine renders the CV at
+300 dpi (`/tmp/fdx-diff/cur/`, probe `TmpRender300`) and the pages are pixel-diffed against
+the user's Word renders (`Downloads/BADIS_Bacem_CV_2025-2/`, threshold 40/255 on luminance).
+Per page the engine stands at 1.78 / 2.71 / 6.53 / 7.51 / 4.69 / 7.80 / 6.68 / 3.03 / 3.24 /
+5.53 / 12.62 / 12.98 / 10.93 % — the residue is text metrics and antialiasing, plus the two
+slices below.
+
+**The defect the pixels found: the markers.** The engine drew one glyph — `•` — for every
+bullet level. Word draws what `numbering.xml` states per level: level 0 the Symbol bullet
+(`F0B7`), level 1 the Courier New `o` (the hollow ring), level 2 and beyond the Wingdings
+square (`F0A7`). The CV states all three (105 items: 57 at level 0, 46 at level 1, 2 at
+level 2), so 48 of its 105 markers were wrong on every page that carries them.
+
+**The fix, loader → model → renderer:**
+
+1. **Loader.** `NumberingInfo` gains `Markers`: per (numId, level) the `w:lvlText` glyph and
+   the family its `w:rPr/w:rFonts` names (ascii, else hAnsi). The abstractNum loop now reads
+   the marker on its own — a bullet level states one without an indent, and the old loop
+   skipped whole levels that stated no `w:ind`. `ExtractListParagraph` sets the item's
+   marker for bullets only; a numbered level's `%1.` placeholder is never read, the renderer
+   counts those itself.
+2. **Model.** `WordListItem` carries `MarkerGlyph` and `MarkerFontName` (internal — the
+   public surface stays the text and the flag), copied by `ApplyTo` so a merge keeps them.
+3. **Renderer.** `BlockLayout.BulletMarker` translates the private-use characters out of
+   their faces — `F0B7` → `•`, `F0A7` → `▪`, the characters any face draws, since the engine
+   substitutes Symbol and Wingdings anyway — and a translated marker (or none stated) takes
+   the item's own face; one the translation leaves alone (`o`) keeps the family the level
+   states. The marker is now a `ResolvedRun` of its own ahead of the tabbed text, so it can
+   stand in a face of its own at the item's size.
+
+**Verification.** Three tests pin it: the two private-use markers translate and draw in the
+item's face, the plain marker draws in the level's family, and a bullet round-trips through
+the serializer and the loader with its glyph and font (`Load_BulletDocx_ExtractsTheLevels
+MarkerGlyphAndFont`). Full suite green (1109 + 57); line coverage 97.54 %. The 300 dpi crop
+of page 2's marker column now shows the ring where the Word page shows it.
+
+**What remains:** the per-page residue above — line-level text metrics (Skia's advances
+against Word's), the extra ~58 px blank-sized gap on p3 around y ≈ 2114–2228 that the Word
+page does not carry, and the taller pages 11–13. The markers close; the metrics do not.
