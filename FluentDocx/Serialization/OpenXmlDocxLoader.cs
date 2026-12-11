@@ -356,22 +356,26 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
     /// Returns a tuple of (bulletNumIds, numberedNumIds).
     /// </summary>
     /// <summary>
-    /// What the numbering part states: which numIds are bullets or numbered lists, and
-    /// the indent each level gives its items — the left and hanging indent in points,
-    /// keyed by (numId, level). A list that states no indent is absent from the map.
+    /// What the numbering part states: which numIds are bullets or numbered lists, the
+    /// indent each level gives its items — the left and hanging indent in points,
+    /// keyed by (numId, level) — and the marker each level states in <c>w:lvlText</c>
+    /// with the family its run properties name. A list that states no indent is absent
+    /// from the indent map; a level that states no marker is absent from the marker map.
     /// </summary>
     private sealed record NumberingInfo(
         HashSet<int> Bullets,
         HashSet<int> Numbered,
-        Dictionary<(int NumId, int Ilvl), (double Left, double Hanging)> Indents);
+        Dictionary<(int NumId, int Ilvl), (double Left, double Hanging)> Indents,
+        Dictionary<(int NumId, int Ilvl), (string Glyph, string? Font)> Markers);
 
     private static NumberingInfo ExtractNumberingInfo(WordprocessingDocument doc)
     {
         var bullets = new HashSet<int>();
         var numbered = new HashSet<int>();
         var indents = new Dictionary<(int, int), (double, double)>();
+        var markers = new Dictionary<(int, int), (string, string?)>();
         var numberingPart = doc.MainDocumentPart?.NumberingDefinitionsPart;
-        if (numberingPart?.Numbering == null) return new NumberingInfo(bullets, numbered, indents);
+        if (numberingPart?.Numbering == null) return new NumberingInfo(bullets, numbered, indents, markers);
 
         // Parse the numbering part as raw XML so we robustly map each <w:num> to its
         // <w:numFmt> via the referenced abstractNum, tolerating hand-written parts.
@@ -384,12 +388,14 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
 
         var xdoc = System.Xml.Linq.XDocument.Parse(xml);
         var root = xdoc.Root;
-        if (root == null) return new NumberingInfo(bullets, numbered, indents);
+        if (root == null) return new NumberingInfo(bullets, numbered, indents, markers);
         var w = root.Name.Namespace;
 
-        // abstractNumId -> numFmt value, and the indent each level's w:pPr/w:ind states.
+        // abstractNumId -> numFmt value, the indent each level's w:pPr/w:ind states,
+        // and the marker each level's w:lvlText states with its run properties' family.
         var fmtByAbstract = new Dictionary<string, string>();
         var lvlIndents = new Dictionary<string, Dictionary<int, (int, int)>>();
+        var lvlMarkers = new Dictionary<string, Dictionary<int, (string, string?)>>();
         foreach (var an in root.Elements(w + "abstractNum"))
         {
             var id = an.Attribute(w + "abstractNumId")?.Value;
@@ -400,11 +406,24 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
                 fmtByAbstract[id] = fmt;
 
             var perLvl = new Dictionary<int, (int, int)>();
+            var perLvlMarkers = new Dictionary<int, (string, string?)>();
             foreach (var lvl in an.Elements(w + "lvl"))
             {
                 if (lvl.Attribute(w + "ilvl")?.Value == null ||
                     !int.TryParse(lvl.Attribute(w + "ilvl")!.Value, out var level))
                     continue;
+
+                // w:lvlText states the marker character; w:rPr/w:rFonts the family it
+                // stands in. A level states one without the other — a bullet level often
+                // states no indent — so each is read on its own.
+                var glyph = lvl.Element(w + "lvlText")?.Attribute(w + "val")?.Value;
+                if (!string.IsNullOrEmpty(glyph))
+                {
+                    var rFonts = lvl.Element(w + "rPr")?.Element(w + "rFonts");
+                    var font = rFonts?.Attribute(w + "ascii")?.Value
+                            ?? rFonts?.Attribute(w + "hAnsi")?.Value;
+                    perLvlMarkers[level] = (glyph, string.IsNullOrEmpty(font) ? null : font);
+                }
 
                 var ind = lvl.Element(w + "pPr")?.Element(w + "ind");
                 if (ind == null) continue;
@@ -418,6 +437,8 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
 
             if (perLvl.Count > 0)
                 lvlIndents[id] = perLvl;
+            if (perLvlMarkers.Count > 0)
+                lvlMarkers[id] = perLvlMarkers;
         }
 
         foreach (var num in root.Elements(w + "num"))
@@ -443,9 +464,13 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
             if (lvlIndents.TryGetValue(absId, out var perLvl))
                 foreach (var (level, indent) in perLvl)
                     indents[(numId, level)] = (indent.Item1 / 20.0, indent.Item2 / 20.0);
+
+            if (lvlMarkers.TryGetValue(absId, out var perLvlMarkers))
+                foreach (var (level, marker) in perLvlMarkers)
+                    markers[(numId, level)] = marker;
         }
 
-        return new NumberingInfo(bullets, numbered, indents);
+        return new NumberingInfo(bullets, numbered, indents, markers);
     }
 
 /// <summary>
@@ -827,6 +852,16 @@ internal sealed class StyleInheritance
         {
             item.LeftIndent = indent.Left;
             item.HangingIndent = indent.Hanging;
+        }
+
+        // The marker the level states travels with the item — the glyph the renderer
+        // draws ahead of the text, and the family it stands in. A numbered level's
+        // placeholder ("%1.") is never read; the renderer counts those itself.
+        if (numId is int markerId && !isNumbered &&
+            numbering.Markers.TryGetValue((markerId, ilvl), out var marker))
+        {
+            item.MarkerGlyph = marker.Glyph;
+            item.MarkerFontName = marker.Font;
         }
 
         target.AddElement(item);
@@ -1299,6 +1334,20 @@ internal sealed class StyleInheritance
         var widowControl = false;
         var borders = new Dictionary<WordBorderSide, SideBorder>();
 
+        // The paragraph mark's own run properties (w:pPr/w:rPr): the face an empty
+        // line or a break's mark line stands at. Read so a blank line stands at the
+        // height Word gives it, not at the resolver's default face.
+        string? markFontName = null;
+        double? markFontSize = null;
+        if (pPr?.ParagraphMarkRunProperties is { } markRPr)
+        {
+            if (markRPr.GetFirstChild<RunFonts>() is RunFonts markFonts)
+                markFontName = markFonts.Ascii?.ToString() ?? markFonts.AsciiTheme?.ToString();
+            if (markRPr.GetFirstChild<FontSize>() is FontSize markSize &&
+                int.TryParse(markSize.Val?.ToString(), out var markHalfPoints))
+                markFontSize = markHalfPoints / 2.0;
+        }
+
         // Every run the paragraph carries in document order — the runs inside its
         // links included — because a link's run states its own formatting like any
         // other, and hoisting one run's statement to the paragraph must weigh it too.
@@ -1517,6 +1566,8 @@ internal sealed class StyleInheritance
             wordParagraph.FontName = fontName;
         }
 
+        wordParagraph.MarkFontName = markFontName;
+        wordParagraph.MarkFontSizePt = markFontSize;
         wordParagraph.StyleName = styleId;
         wordParagraph.HeadingLevel = headingLevel;
         wordParagraph.Alignment = alignment;

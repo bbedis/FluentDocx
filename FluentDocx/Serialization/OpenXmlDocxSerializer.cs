@@ -826,6 +826,20 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         // Alignment → w:jc.
         if (p.Alignment is WordAlignment alignment && alignment != WordAlignment.Left)
             pPr.AppendChild(new Justification { Val = ToJustification(alignment) });
+
+        // The paragraph mark's own properties → w:pPr/w:rPr: the face a blank line or
+        // a break's mark line stands at. CT_PPr places rPr after jc.
+        var markName = p.MarkFontName;
+        var markSize = p.MarkFontSizePt;
+        if (markName is not null || markSize is not null)
+        {
+            var mark = new ParagraphMarkRunProperties();
+            if (markName is not null)
+                mark.AppendChild(new RunFonts { Ascii = markName });
+            if (markSize is not null)
+                mark.AppendChild(new FontSize { Val = ((int)Math.Round(markSize.Value * 2)).ToString() });
+            pPr.AppendChild(mark);
+        }
     }
 
     /// <summary>

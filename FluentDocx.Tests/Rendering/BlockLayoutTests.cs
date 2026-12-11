@@ -56,6 +56,25 @@ public sealed class BlockLayoutTests
     }
 
     [Fact]
+    public void An_empty_paragraphs_blank_line_stands_at_the_mark_face_not_the_paragraphs()
+    {
+        var doc = WordDocument.Create();
+        doc.AddParagraph(p =>
+        {
+            p.FontSize = 11;
+            p.MarkFontName = "Trebuchet MS";
+            p.MarkFontSizePt = 14;
+        });
+
+        var block = Assert.IsType<ParagraphBlock>(
+            Assert.Single(LayoutFor(doc).Layout(doc.Model.Elements)));
+
+        // The mark states a 14 pt face: the blank line stands at 14, not at the
+        // paragraph's own 11 — the way Word stands a blank line at its mark.
+        Assert.Equal(14, block.HeightPt, precision: 6);
+    }
+
+    [Fact]
     public void A_paragraphs_stated_border_reaches_its_block()
     {
         var doc = WordDocument.Create();
@@ -217,6 +236,51 @@ public sealed class BlockLayoutTests
         Assert.Equal(0, fragments[0].X, precision: 6);
         Assert.Equal("first", fragments[1].Text);
         Assert.Equal(18, fragments[1].X, precision: 6);
+    }
+
+    [Fact]
+    public void ABullet_draws_the_private_use_markers_translated_out_of_their_faces()
+    {
+        // The Symbol bullet (F0B7) and the Wingdings square (F0A7) are characters only
+        // those fonts draw; the engine substitutes the faces anyway, so the marker the
+        // item states is translated into the character any face draws — and drawn in
+        // the item's own face, not the marker font's.
+        var doc = WordDocument.Create();
+        doc.AddElement(new WordListItem("symbol", false)
+        {
+            MarkerGlyph = "",
+            MarkerFontName = "Symbol",
+        });
+        doc.AddElement(new WordListItem("square", false)
+        {
+            MarkerGlyph = "",
+            MarkerFontName = "Wingdings",
+        });
+
+        var blocks = LayoutFor(doc).Layout(doc.Model.Elements);
+
+        Assert.Equal("•", Assert.IsType<ParagraphBlock>(blocks[0]).Lines[0].Fragments[0].Text);
+        Assert.Equal("▪", Assert.IsType<ParagraphBlock>(blocks[1]).Lines[0].Fragments[0].Text);
+    }
+
+    [Fact]
+    public void ABullet_draws_a_plain_marker_in_the_family_the_level_states()
+    {
+        // The Courier New circle at level one is a character any face draws — it keeps
+        // the family the numbering level states, at the item's size.
+        var doc = WordDocument.Create();
+        doc.AddElement(new WordListItem("ring", false)
+        {
+            MarkerGlyph = "o",
+            MarkerFontName = "Courier New",
+        });
+
+        var fragment = Assert.IsType<ParagraphBlock>(
+            Assert.Single(LayoutFor(doc).Layout(doc.Model.Elements)))
+            .Lines[0].Fragments[0];
+
+        Assert.Equal("o", fragment.Text);
+        Assert.Equal("Courier New", fragment.Font.FamilyName);
     }
 
     [Fact]

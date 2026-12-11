@@ -605,10 +605,14 @@ internal sealed class TableLayout
                 LineSpacing = paragraph.LineSpacing,
                 LineSpacingRule = paragraph.LineSpacingRule,
                 TabStops = paragraph.TabStops.ToList(),
-                // An empty cell paragraph still stands at one line of the mark's face.
+                // An empty cell paragraph still stands at one line of the mark's face:
+                // the face w:pPr/w:rPr states when it states one, the paragraph's own
+                // face otherwise.
                 EmptyLineFont = new FontSpec(
-                    baseFormatting.FontName, baseFormatting.Bold, baseFormatting.Italic,
-                    baseFormatting.FontSize ?? RunResolver.DefaultFontSizePt, 0),
+                    paragraph.MarkFontName ?? baseFormatting.FontName,
+                    baseFormatting.Bold, baseFormatting.Italic,
+                    paragraph.MarkFontSizePt ?? baseFormatting.FontSize
+                        ?? RunResolver.DefaultFontSizePt, 0),
             });
 
         return new ParagraphBlock

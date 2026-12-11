@@ -309,4 +309,31 @@ public class OpenXmlDocxLoaderTests
         Assert.True(paragraphs[0].SpacingBefore > 0, "Before spacing should be extracted");
         Assert.True(paragraphs[0].SpacingAfter > 0, "After spacing should be extracted");
     }
+
+    [Fact]
+    public void Load_BulletDocx_ExtractsTheLevelsMarkerGlyphAndFont()
+    {
+        // Round-trip: the serializer states level zero's marker as the Symbol bullet
+        // (F0B7) in the Symbol family, and the loader reads it back so a reloaded
+        // document draws the marker Word draws rather than the engine's own bullet.
+        var tempPath = Path.GetTempFileName() + ".docx";
+        try
+        {
+            using (var doc = WordDocument.Create())
+            {
+                doc.AddBullet("first");
+                doc.SaveAs(tempPath);
+            }
+
+            using var reloaded = WordDocument.Load(tempPath);
+
+            var item = Assert.Single(reloaded.Elements.OfType<WordListItem>());
+            Assert.Equal("\uF0B7", item.MarkerGlyph);
+            Assert.Equal("Symbol", item.MarkerFontName);
+        }
+        finally
+        {
+            File.Delete(tempPath);
+        }
+    }
 }

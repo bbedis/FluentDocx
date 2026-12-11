@@ -15,6 +15,8 @@ public sealed class WordListItem : WordElement
         var copy = new WordListItem(Text, IsNumbered)
         {
             IndentLevel = IndentLevel,
+            MarkerGlyph = MarkerGlyph,
+            MarkerFontName = MarkerFontName,
             LeftIndent = LeftIndent,
             HangingIndent = HangingIndent,
             SpacingBefore = SpacingBefore,
@@ -88,6 +90,21 @@ public sealed class WordListItem : WordElement
     /// A loaded document's deeper levels travel with their indent and their glyph.
     /// </summary>
     public int IndentLevel { get; set; }
+
+    /// <summary>
+    /// The marker character the numbering level states in <c>w:lvlText</c>, read at
+    /// load — a bullet glyph such as the Symbol bullet or the Courier New circle, or a
+    /// numbered level's placeholder. Null when the document states none, and the
+    /// renderer falls back to its own bullet.
+    /// </summary>
+    internal string? MarkerGlyph { get; set; }
+
+    /// <summary>
+    /// The family the level's marker states in <c>w:lvlText</c>'s run properties, read
+    /// at load, or null when it states none. The renderer draws the marker in this face
+    /// when the character is one it can draw, and in the item's own face otherwise.
+    /// </summary>
+    internal string? MarkerFontName { get; set; }
 
     /// <summary>
     /// The list's left indent in points, or null for the template's fixed geometry.
