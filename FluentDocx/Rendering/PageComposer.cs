@@ -13,7 +13,9 @@ namespace FluentDocx.Rendering;
 internal sealed record PlacedBlock(LayoutBlock Block, double Y, int FirstLine, int LineCount);
 
 /// <summary>
-/// One composed page: its number and the blocks placed on it, in reading order.
+/// One composed page: its number, the blocks placed on it, in reading order, and the
+/// section's box and chrome the page was composed in — a document that mixes portrait
+/// and landscape sections carries each page its own.
 /// </summary>
 internal sealed class LaidPage
 {
@@ -22,6 +24,15 @@ internal sealed class LaidPage
 
     /// <summary>The placed blocks, in the order they were flowed.</summary>
     public IReadOnlyList<PlacedBlock> Placements { get; init; } = [];
+
+    /// <summary>The geometry the section this page belongs to states.</summary>
+    public PageGeometry Geometry { get; init; } = null!;
+
+    /// <summary>The section's header, or null for none.</summary>
+    public PageChrome? Header { get; init; }
+
+    /// <summary>The section's footer, or null for none.</summary>
+    public PageChrome? Footer { get; init; }
 }
 
 /// <summary>
@@ -34,24 +45,46 @@ internal sealed class LaidPage
 /// lines over and two down, or the paragraph moves whole when it can.
 /// </summary>
 /// <remarks>
+/// <para>
+/// Every page is begun at the geometry and drawn under the chrome of the section it
+/// belongs to: a break carries the next section's setup, and a section that states none
+/// keeps what the flow has — the way Word's sections inherit it.
+/// </para>
+/// </remarks>
+/// <remarks>
 /// The composer decides <em>where</em> things go; the renderer decides <em>how</em> they
 /// are painted. Nothing here names a Skia type, and nothing here paints.
 /// </remarks>
 internal sealed class PageComposer
 {
-    private readonly PageGeometry _geometry;
+    private readonly PageGeometry _initialGeometry;
+    private readonly PageChrome? _initialHeader;
+    private readonly PageChrome? _initialFooter;
+    private PageGeometry _geometry;
+    private PageChrome? _header;
+    private PageChrome? _footer;
     private readonly List<LaidPage> _pages = new();
     private readonly List<PlacedBlock> _placements = new();
     private IReadOnlyList<LayoutBlock> _blocks = [];
     private double _cursorY;
 
-    /// <summary>Creates a composer that flows into a <paramref name="geometry"/>'s content box.</summary>
+    /// <summary>
+    /// Creates a composer that flows into a <paramref name="geometry"/>'s content box,
+    /// under the chrome the document's first section states.
+    /// </summary>
     /// <param name="geometry">The page the blocks flow into.</param>
+    /// <param name="header">The first section's header, or null for none.</param>
+    /// <param name="footer">The first section's footer, or null for none.</param>
     /// <exception cref="ArgumentNullException"><paramref name="geometry"/> is null.</exception>
-    public PageComposer(PageGeometry geometry)
+    public PageComposer(PageGeometry geometry, PageChrome? header = null, PageChrome? footer = null)
     {
         ArgumentNullException.ThrowIfNull(geometry);
+        _initialGeometry = geometry;
+        _initialHeader = header;
+        _initialFooter = footer;
         _geometry = geometry;
+        _header = header;
+        _footer = footer;
     }
 
     /// <summary>
@@ -68,6 +101,9 @@ internal sealed class PageComposer
         _pages.Clear();
         _placements.Clear();
         _cursorY = 0;
+        _geometry = _initialGeometry;
+        _header = _initialHeader;
+        _footer = _initialFooter;
         _blocks = blocks;
 
         int index = 0;
@@ -75,9 +111,21 @@ internal sealed class PageComposer
         {
             var block = _blocks[index];
 
-            if (block is PageBreakBlock)
+            if (block is PageBreakBlock breakBlock)
             {
                 EndPage();
+
+                // The break opens a new section: the pages after it are begun at the
+                // geometry and drawn under the chrome that section states — a section
+                // that states none keeps what the flow has, the way Word's sections
+                // inherit the setup above them.
+                if (breakBlock.Geometry is { } geometry)
+                    _geometry = geometry;
+                if (breakBlock.Header is not null)
+                    _header = breakBlock.Header;
+                if (breakBlock.Footer is not null)
+                    _footer = breakBlock.Footer;
+
                 index++;
                 continue;
             }
@@ -334,6 +382,9 @@ internal sealed class PageComposer
         {
             PageNumber = _pages.Count + 1,
             Placements = _placements.ToList(),
+            Geometry = _geometry,
+            Header = _header,
+            Footer = _footer,
         });
 
         _placements.Clear();

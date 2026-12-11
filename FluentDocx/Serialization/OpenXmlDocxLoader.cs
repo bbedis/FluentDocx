@@ -972,6 +972,154 @@ internal sealed class StyleInheritance
 
         ExtractNoteReferences(target, paragraph, notes);
         ExtractCommentReferences(target, paragraph, comments);
+
+        // A paragraph that states its own w:sectPr ends a section: the break stands
+        // after the paragraph's content, carrying the geometry and the chrome that
+        // sectPr states — Word's own shape, the section's setup written on its last
+        // paragraph.
+        var sectPr = paragraph.ParagraphProperties?.GetFirstChild<SectionProperties>();
+        if (sectPr is not null)
+            target.AddElement(ReadSection(mainPart, sectPr));
+    }
+
+    /// <summary>
+    /// Reads one <c>w:sectPr</c> into a section break: its page size, its margins, its
+    /// header and footer distance, and its header and footer content — a reference
+    /// resolved to its part, the part's text and PAGE/NUMPAGES fields read into the
+    /// model's page content. A reference that resolves to nothing states no chrome.
+    /// </summary>
+    private static WordSection ReadSection(MainDocumentPart mainPart, SectionProperties sectPr)
+    {
+        var section = new WordSection();
+
+        var pgSz = sectPr.GetFirstChild<PageSize>();
+        if (pgSz is not null)
+        {
+            section.PageWidthPt = ReadMarginPoints(pgSz.Width?.ToString());
+            section.PageHeightPt = ReadMarginPoints(pgSz.Height?.ToString());
+        }
+
+        var pgMar = sectPr.GetFirstChild<PageMargin>();
+        if (pgMar is not null)
+        {
+            section.MarginTopPt = ReadMarginPoints(pgMar.Top?.ToString());
+            section.MarginBottomPt = ReadMarginPoints(pgMar.Bottom?.ToString());
+            section.MarginLeftPt = ReadMarginPoints(pgMar.Left?.ToString());
+            section.MarginRightPt = ReadMarginPoints(pgMar.Right?.ToString());
+            section.HeaderDistancePt = ReadMarginPoints(pgMar.Header?.ToString());
+            section.FooterDistancePt = ReadMarginPoints(pgMar.Footer?.ToString());
+        }
+
+        section.HeaderContent = ReadPageContent(mainPart, sectPr.GetFirstChild<HeaderReference>()?.Id);
+        section.FooterContent = ReadPageContent(mainPart, sectPr.GetFirstChild<FooterReference>()?.Id);
+
+        return section;
+    }
+
+    /// <summary>
+    /// Reads a header or footer part into the model's page content: every paragraph's
+    /// runs as text and fields, the first stated alignment as the content's. A part the
+    /// reference does not resolve to, or one that carries no items, states no chrome.
+    /// </summary>
+    /// <param name="mainPart">The main document part, whose relationships the id resolves in.</param>
+    /// <param name="referenceId">The <c>w:headerReference</c>/<c>w:footerReference</c> id, or null.</param>
+    /// <returns>The page content, or null when none is stated.</returns>
+    private static WordPageContent? ReadPageContent(MainDocumentPart mainPart, string? referenceId)
+    {
+        if (string.IsNullOrEmpty(referenceId))
+            return null;
+
+        OpenXmlPart? part;
+        try
+        {
+            part = mainPart.GetPartById(referenceId);
+        }
+        catch (ArgumentException)
+        {
+            // A reference to a part the package does not carry states no chrome.
+            return null;
+        }
+
+        var root = part switch
+        {
+            HeaderPart header => (OpenXmlElement?)header.Header,
+            FooterPart footer => footer.Footer,
+            _ => null,
+        };
+        if (root is null)
+            return null;
+
+        var items = new List<WordPageContentItem>();
+        var alignment = PageContentAlignment.Left;
+
+        foreach (var paragraph in root.Elements<Paragraph>())
+        {
+            var justification = paragraph.ParagraphProperties?
+                .GetFirstChild<Justification>()?.Val?.Value;
+
+            // The first stated alignment is the content's — Word's own headers state one
+            // alignment for the whole header in practice.
+            if (alignment == PageContentAlignment.Left && justification == JustificationValues.Center)
+                alignment = PageContentAlignment.Center;
+            else if (alignment == PageContentAlignment.Left && justification == JustificationValues.Right)
+                alignment = PageContentAlignment.Right;
+
+            ReadParagraphItems(paragraph, items);
+        }
+
+        return items.Count == 0 ? null : new WordPageContent(alignment, items);
+    }
+
+    /// <summary>
+    /// Reads a paragraph's runs into page-content items: literal text outside a field,
+    /// and the PAGE and NUMPAGES instructions inside one — the text between a complex
+    /// field's begin and end. The field's state runs across the paragraph's runs, the
+    /// way Word writes them: begin, instruction, separate, cached value and end each
+    /// stand in a run of their own. An instruction the model has no kind for states no
+    /// item, and the cached value inside a field is not text.
+    /// </summary>
+    private static void ReadParagraphItems(Paragraph paragraph, List<WordPageContentItem> items)
+    {
+        string? instruction = null;
+        bool inField = false;
+
+        foreach (var run in paragraph.Elements<Run>())
+        {
+            foreach (var element in run)
+            {
+                switch (element)
+                {
+                    case FieldChar fieldChar when fieldChar.FieldCharType?.Value == FieldCharValues.Begin:
+                        inField = true;
+                        instruction = null;
+                        break;
+                    case FieldChar fieldChar when inField && fieldChar.FieldCharType?.Value == FieldCharValues.End:
+                        AddFieldItem(instruction, items);
+                        inField = false;
+                        break;
+                    case FieldCode fieldCode when inField:
+                        instruction += fieldCode.Text;
+                        break;
+                    case Text text when !inField:
+                        items.Add(new WordTextItem(text.Text));
+                        break;
+                }
+            }
+        }
+    }
+
+    /// <summary>Maps a field instruction onto a page-content item; an unknown one adds nothing.</summary>
+    private static void AddFieldItem(string? instruction, List<WordPageContentItem> items)
+    {
+        var kind = instruction?.Trim().ToUpperInvariant() switch
+        {
+            "PAGE" => WordFieldKind.Page,
+            "NUMPAGES" => WordFieldKind.NumPages,
+            _ => (WordFieldKind?)null,
+        };
+
+        if (kind is { } fieldKind)
+            items.Add(new WordFieldItem(fieldKind));
     }
 
     /// <summary>
@@ -1984,6 +2132,8 @@ internal sealed class StyleInheritance
             model.MarginBottomPt = ReadMarginPoints(pgMar.Bottom?.ToString());
             model.MarginLeftPt = ReadMarginPoints(pgMar.Left?.ToString());
             model.MarginRightPt = ReadMarginPoints(pgMar.Right?.ToString());
+            model.HeaderDistancePt = ReadMarginPoints(pgMar.Header?.ToString());
+            model.FooterDistancePt = ReadMarginPoints(pgMar.Footer?.ToString());
         }
     }
 

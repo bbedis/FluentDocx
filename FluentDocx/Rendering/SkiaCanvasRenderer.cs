@@ -136,11 +136,10 @@ internal sealed class SkiaCanvasRenderer
     // --- Header and footer ---
 
     /// <summary>
-    /// Draws a header or footer in its margin band: the items resolved to text or to the
-    /// page's number, aligned across the content box, vertically centred in the band.
-    /// The band is the margin, so a document with a thin margin draws its chrome thin —
-    /// Word's own behaviour, and the reason the baseline approximation below is half the
-    /// band rather than a fixed offset.
+    /// Draws a header or footer at its fixed distance from the page edge — Word's
+    /// header-from-edge, not centred in the margin band: the header's text top stands at
+    /// the header distance, the footer's text bottom at the footer distance. The items
+    /// resolve to text or to the page's number, aligned across the content box.
     /// </summary>
     private void RenderChrome(SKCanvas canvas, PageChrome chrome, bool isHeader, int pageNumber)
     {
@@ -166,16 +165,18 @@ internal sealed class SkiaCanvasRenderer
             _ => _context.Geometry.MarginLeftPt,
         };
 
-        // Half the band, plus half a text-height: the glyphs straddle the band's
-        // centre instead of hanging above it.
-        double baseline = isHeader
-            ? _context.Geometry.MarginTopPt / 2
-            : _context.Geometry.HeightPt - _context.Geometry.MarginBottomPt / 2;
-
         var typeface = _resolver.Resolve(spec);
         using var font = new SKFont(typeface, (float)ChromeFontSizePt);
         font.GetFontMetrics(out var metrics);
-        baseline -= (metrics.Ascent + metrics.Descent) / 2;
+
+        // The fixed distance from the page edge the geometry states — Word's
+        // header-from-edge, not centred in the margin band: the header's text top stands
+        // at the header distance, the footer's text bottom at the footer distance. Skia
+        // reports the ascent as a negative distance, so the header's baseline is the
+        // distance minus it.
+        double baseline = isHeader
+            ? _context.Geometry.HeaderDistancePt - metrics.Ascent
+            : _context.Geometry.HeightPt - _context.Geometry.FooterDistancePt - metrics.Descent;
 
         using var paint = new SKPaint { Color = SKColors.Black, IsAntialias = true };
 

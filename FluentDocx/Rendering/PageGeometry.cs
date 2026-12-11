@@ -24,6 +24,13 @@ internal sealed class PageGeometry
     /// <summary>Word's default margin: one inch, in points.</summary>
     public const double DefaultMarginPt = 72.0;
 
+    /// <summary>
+    /// Word's default header and footer distance from the page edge: half an inch, the
+    /// <c>w:pgMar/@w:header</c>/<c>@w:footer</c> the Word template carries — where a
+    /// document states none, the chrome stands at this fixed distance from the edge.
+    /// </summary>
+    public const double DefaultChromeDistancePt = 36.0;
+
     /// <summary>The page's width in points.</summary>
     public double WidthPt { get; }
 
@@ -42,6 +49,12 @@ internal sealed class PageGeometry
     /// <summary>The right margin in points.</summary>
     public double MarginRightPt { get; }
 
+    /// <summary>The header's distance from the page's top edge in points.</summary>
+    public double HeaderDistancePt { get; }
+
+    /// <summary>The footer's distance from the page's bottom edge in points.</summary>
+    public double FooterDistancePt { get; }
+
     /// <summary>The width content may use: the page less the side margins.</summary>
     public double ContentWidth => WidthPt - MarginLeftPt - MarginRightPt;
 
@@ -58,7 +71,9 @@ internal sealed class PageGeometry
     public PageGeometry(
         double widthPt, double heightPt,
         double marginTopPt, double marginBottomPt,
-        double marginLeftPt, double marginRightPt)
+        double marginLeftPt, double marginRightPt,
+        double headerDistancePt = DefaultChromeDistancePt,
+        double footerDistancePt = DefaultChromeDistancePt)
     {
         WidthPt = widthPt;
         HeightPt = heightPt;
@@ -66,6 +81,8 @@ internal sealed class PageGeometry
         MarginBottomPt = marginBottomPt;
         MarginLeftPt = marginLeftPt;
         MarginRightPt = marginRightPt;
+        HeaderDistancePt = headerDistancePt;
+        FooterDistancePt = footerDistancePt;
     }
 
     /// <summary>
@@ -79,11 +96,14 @@ internal sealed class PageGeometry
     /// <param name="marginBottomPt">The stated bottom margin, or null.</param>
     /// <param name="marginLeftPt">The stated left margin, or null.</param>
     /// <param name="marginRightPt">The stated right margin, or null.</param>
+    /// <param name="headerDistancePt">The stated header distance, or null.</param>
+    /// <param name="footerDistancePt">The stated footer distance, or null.</param>
     /// <returns>The resolved geometry.</returns>
     public static PageGeometry Resolve(
         double? widthPt, double? heightPt, bool landscape,
         double? marginTopPt, double? marginBottomPt,
-        double? marginLeftPt, double? marginRightPt)
+        double? marginLeftPt, double? marginRightPt,
+        double? headerDistancePt = null, double? footerDistancePt = null)
     {
         double width = widthPt ?? (landscape ? A4HeightPt : A4WidthPt);
         double height = heightPt ?? (landscape ? A4WidthPt : A4HeightPt);
@@ -93,6 +113,8 @@ internal sealed class PageGeometry
             marginTopPt ?? DefaultMarginPt,
             marginBottomPt ?? DefaultMarginPt,
             marginLeftPt ?? DefaultMarginPt,
-            marginRightPt ?? DefaultMarginPt);
+            marginRightPt ?? DefaultMarginPt,
+            headerDistancePt ?? DefaultChromeDistancePt,
+            footerDistancePt ?? DefaultChromeDistancePt);
     }
 }

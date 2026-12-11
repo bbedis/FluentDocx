@@ -246,4 +246,52 @@ public sealed class SkiaPdfExporterTests
 
         Assert.True(pdf.NumberOfPages >= 1);
     }
+
+    [Fact]
+    public void A_mixed_orientation_document_gives_each_page_its_own_page()
+    {
+        // The section the break ends states portrait; the document-global statement
+        // — the last section's — states landscape. Each page is begun at its own,
+        // the way Word paginates a document that mixes the two.
+        var doc = WordDocument.Create();
+        doc.AddParagraph("Portrait section.");
+        doc.AddSection();
+        doc.AddParagraph("Landscape section.");
+
+        var section = doc.Model.Elements.OfType<WordSection>().Single();
+        section.PageWidthPt = 612;
+        section.PageHeightPt = 792;
+        doc.Model.PageWidthPt = 792;
+        doc.Model.PageHeightPt = 612;
+
+        using var pdf = PdfDocument.Open(new MemoryStream(Export(doc)));
+
+        Assert.Equal(2, pdf.NumberOfPages);
+        Assert.True(pdf.GetPage(1).Width < pdf.GetPage(1).Height, "page 1 is not portrait.");
+        Assert.True(pdf.GetPage(2).Width > pdf.GetPage(2).Height, "page 2 is not landscape.");
+    }
+
+    [Fact]
+    public void Each_section_draws_its_own_chrome()
+    {
+        // The section the break ends states its own header; the section after the
+        // break keeps the document's — each page is drawn under the chrome of the
+        // section it belongs to.
+        var doc = WordDocument.Create();
+        doc.Header(h => h.Text("Doc head"));
+        doc.AddParagraph("One.");
+        doc.AddSection();
+        doc.AddParagraph("Two.");
+
+        var section = doc.Model.Elements.OfType<WordSection>().Single();
+        section.HeaderContent = new WordPageContent(
+            PageContentAlignment.Center, [new WordTextItem("Sec head")]);
+
+        using var pdf = PdfDocument.Open(new MemoryStream(Export(doc)));
+
+        Assert.Equal(2, pdf.NumberOfPages);
+        Assert.Contains("Sec head", pdf.GetPage(1).Text);
+        Assert.DoesNotContain("Sec head", pdf.GetPage(2).Text);
+        Assert.Contains("Doc head", pdf.GetPage(2).Text);
+    }
 }

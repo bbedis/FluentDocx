@@ -555,4 +555,46 @@ public sealed class SkiaCanvasRendererTests : IDisposable
 
         Assert.True(Draw(null, header, null, Paragraph(12, Fragment("Hello"))) > 0);
     }
+
+    [Fact]
+    public void Chrome_stands_at_its_fixed_distance_from_the_page_edge()
+    {
+        // The geometry states no chrome distance: Word's half inch stands — the
+        // header's text top at 36 pt from the top edge, the footer's text bottom
+        // 36 pt from the bottom — not centred in the margin band (half the top
+        // margin, 10 pt on this page) the old reading used.
+        var info = new SKImageInfo(200, 300);
+        using var bitmap = new SKBitmap(info);
+        using var surface = SKSurface.Create(info, bitmap.GetPixels(), bitmap.RowBytes);
+        Assert.NotNull(surface);
+        surface!.Canvas.Clear(SKColors.White);
+
+        var header = new PageChrome(ChromeAlignment.Left, [new ChromeItem("H", ChromeField.None)]);
+        var footer = new PageChrome(ChromeAlignment.Left, [new ChromeItem("F", ChromeField.None)]);
+
+        new SkiaCanvasRenderer(_measurer, _resolver,
+            new PageRenderingContext(_geometry, null, header, footer, TotalPages: 3))
+            .RenderPage(surface.Canvas, Page());
+
+        Assert.True(
+            HasDarkBand(bitmap, 33, 53, 18, 90),
+            "the header drew no ink at its distance from the top edge.");
+        Assert.True(
+            HasDarkBand(bitmap, 250, 268, 18, 90),
+            "the footer drew no ink at its distance from the bottom edge.");
+        Assert.False(
+            HasDarkBand(bitmap, 0, 28, 0, 200),
+            "the chrome drew in the margin band, not at its fixed distance.");
+    }
+
+    /// <summary>Dark ink somewhere in the band <c>[x1, x2] × [y1, y2]</c>.</summary>
+    private static bool HasDarkBand(SKBitmap bitmap, int y1, int y2, int x1, int x2)
+    {
+        for (int y = y1; y <= y2; y++)
+            for (int x = x1; x <= x2; x++)
+                if (bitmap.GetPixel(x, y).Red < 128)
+                    return true;
+
+        return false;
+    }
 }

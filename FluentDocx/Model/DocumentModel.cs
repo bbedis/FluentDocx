@@ -63,6 +63,18 @@ internal sealed class DocumentModel
     /// <summary>Right margin in points (<c>w:pgMar/@right</c>), or null when not stated.</summary>
     public double? MarginRightPt { get; set; }
 
+    /// <summary>
+    /// The header's distance from the page edge in points (<c>w:pgMar/@w:header</c>), or
+    /// null when not stated — Word's half inch when nothing states one.
+    /// </summary>
+    public double? HeaderDistancePt { get; set; }
+
+    /// <summary>
+    /// The footer's distance from the page edge in points (<c>w:pgMar/@w:footer</c>), or
+    /// null when not stated.
+    /// </summary>
+    public double? FooterDistancePt { get; set; }
+
     /// <summary>The watermark configuration, or <see langword="null"/> if none was set.</summary>
     public WordWatermark? Watermark { get; set; }
 
