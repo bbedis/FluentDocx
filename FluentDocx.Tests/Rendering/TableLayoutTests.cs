@@ -20,19 +20,67 @@ public sealed class TableLayoutTests
     // --- Grid ---
 
     [Fact]
-    public void An_unstated_width_splits_the_content_box_equally()
+    public void An_unstated_width_sizes_the_columns_from_their_content()
     {
+        // No stated grid: Word sizes each column from its content — the widest
+        // unbreakable span plus the cell margins. "a" and "b" are one 11 pt character
+        // (5.5 pt) apiece; the margins default to 5.4 a side.
         var table = new WordTable();
         table.AddRow("a", "b");
 
         var laid = Layout().LayOut(table, contentWidth: 200);
 
-        Assert.Equal(200, laid.Width, precision: 6);
         Assert.Equal(2, laid.Rows[0].Cells.Count);
-        Assert.Equal(100, laid.Rows[0].Cells[0].Width, precision: 6);
-        Assert.Equal(100, laid.Rows[0].Cells[1].Width, precision: 6);
+        Assert.Equal(16.3, laid.Rows[0].Cells[0].Width, precision: 6);
+        Assert.Equal(16.3, laid.Rows[0].Cells[1].Width, precision: 6);
         Assert.Equal(0, laid.Rows[0].Cells[0].X, precision: 6);
-        Assert.Equal(100, laid.Rows[0].Cells[1].X, precision: 6);
+        Assert.Equal(16.3, laid.Rows[0].Cells[1].X, precision: 6);
+        Assert.Equal(32.6, laid.Width, precision: 6);
+    }
+
+    [Fact]
+    public void A_CV_shaped_table_sizes_each_column_to_its_widest_word()
+    {
+        // The shape a CV's skill table has: short labels in one column, longer words
+        // in the other. Each column stands at its widest word — "Compétences" (11
+        // characters) and "Avancé" (6) — plus the margins, not at an equal split.
+        var table = new WordTable();
+        table.AddRow("Compétences", "Niveau");
+        table.AddRow("Python, SQL", "Avancé");
+
+        var laid = Layout().LayOut(table, contentWidth: 400);
+
+        Assert.Equal(60.5 + 10.8, laid.Rows[0].Cells[0].Width, precision: 6);
+        Assert.Equal(33 + 10.8, laid.Rows[0].Cells[1].Width, precision: 6);
+    }
+
+    [Fact]
+    public void An_autofit_grid_wider_than_the_content_is_scaled_down_to_it()
+    {
+        // The scale-down rule reaches whatever the grid resolves to: two columns of
+        // 65.8 pt in a 100 pt box scale to the box, proportions intact.
+        var table = new WordTable();
+        table.AddRow("aaaaaaaaaa", "bbbbbbbbbb");
+
+        var laid = Layout().LayOut(table, contentWidth: 100);
+
+        Assert.Equal(100, laid.Width, precision: 6);
+        Assert.Equal(50, laid.Rows[0].Cells[0].Width, precision: 6);
+        Assert.Equal(50, laid.Rows[0].Cells[1].Width, precision: 6);
+    }
+
+    [Fact]
+    public void A_column_no_content_touches_stands_at_its_margins()
+    {
+        // An empty cell states no span: the column collapses to its margins alone,
+        // the way Word's autofit collapses an empty column.
+        var table = new WordTable();
+        table.AddRow("ab", string.Empty);
+
+        var laid = Layout().LayOut(table, contentWidth: 200);
+
+        Assert.Equal(21.8, laid.Rows[0].Cells[0].Width, precision: 6);
+        Assert.Equal(10.8, laid.Rows[0].Cells[1].Width, precision: 6);
     }
 
     [Fact]
@@ -81,16 +129,18 @@ public sealed class TableLayoutTests
     }
 
     [Fact]
-    public void A_stated_width_that_does_not_match_the_grid_falls_back_to_the_split()
+    public void A_stated_width_that_does_not_match_the_grid_falls_back_to_autofit()
     {
+        // One stated width against two columns is not a grid the table states: the
+        // autofit sizes both columns from content instead — "a" and "b" at 16.3.
         var table = new WordTable();
         table.ColumnWidths(80); // one stated, two columns
         table.AddRow("a", "b");
 
         var laid = Layout().LayOut(table, contentWidth: 200);
 
-        Assert.Equal(100, laid.Rows[0].Cells[0].Width, precision: 6);
-        Assert.Equal(100, laid.Rows[0].Cells[1].Width, precision: 6);
+        Assert.Equal(16.3, laid.Rows[0].Cells[0].Width, precision: 6);
+        Assert.Equal(16.3, laid.Rows[0].Cells[1].Width, precision: 6);
     }
 
     // --- Row height ---
@@ -167,12 +217,13 @@ public sealed class TableLayoutTests
 
         var laid = Layout().LayOut(table, contentWidth: 300);
 
-        // Two columns of 150: the spanned cell fills both, the row below splits them.
+        // The autofit sizes both columns from the row below — "a" and "b" at 16.3
+        // each — and the spanned cell fills both, the way Word draws it.
         Assert.Single(laid.Rows[0].Cells);
-        Assert.Equal(300, laid.Rows[0].Cells[0].Width, precision: 6);
+        Assert.Equal(32.6, laid.Rows[0].Cells[0].Width, precision: 6);
         Assert.Equal(2, laid.Rows[0].Cells[0].ColSpan);
-        Assert.Equal(150, laid.Rows[1].Cells[0].Width, precision: 6);
-        Assert.Equal(150, laid.Rows[1].Cells[1].Width, precision: 6);
+        Assert.Equal(16.3, laid.Rows[1].Cells[0].Width, precision: 6);
+        Assert.Equal(16.3, laid.Rows[1].Cells[1].Width, precision: 6);
     }
 
     [Fact]

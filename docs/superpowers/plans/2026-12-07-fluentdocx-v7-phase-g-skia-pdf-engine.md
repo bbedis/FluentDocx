@@ -621,3 +621,29 @@ turns the control off is a later refinement.
 **Validation:** the 3/1 split pin became 2/2, three tests new (orphan moves whole, too-short-to-
 split moves whole, taller-than-a-page splits naturally with the widow control still pulling its
 reachable splits). Suite green: 1085 + 57; line coverage 97.5% (gate ≥ 95%).
+
+## 16. Task 9 built (2026-12-11): table autofit
+
+The equal split was a stop-gap; Word sizes a column from its content when the grid states no
+complete widths. `TableLayout` now resolves the grid in two steps: the stated widths when the
+table states exactly as many as the grid has columns, else an **autofit** — the widest
+unbreakable span (the longest word's advance in the cell's resolved runs, an image's stated
+width) per column, plus the cell margins, scaled down by the §9.6 rule to whatever the box
+offers. Stated widths still win; the scale-down rule now reaches whatever the grid resolves to.
+
+Bounded honestly, recorded here:
+
+- a merged cell's span divides equally across the columns it covers;
+- a column no content touches stands at its margins alone — the way Word's collapsed empty
+  column does;
+- a nested table states no span of its own; its autofit runs when the cell lays it out;
+- the column is sized for the word to fit exactly, and a float subtraction can leave the
+  content an ulp short — the word the column exists to hold would wrap. A billionth of a
+  point of slack (`AutofitSlackPt`) guarantees the fit; it is invisible at any zoom. The
+  suite caught it: three height/alignment pins failed on a wrapped "ab" before the slack
+  went in.
+
+**Validation:** the two equal-split pins became autofit pins (the content-sized column, the
+CV-shaped two-column table, the scale-down reaching the autofit, the empty column at its
+margins); stated-width and stated-scale-down pins untouched and green. Suite green: 1088 + 57;
+line coverage 97.5% (gate ≥ 95%).

@@ -115,9 +115,10 @@ internal sealed class LaidTable
 /// Lays a table out: the column grid, the rows as break units, the cell geometry, the
 /// merges, the frame and the nested content. Word's table algorithm, bounded honestly —
 /// a fixed grid from the stated widths when the table states exactly as many as the grid
-/// has columns and an equal split otherwise, rows atomic unless taller than a page
-/// (which is placed anyway, the way Word places content it cannot break), and a
-/// vertical merge whose anchor is laid out once over the merged rows' combined height.
+/// has columns, an autofit from the content otherwise (the widest unbreakable span per
+/// column, bounded by the content box), rows atomic unless taller than a page (which is
+/// placed anyway, the way Word places content it cannot break), and a vertical merge
+/// whose anchor is laid out once over the merged rows' combined height.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -142,6 +143,7 @@ internal sealed class TableLayout
     private static readonly RunDecorations LinkDecorations = new(
         WordColor.FromRgb(0x05, 0x63, 0xC1), true, WordUnderline.Single, false, false, null);
 
+    private readonly ITextMeasurer _measurer;
     private readonly TextLineLayout _lineLayout;
     private readonly IReadOnlyDictionary<string, WordStyle> _styles;
 
@@ -157,6 +159,7 @@ internal sealed class TableLayout
         ArgumentNullException.ThrowIfNull(measurer);
         ArgumentNullException.ThrowIfNull(styles);
 
+        _measurer = measurer;
         _lineLayout = new TextLineLayout(measurer);
         _styles = styles;
     }
@@ -211,9 +214,11 @@ internal sealed class TableLayout
 
     /// <summary>
     /// The column grid: the stated widths when the table states exactly as many as the
-    /// grid has columns, an equal split of the content width otherwise.
+    /// grid has columns, an autofit from the content otherwise. Whatever the grid
+    /// resolves to, a grid wider than the content box is scaled down column by column
+    /// rather than hanging over the margin — the page shows what the text column shows.
     /// </summary>
-    private static double[] ColumnWidths(WordTable table, double contentWidth)
+    private double[] ColumnWidths(WordTable table, double contentWidth)
     {
         int columns = table.Rows.Count == 0
             ? 1
@@ -222,23 +227,147 @@ internal sealed class TableLayout
         columns = Math.Max(1, columns);
 
         var stated = table.ColumnWidthValues;
-        if (stated.Count == columns)
-        {
-            // Word keeps a table inside the text column: a grid wider than the
-            // content box is scaled down column by column rather than hanging
-            // over the margin — the page shows what the text column shows.
-            double statedTotal = stated.Sum();
-            if (statedTotal > contentWidth && contentWidth > 0)
-            {
-                double scale = contentWidth / statedTotal;
-                return [.. stated.Select(width => width * scale)];
-            }
+        double[] widths = stated.Count == columns
+            ? [.. stated]
+            : AutoFitWidths(table, columns);
 
-            return [.. stated];
+        double total = widths.Sum();
+        if (total > contentWidth && contentWidth > 0)
+        {
+            double scale = contentWidth / total;
+            return [.. widths.Select(width => width * scale)];
         }
 
-        double each = contentWidth / columns;
-        return [.. Enumerable.Repeat(each, columns)];
+        return widths;
+    }
+
+    /// <summary>
+    /// Word sizes a column from its content when the grid states no complete widths:
+    /// the widest unbreakable span — the longest word's advance, an image's stated
+    /// width — in every cell that sits in the column, plus the cell margins. A merged
+    /// cell's span divides equally across the columns it covers, the simplification
+    /// this engine bounds; a column no content touches stands at its margins alone,
+    /// the way Word's collapsed empty column does.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The column is sized for the word to fit exactly, and a float subtraction can
+    /// leave the content an ulp short of it — the word the column was sized for would
+    /// wrap. A billionth of a point of slack guarantees the fit; it is invisible at
+    /// any zoom and changes no geometry a reader could see.
+    /// </para>
+    /// </remarks>
+    private double[] AutoFitWidths(WordTable table, int columns)
+    {
+        var margins = ResolveMargins(table);
+        var widths = new double[columns];
+
+        foreach (var row in table.Rows)
+        {
+            int column = 0;
+            foreach (var cell in row.Cells)
+            {
+                int span = Math.Max(1, cell.ColSpan);
+                double perColumn =
+                    (WidestUnbreakableSpan(cell) + margins.Left + margins.Right + AutofitSlackPt) / span;
+
+                for (int covered = column; covered < Math.Min(columns, column + span); covered++)
+                    widths[covered] = Math.Max(widths[covered], perColumn);
+
+                column += span;
+            }
+        }
+
+        return widths;
+    }
+
+    /// <summary>
+    /// The hair of slack an autofit column carries over the span it was sized for, so
+    /// the float subtraction of the margins can never leave the content an ulp short
+    /// and wrap the word the column exists to hold.
+    /// </summary>
+    private const double AutofitSlackPt = 1e-9;
+
+    /// <summary>
+    /// The widest unbreakable span a cell's content states: the longest word's advance
+    /// in its paragraphs' runs and hyperlinks, or an image's stated width. A nested
+    /// table states none here — its own autofit runs when the cell lays it out.
+    /// </summary>
+    private double WidestUnbreakableSpan(WordCell cell)
+    {
+        double widest = 0;
+
+        if (cell.Elements.Count > 0)
+        {
+            foreach (var element in cell.Elements)
+            {
+                switch (element)
+                {
+                    case WordParagraph paragraph:
+                        widest = Math.Max(widest, WidestRunWord(paragraph));
+                        break;
+                    case WordHyperlink hyperlink:
+                        widest = Math.Max(
+                            widest,
+                            WidestWord(
+                                new FontSpec(null, false, false, RunResolver.DefaultFontSizePt, 0),
+                                hyperlink.Text));
+                        break;
+                    case WordImage image:
+                        widest = Math.Max(widest, image.WidthPt ?? 0);
+                        break;
+                    // A rule, a note, a comment inside a cell: the QuestPDF path did not
+                    // render them there either, and neither does this one.
+                }
+            }
+        }
+        else if (!string.IsNullOrEmpty(cell.Text))
+        {
+            // The legacy text as the cell's own paragraph, resolved the way the cell
+            // lays it out — the autofit measures the face the content stands in.
+            var paragraph = new WordParagraph(cell.Text)
+            {
+                Bold = cell.Bold,
+                FontSize = cell.FontSize,
+                Color = cell.Color,
+            };
+
+            widest = WidestRunWord(paragraph);
+        }
+
+        return widest;
+    }
+
+    /// <summary>The widest word's advance across the paragraph's resolved runs.</summary>
+    private double WidestRunWord(WordParagraph paragraph)
+    {
+        var baseFormatting = RunResolver.ResolveBase(paragraph, _styles);
+        double widest = 0;
+
+        foreach (var run in paragraph.Runs)
+        {
+            var resolved = RunResolver.Resolve(run, paragraph, baseFormatting);
+            widest = Math.Max(widest, WidestWord(resolved.Font, resolved.Text));
+        }
+
+        return widest;
+    }
+
+    /// <summary>
+    /// The advance of the longest word in <paramref name="text"/>: a word the line
+    /// cannot break is what a column must hold whole. Spaces, tabs and line breaks
+    /// are the word boundaries, the ones the wrap rule breaks at.
+    /// </summary>
+    private double WidestWord(FontSpec font, string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return 0;
+
+        double widest = 0;
+        foreach (var word in text.Split([' ', '\t', '\n'], StringSplitOptions.RemoveEmptyEntries))
+            widest = Math.Max(widest, _measurer.MeasureWidth(font, word));
+
+        return widest;
     }
 
     /// <summary>The cell margins: the table's when it states them, Word's defaults otherwise.</summary>
