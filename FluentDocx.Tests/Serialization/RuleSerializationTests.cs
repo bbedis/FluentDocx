@@ -241,4 +241,172 @@ public class RuleSerializationTests
     }
 
     #endregion
+
+    #region Border weight (w:sz)
+
+    /// <summary>
+    /// Builds a one-paragraph document whose paragraph carries a bottom border with the
+    /// given eighths-of-a-point weight, loads it, and returns the loaded border.
+    /// </summary>
+    private static SideBorder LoadParagraphBottomBorder(uint? eighths)
+    {
+        using var ms = new MemoryStream();
+        using (var package = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+        {
+            var main = package.AddMainDocumentPart();
+
+            var bottom = new BottomBorder { Val = BorderValues.Single };
+            if (eighths is uint e)
+                bottom.Size = e;
+
+            var borders = new ParagraphBorders { BottomBorder = bottom };
+
+            var pPr = new ParagraphProperties { ParagraphBorders = borders };
+            var paragraph = new Paragraph(pPr, new Run(new Text("ruled")));
+
+            main.Document = new Document(new Body(paragraph));
+            main.Document!.Save();
+        }
+
+        ms.Seek(0, SeekOrigin.Begin);
+
+        var target = WordDocument.Create();
+        new OpenXmlDocxLoader().Load(target, ms);
+
+        var p = target.Elements.OfType<WordParagraph>().Single();
+        return p.BorderSides[WordBorderSide.Bottom];
+    }
+
+    [Fact]
+    public void ParagraphBorder_StatedWeight_IsReadIntoTheModel()
+    {
+        var border = LoadParagraphBottomBorder(12);
+
+        Assert.Equal(WordBorder.Single, border.Style);
+        Assert.Equal(1.5, border.WidthPt);
+    }
+
+    [Fact]
+    public void ParagraphBorder_NoStatedWeight_IsNull()
+    {
+        var border = LoadParagraphBottomBorder(null);
+
+        Assert.Null(border.WidthPt);
+    }
+
+    [Fact]
+    public void ParagraphBorder_StatedWeight_RoundTripsThroughSerialize()
+    {
+        using var ms = new MemoryStream();
+        using (var package = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+        {
+            var main = package.AddMainDocumentPart();
+
+            var bottom = new BottomBorder { Val = BorderValues.Single, Size = 10u };
+            var borders = new ParagraphBorders { BottomBorder = bottom };
+            var pPr = new ParagraphProperties { ParagraphBorders = borders };
+            var paragraph = new Paragraph(pPr, new Run(new Text("ruled")));
+
+            main.Document = new Document(new Body(paragraph));
+            main.Document!.Save();
+        }
+
+        ms.Seek(0, SeekOrigin.Begin);
+
+        var loaded = WordDocument.Create();
+        new OpenXmlDocxLoader().Load(loaded, ms);
+
+        var emitted = Render(loaded);
+        using var check = WordprocessingDocument.Open(new MemoryStream(emitted), false);
+        var p = check.MainDocumentPart!.Document!.Body!.Elements<Paragraph>().First();
+        var line = p.ParagraphProperties!.ParagraphBorders!.BottomBorder;
+
+        Assert.Equal(10u, line!.Size!.Value);
+    }
+
+    [Fact]
+    public void ParagraphBorder_UnstatedWeight_EmitsStyleDefault()
+    {
+        using var ms = new MemoryStream();
+        using (var package = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+        {
+            var main = package.AddMainDocumentPart();
+
+            var bottom = new BottomBorder { Val = BorderValues.Single };
+            var borders = new ParagraphBorders { BottomBorder = bottom };
+            var pPr = new ParagraphProperties { ParagraphBorders = borders };
+            var paragraph = new Paragraph(pPr, new Run(new Text("ruled")));
+
+            main.Document = new Document(new Body(paragraph));
+            main.Document!.Save();
+        }
+
+        ms.Seek(0, SeekOrigin.Begin);
+
+        var loaded = WordDocument.Create();
+        new OpenXmlDocxLoader().Load(loaded, ms);
+
+        var emitted = Render(loaded);
+        using var check = WordprocessingDocument.Open(new MemoryStream(emitted), false);
+        var p = check.MainDocumentPart!.Document!.Body!.Elements<Paragraph>().First();
+        var line = p.ParagraphProperties!.ParagraphBorders!.BottomBorder;
+
+        Assert.Equal(4u, line!.Size!.Value);
+    }
+
+    /// <summary>
+    /// Builds a one-table document with a bottom border at the given weight, loads it,
+    /// and returns the loaded table border.
+    /// </summary>
+    private static SideBorder LoadTableBottomBorder(uint? eighths)
+    {
+        using var ms = new MemoryStream();
+        using (var package = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+        {
+            var main = package.AddMainDocumentPart();
+
+            var bottom = new BottomBorder { Val = BorderValues.Single };
+            if (eighths is uint e)
+                bottom.Size = e;
+
+            var borders = new TableBorders { BottomBorder = bottom };
+            var properties = new TableProperties();
+            properties.AppendChild(borders);
+
+            var ooxmlTable = new Table();
+            ooxmlTable.AppendChild(properties);
+            ooxmlTable.AppendChild(new TableGrid(new GridColumn { Width = "2000" }));
+            ooxmlTable.AppendChild(new TableRow(
+                new TableCell(new Paragraph(new Run(new Text("Cell"))))));
+
+            main.Document = new Document(new Body(ooxmlTable));
+            main.Document!.Save();
+        }
+
+        ms.Seek(0, SeekOrigin.Begin);
+
+        var target = WordDocument.Create();
+        new OpenXmlDocxLoader().Load(target, ms);
+
+        var table = target.Elements.OfType<WordTable>().Single();
+        return table.BorderSides[WordBorderSide.Bottom];
+    }
+
+    [Fact]
+    public void TableBorder_StatedWeight_IsReadIntoTheModel()
+    {
+        var border = LoadTableBottomBorder(8);
+
+        Assert.Equal(1.0, border.WidthPt);
+    }
+
+    [Fact]
+    public void TableBorder_NoStatedWeight_IsNull()
+    {
+        var border = LoadTableBottomBorder(null);
+
+        Assert.Null(border.WidthPt);
+    }
+
+    #endregion
 }

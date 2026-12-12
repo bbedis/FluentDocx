@@ -1766,6 +1766,14 @@ internal sealed class StyleInheritance
         => IsHexColor(value) ? WordColor.FromHex(value!.TrimStart('#')) : WordColor.Black;
 
     /// <summary>
+    /// Reads <c>w:sz</c> off a border element: eighths of a point, the unit OOXML states
+    /// border weights in. Returns null when the source states none or states zero, so the
+    /// renderer falls back to the style's default weight.
+    /// </summary>
+    private static double? ReadBorderWidth(DocumentFormat.OpenXml.UInt32Value? size)
+        => size?.Value is uint eighths && eighths > 0 ? eighths / 8.0 : null;
+
+    /// <summary>
     /// True when the value is a six-digit hexadecimal colour. OOXML spells "no colour"
     /// as <c>auto</c> on both <c>w:color</c> and <c>w:fill</c>, and an <c>auto</c> or a
     /// truncated value must not be read as one.
@@ -1815,7 +1823,8 @@ internal sealed class StyleInheritance
                     if (style is null) continue;
 
                     wordTable.BorderSides[side] = new SideBorder(
-                        style.Value, ReadBorderColour(border.Color?.ToString()));
+                        style.Value, ReadBorderColour(border.Color?.ToString()),
+                        ReadBorderWidth(border.Size));
                 }
             }
 
@@ -2072,7 +2081,8 @@ internal sealed class StyleInheritance
             if (style is null)
                 continue;
 
-            into[side] = new SideBorder(style.Value, ReadBorderColour(border.Color?.ToString()));
+            into[side] = new SideBorder(style.Value, ReadBorderColour(border.Color?.ToString()),
+                ReadBorderWidth(border.Size));
         }
     }
 
@@ -2114,7 +2124,8 @@ internal sealed class StyleInheritance
             if (style is null)
                 continue;
 
-            borders[side] = new SideBorder(style.Value, ReadBorderColour(border.Color?.ToString()));
+            borders[side] = new SideBorder(style.Value, ReadBorderColour(border.Color?.ToString()),
+                ReadBorderWidth(border.Size));
         }
 
         return borders;

@@ -4,13 +4,15 @@ using SkiaSharp;
 namespace FluentDocx.Rendering;
 
 /// <summary>
-/// A border as the table layout resolved it: the style and the colour, the two things
-/// the renderer needs. Mirrors the model's internal <c>SideBorder</c> in public types so
-/// the laid-out table carries nothing internal across the seam.
+/// A border as the table layout resolved it: the style, the colour and the weight — the
+/// three things the renderer needs. Mirrors the model's internal <c>SideBorder</c> in
+/// public types so the laid-out table carries nothing internal across the seam.
 /// </summary>
 /// <param name="Style">The line's style; <see cref="WordBorder.None"/> draws nothing.</param>
 /// <param name="Color">The line's colour, or null for black.</param>
-internal readonly record struct CellBorder(WordBorder Style, WordColor? Color);
+/// <param name="WidthPt">The line weight in points from <c>w:sz</c>, or null when the
+/// source states none — the renderer falls back to the style's default weight.</param>
+internal readonly record struct CellBorder(WordBorder Style, WordColor? Color, double? WidthPt = null);
 
 /// <summary>
 /// One laid-out cell: where it sits in the table, how tall it is, what it carries and
@@ -384,11 +386,11 @@ internal sealed class TableLayout
     /// <summary>The table's own border on one side, or a style of none.</summary>
     private static CellBorder Frame(WordTable table, WordBorderSide side) =>
         table.BorderSides.TryGetValue(side, out var border)
-            ? new CellBorder(border.Style, border.Color)
+            ? new CellBorder(border.Style, border.Color, border.WidthPt)
             : default;
 
     /// <summary>The model's resolved side border in the renderer's public-typed one.</summary>
-    private static CellBorder ToCellBorder(SideBorder border) => new(border.Style, border.Color);
+    private static CellBorder ToCellBorder(SideBorder border) => new(border.Style, border.Color, border.WidthPt);
 
     /// <summary>
     /// Lays one row out in two passes: the merge walk places continuations where an

@@ -973,7 +973,9 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         => new T
         {
             Val = ToBorderValues(border.Style),
-            Size = BorderEighths(border.Style),
+            Size = border.WidthPt is double w
+                ? (uint)Math.Round(w * 8)
+                : BorderEighths(border.Style),
             Color = border.Color?.Hex ?? "000000",
         };
 
