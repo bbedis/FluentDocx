@@ -842,35 +842,46 @@ both are top-of-page slices — p13's whole page carries the same content as the
 shifted ~47 px up, and p3's rule gap is a placement question, not a line-box one. Recorded,
 not chased here.
 
-## 21. The p13 shift and the p3 rule (2026-12-12): chased — both are metric residue
+## 21. The p13 shift and the p3 rule (2026-12-12): chased — page-start baseline, not line pitch
 
 The two open slices from §20 were chased against the Word pages at 300 dpi.
 
 **The p13 top-of-page shift is not a spacing-before bug.** The CV declares zero
 `w:spacing before/after` anywhere — `document.xml` carries only five `w:line="280"`
 line-spacing declarations (on headings), `styles.xml` states none, and `docDefaults`
-is empty. The 47 px (11.3 pt) shift is a **metric-driven pagination cascade**:
+is empty. The 47 px (11.3 pt) shift is a **pagination cascade driven by a sub-point
+page-start baseline difference**:
 
-1. On p11, the "Analyse/concernant" paragraph (Arial 11 pt, two lines) plus the empty
-   paragraph before it need ~159 px. Word's p11 has 157 px left — it does not fit, so
-   the paragraph moves to p12.
-2. The engine's Skia line metrics for Arial 11 pt are slightly shorter than Word's;
-   the same pair needs ~153 px and fits. It stays on p11.
-3. The cascade: the engine's p12 is missing those two lines at its top, so it ends
+1. **Line pitch is identical.** Measured at 300 dpi from both sides' PNGs: Trebuchet
+   MS 12 pt stands at a median 58 px (13.92 pt) pitch on p2; Arial 11 pt at 53 px
+   (12.72 pt) on p12 — the engine and Word agree to the pixel on both faces. The
+   earlier reading ("Skia's line metrics stand short") is wrong and is corrected here.
+2. **The page-start baseline differs by ~2 px.** The engine's first ink on p11 stands
+   at row 303; Word's at 305. Skia's ascent for the page's first face (Trebuchet MS
+   12 pt) places the first baseline ~0.5 pt (2 px) higher than Word's. Over the page
+   the pitch is identical, so the difference does not accumulate — but it leaves the
+   engine ~2 px more room at the content-box bottom than Word has.
+3. **The borderline fit flips.** The "Analyse/concernant" paragraph (Arial 11 pt, two
+   lines) plus the empty paragraph before it need ~159 px. Word's p11 has 157 px
+   left — it does not fit, so the paragraph moves to p12. The engine's p11 has 159 px
+   left (2 px more, from the page-start difference) — it fits, by a hair.
+4. **The cascade:** the engine's p12 is missing those two lines at its top, so it ends
    ~127 px higher than Word's. The empty paragraph before p13's opener then fits on
    the engine's p12 (invisible) but not on Word's p12 — Word places it on p13, pushing
    p13's content down by one line. The engine's p13 starts at the margin instead.
 
 The band structure of p13 is identical on both sides (same heights, same order) — only
-the starting Y differs. The root cause is the same as §20 item 3: Skia's line metrics
-stand short of Word's for the same face and size.
+the starting Y differs. The root cause is the page-start baseline: Skia's ascent for
+the first face places the first baseline a fraction of a point higher than Word's,
+and a borderline paragraph at the page bottom flips on that fraction.
 
 **The p3 rule: the vertical offset is the same residue; the thickness is antialiasing.**
 The rule is a paragraph bottom border (`w:pBdr/w:bottom w:val="single" w:sz="4"`,
 0.5 pt). The engine draws it at the correct weight — the 1 px thickness difference
 (3 px vs 2 px at 300 dpi) is antialiasing bleed at the `< 200` luminance threshold,
 not a calculation error. The 6 px vertical offset accumulates over the ~290 px of
-content between the page's first band and the rule — the same metric residue as p13.
+content between the page's first band and the rule — the same page-start baseline
+residue as p13, compounded over more lines.
 
 **The fix that was available: `w:sz` end-to-end.** The loader read border style and
 colour but discarded `w:sz`; the renderer hardcoded 0.5 pt (1.5 pt for Thick). A
@@ -883,8 +894,10 @@ the round-trip, and the fallback. The CV itself declares 0.5 pt — the engine's
 default — so its output does not move; the fix is for documents that state other
 weights.
 
-**What remains:** the metric residue itself (items 3–4 of the original list). Skia's
-advances and line metrics differ from Word's at the sub-line level, and the difference
-cascades through pagination. Closing it would require matching Skia's font metrics to
-Word's for every face — a measurement-table effort, not a bounded slice. The p13 and p3
-slices are explained and bounded; the residue they expose is the same open problem.
+**What remains:** the page-start baseline residue. Skia's ascent for a given face
+places the first baseline a fraction of a point from where Word places it; the
+fraction is too small to see per-line (pitch is identical) but large enough to flip
+borderline fit decisions at the page bottom and to offset rules and content by a few
+pixels over a page. Closing it would require matching Skia's font ascent/descent to
+Word's for every face — a measurement-table effort, not a bounded slice. The p13 and
+p3 slices are explained and bounded; the residue they expose is the same open problem.
