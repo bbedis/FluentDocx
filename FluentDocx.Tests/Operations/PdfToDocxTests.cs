@@ -1,5 +1,6 @@
 using FluentDocx.Model;
 using FluentDocx.Serialization;
+using SkiaSharp;
 using UglyToad.PdfPig;
 
 namespace FluentDocx.Tests.Operations;
@@ -17,11 +18,22 @@ public sealed class PdfToDocxTests : IDisposable
     private readonly string _tempDir =
         Path.Combine(Path.GetTempPath(), "fluentdocx-g1-tests-" + Guid.NewGuid().ToString("N"));
 
+    private const string OnePixelPng =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
     private static byte[] ExportPdf(WordDocument doc)
     {
         using var stream = new MemoryStream();
         new SkiaPdfExporter().Export(doc, stream);
         return stream.ToArray();
+    }
+
+    private static byte[] MakeJpeg()
+    {
+        using var surface = SKSurface.Create(new SKImageInfo(4, 4));
+        using var image = surface.Snapshot();
+        using var data = image.Encode(SKEncodedImageFormat.Jpeg, 90);
+        return data.ToArray();
     }
 
     public void Dispose()
@@ -151,6 +163,57 @@ public sealed class PdfToDocxTests : IDisposable
         var paragraph = Assert.Single(reloaded.Elements.OfType<WordParagraph>());
         Assert.Equal("Round trip.", paragraph.FullText);
         Assert.Equal(16.0, paragraph.Runs[0].FontSize);
+    }
+
+    [Fact]
+    public void LoadPdf_recovers_a_png_image_with_its_placement()
+    {
+        var doc = WordDocument.Create();
+        doc.AddImage(Convert.FromBase64String(OnePixelPng), "png", 10, 10);
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(ExportPdf(doc)));
+
+        var image = Assert.Single(reconstructed.Elements.OfType<WordImage>());
+        Assert.NotEmpty(image.Data);
+        Assert.Equal("png", image.Format);
+        // The placement in points, within the rounding the PDF carries.
+        Assert.InRange(image.WidthPt!.Value, 9, 11);
+        Assert.InRange(image.HeightPt!.Value, 9, 11);
+    }
+
+    [Fact]
+    public void LoadPdf_recovers_a_jpeg_image()
+    {
+        // The exporter decodes and re-encodes (SKImage.FromEncodedData), so the PDF
+        // may carry the JPEG directly or as a re-encoded bitmap — either door must
+        // recover the image; the format is whatever the PDF carried.
+        var doc = WordDocument.Create();
+        doc.AddImage(MakeJpeg(), "jpeg", 12, 12);
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(ExportPdf(doc)));
+
+        var image = Assert.Single(reconstructed.Elements.OfType<WordImage>());
+        Assert.NotEmpty(image.Data);
+        Assert.Contains(image.Format, new[] { "png", "jpeg" });
+    }
+
+    [Fact]
+    public void LoadPdf_interleaves_an_image_at_its_place_in_the_flow()
+    {
+        var doc = WordDocument.Create();
+        doc.AddParagraph(r => r.FontSize(18).Text("Above the image."));
+        doc.AddImage(Convert.FromBase64String(OnePixelPng), "png", 10, 10);
+        doc.AddParagraph(r => r.FontSize(12).Text("Below the image."));
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(ExportPdf(doc)));
+
+        var elements = reconstructed.Elements.ToList();
+        Assert.Equal(3, elements.Count);
+        Assert.IsType<WordParagraph>(elements[0]);
+        Assert.IsType<WordImage>(elements[1]);
+        Assert.IsType<WordParagraph>(elements[2]);
+        Assert.Equal("Above the image.", ((WordParagraph)elements[0]).FullText);
+        Assert.Equal("Below the image.", ((WordParagraph)elements[2]).FullText);
     }
 
     [Fact]
