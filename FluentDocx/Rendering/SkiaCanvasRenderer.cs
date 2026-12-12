@@ -278,7 +278,7 @@ internal sealed class SkiaCanvasRenderer
     }
 
     /// <summary>The model's resolved side border in the renderer's public-typed one.</summary>
-    private static CellBorder ToCellBorder(SideBorder border) => new(border.Style, border.Color);
+    private static CellBorder ToCellBorder(SideBorder border) => new(border.Style, border.Color, border.WidthPt);
 
     /// <summary>Draws one laid-out line at <c>(x, y)</c>: every fragment in its ink.</summary>
     private void RenderLine(SKCanvas canvas, LaidLine line, double x, double y)
@@ -441,7 +441,7 @@ internal sealed class SkiaCanvasRenderer
         if (border.Style == WordBorder.None)
             return;
 
-        double thickness = border.Style == WordBorder.Thick ? 1.5 : 0.5;
+        double thickness = border.WidthPt ?? (border.Style == WordBorder.Thick ? 1.5 : 0.5);
 
         using var paint = new SKPaint
         {

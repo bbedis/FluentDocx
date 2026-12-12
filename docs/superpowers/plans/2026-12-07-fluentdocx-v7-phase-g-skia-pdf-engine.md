@@ -841,3 +841,50 @@ p10 5.53 → 5.30, p11 12.62 → 9.75, p12 12.98 → 11.62. Pages without break 
 both are top-of-page slices — p13's whole page carries the same content as the Word page
 shifted ~47 px up, and p3's rule gap is a placement question, not a line-box one. Recorded,
 not chased here.
+
+## 21. The p13 shift and the p3 rule (2026-12-12): chased — both are metric residue
+
+The two open slices from §20 were chased against the Word pages at 300 dpi.
+
+**The p13 top-of-page shift is not a spacing-before bug.** The CV declares zero
+`w:spacing before/after` anywhere — `document.xml` carries only five `w:line="280"`
+line-spacing declarations (on headings), `styles.xml` states none, and `docDefaults`
+is empty. The 47 px (11.3 pt) shift is a **metric-driven pagination cascade**:
+
+1. On p11, the "Analyse/concernant" paragraph (Arial 11 pt, two lines) plus the empty
+   paragraph before it need ~159 px. Word's p11 has 157 px left — it does not fit, so
+   the paragraph moves to p12.
+2. The engine's Skia line metrics for Arial 11 pt are slightly shorter than Word's;
+   the same pair needs ~153 px and fits. It stays on p11.
+3. The cascade: the engine's p12 is missing those two lines at its top, so it ends
+   ~127 px higher than Word's. The empty paragraph before p13's opener then fits on
+   the engine's p12 (invisible) but not on Word's p12 — Word places it on p13, pushing
+   p13's content down by one line. The engine's p13 starts at the margin instead.
+
+The band structure of p13 is identical on both sides (same heights, same order) — only
+the starting Y differs. The root cause is the same as §20 item 3: Skia's line metrics
+stand short of Word's for the same face and size.
+
+**The p3 rule: the vertical offset is the same residue; the thickness is antialiasing.**
+The rule is a paragraph bottom border (`w:pBdr/w:bottom w:val="single" w:sz="4"`,
+0.5 pt). The engine draws it at the correct weight — the 1 px thickness difference
+(3 px vs 2 px at 300 dpi) is antialiasing bleed at the `< 200` luminance threshold,
+not a calculation error. The 6 px vertical offset accumulates over the ~290 px of
+content between the page's first band and the rule — the same metric residue as p13.
+
+**The fix that was available: `w:sz` end-to-end.** The loader read border style and
+colour but discarded `w:sz`; the renderer hardcoded 0.5 pt (1.5 pt for Thick). A
+document declaring any other weight drew at the wrong thickness. Fixed: `SideBorder`
+and `CellBorder` carry `WidthPt` (nullable, points); the loader reads `w:sz` (eighths
+of a point → points) at all three border sites (paragraph, cell, table); the serializer
+writes the stated weight back when present and falls back to the style default when
+not; the renderer uses `WidthPt ?? styleDefault`. Six tests pin the read, the write,
+the round-trip, and the fallback. The CV itself declares 0.5 pt — the engine's former
+default — so its output does not move; the fix is for documents that state other
+weights.
+
+**What remains:** the metric residue itself (items 3–4 of the original list). Skia's
+advances and line metrics differ from Word's at the sub-line level, and the difference
+cascades through pagination. Closing it would require matching Skia's font metrics to
+Word's for every face — a measurement-table effort, not a bounded slice. The p13 and p3
+slices are explained and bounded; the residue they expose is the same open problem.
