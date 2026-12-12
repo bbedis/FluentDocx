@@ -4,15 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## State
 
-Build from zero, green on net10 (amended 2026-12-08: net8/9 dropped — they only produced Pkcs TFM warnings and nothing tests them). The library covers v3.2 fully:
-paragraphs, headings (1–9), tables with borders, cell shading, col-span, repeat header / cell config, per-paragraph and per-cell formatting (bold / italic / size / font name / color / alignment / spacing), document-global header & footer with PAGE/NUMPAGES fields, section breaks, images, hyperlinks, bulleted & numbered lists, named styles, document properties, template token replace, and multi-document merge — across both `.docx` and `.pdf`.
+Build from zero, green on net10 (amended 2026-12-08: net8/9 dropped — they only produced Pkcs TFM warnings and nothing tests them). The v7 plan (phases A–G) is complete and merged on main (2026-12-12). The library covers: paragraphs, headings (1–9), tables (per-side borders, cell shading, col/row span, repeat header, cell config, margins, alignment, autofit), run- and paragraph-level formatting (bold / italic / size / font name / color / alignment / spacing, underline + underline styles, strike, super/subscript, highlight, character spacing, the fourteen run decorations — the python-docx parity set), rules, watermarks, document-global **and per-section** headers & footers with PAGE/NUMPAGES fields, section breaks with per-section geometry and chrome, images, hyperlinks (body-level and run-level), bulleted & numbered lists, named styles, document properties (the full OPC core-properties set), fields, bookmarks, footnotes/endnotes, comments, content controls, table of contents, tracked changes, template token replace + `{{#each}}`/`{{#if}}` blocks + schema inspection, multi-document merge, split by section, compare, redaction, deterministic serialisation, CMS/PKCS#7 signatures, HTML/Markdown conversion, and the Skia PDF layout engine — across both `.docx` and `.pdf`. Suite: 1111 + 57 tests green (measured 2026-12-12); line coverage 97.5% (last measured 2026-12-12, Phase G §19; gate ≥ 95%).
 
 Design docs are the source of truth under `docs/superpowers/`:
 v1: `2026-11-20-fluentdocx-design.md`, v2 slice 1:
-`2026-11-22-fluentdocx-v2-headers-footers-design.md`.
-The v7 Phase G Skia PDF engine and its Word-fidelity fixes are merged on main; the slice record,
-the eyeball comparisons and what remains (widow/orphan, table autofit, shaping-aware measurement,
-section chrome) live in `docs/superpowers/plans/2026-12-07-fluentdocx-v7-phase-g-skia-pdf-engine.md`.
+`2026-11-22-fluentdocx-v2-headers-footers-design.md`,
+v7: `2026-12-06-fluentdocx-v7-plan.md`,
+v7 Phase G (the Skia PDF engine): `2026-12-07-fluentdocx-v7-phase-g-skia-pdf-engine.md` — the slice record, the eyeball comparisons, and the font-metrics residue (§23: Skia's font metrics against Word's, confirmed unbounded — a per-face line-metrics table effort, open by decision) live there. What remains unbuilt: **PDF → DOCX** (§G.1), the **DOCX → image public surface** (§G.2 — the renderer can already do it), a **`PageSetup` authoring API**, and the **font-bundling direction** (§G.4).
 
 ## Goal
 
@@ -52,31 +50,45 @@ The **in-memory document model is the source of truth**. Two serializers consume
 (`Replace("{{key}}")`) handles fragmented runs across multiple `<w:r>` elements.
 
 The element hierarchy: `WordDocument` → `List<WordElement>` where each element is one of:
-`WordParagraph`, `WordTable`, `WordImage`, `WordHyperlink`, `WordListItem`, `WordSection`.
-Tables contain `WordRow`s; rows contain `WordCell`s. All support polymorphic `ApplyTo(target)` for clone-based merge and `Accept(visitor, container)` for rendering.
+`WordParagraph`, `WordTable`, `WordImage`, `WordHyperlink`, `WordListItem`, `WordRule`,
+`WordField`, `WordBookmark`, `WordComment`, `WordContentControl`, `WordFootnote`,
+`WordEndnote`, `WordRevision`, `WordTableOfContents`, `WordSection` (internal — reached via
+`AddSection()` and the loader). Tables contain `WordRow`s; rows contain `WordCell`s. All
+support polymorphic `ApplyTo(target)` for clone-based merge and `Accept(visitor, container)`
+for rendering. Headers/footers carry `WordPageContent` (internal), built through the
+`Header(...)`/`Footer(...)` fluent builders.
 
 ## Public API surface (reference)
 
 | Category | Methods / Types |
 |---|---|
-| **Create** | `WordDocument.Create()`, `WordDocument.Create(path)` |
-| **Load** | `WordDocument.Load(path)`, `WordDocument.Load(stream)`, `WordDocument.LoadAsync(path)` — loads an existing `.docx` into the model |
-| **Merge** | `WordDocument.Merge(paths...)` — merges multiple `.docx` files; `MergeAsync(paths...)` — async variant |
+| **Create** | `WordDocument.Create()`, `WordDocument.Create(path)`, both with an `EngineOptions` overload |
+| **Load** | `WordDocument.Load(path)`, `WordDocument.Load(stream)`, `WordDocument.LoadAsync(path)` — loads an existing `.docx` into the model; all with an `EngineOptions` overload |
+| **Merge** | `WordDocument.Merge(paths...)` — merges multiple `.docx` files; `MergeAsync(paths...)` — async variant; `Append(other)` — appends another document's elements |
+| **Orientation** | `Landscape()`, `Portrait()` |
+| **Watermark** | `SetWatermark(text, color?, fontSize?)`, `ClearWatermark()` |
 | **Headings** | `AddHeading(text, level)` |
 | **Paragraphs** | `AddParagraph(text)`, `AddParagraph(p => {…})`, `AddParagraph(r => r.Bold().Text("…"))` |
 | **Tables** | `AddTable(t => { t.AddRow(…).AddRow(…).ColumnWidths(…).Borders(…).RepeatHeader(); })` |
 | **Rows / Cells** | `row.AddCell(text)`, `row.AddCell(c => c.Bold = true)` |
+| **Rules** | `AddRule()`, `AddRule(weight, color?)`, `AddRule(r => {…})` |
 | **Header / Footer** | `Header(h => h.AlignCenter().Text("…").PageNumber())`, `Footer(…)` |
-| **Section** | `AddSection()` — new page break |
+| **Section** | `AddSection()` — new section on a fresh page; a loaded `WordSection` carries its own geometry, chrome distances and header/footer content (round-trip; no public authoring API for it yet) |
 | **Images** | `AddImage(path)`, `AddImage(bytes, format)` with optional width/height |
-| **Hyperlinks** | `AddHyperlink(text, url)` |
-| **Lists** | `AddBullet(text)`, `AddNumber(text)` |
+| **Hyperlinks** | `AddHyperlink(text, url)`; run-level `r.Hyperlink(url)` — serialized as a `w:hyperlink` around the run |
+| **Lists** | `AddBullet(text)`, `AddNumber(text)`, `AddBullet(item => {…})` |
+| **Notes / Comments** | `AddFootnote(text)`, `AddEndnote(text)`, `AddComment(text)`, `AddComment(c => {…})` |
+| **Extended elements** | `AddElements([...])` — `WordField`, `WordBookmark`, `WordContentControl`, `WordTableOfContents`, `WordRevision` |
 | **Styles** | `Style(name, s => { s.Bold = true; … })` + `p.StyleName = "name"` |
-| **Properties** | `Properties(p => { p.Author = "…"; … })` |
-| **Template** | `Replace(key, value)`, `Merge<T>(records, fill, outputPath, ext)` — `MergeAsync<T>` (async batch) |
+| **Properties** | `Properties(p => { p.Author = "…"; … })`, `PropertiesModel` |
+| **Template** | `Replace(key, value)`, `ApplyTemplate(data)`, `InspectTemplate()`, `Merge<T>(records, fill, outputPath, ext)` — `MergeAsync<T>` (async batch) |
+| **Operations** | `SplitBySection()`, `CompareWith(other)`, `AcceptTrackedChanges()`, `RejectTrackedChanges()` |
+| **Signatures** | `DocumentSignature.Sign`/`Verify` (bytes), `SignFile`/`VerifyFile` (paths) — detached CMS/PKCS#7 |
+| **Conversion** | `ToHtml()`, `ToMarkdown()` |
 | **Redact** | `Redact(selector)` — redacts text matching the selector function |
 | **Save** | `Save()`, `SaveAs(path)`, `SavePdf(path)` — route by extension, sync |
 | **SaveAsync** | `SaveAsync()`, `SaveAsAsync(path)`, `SavePdfAsync(path)` — same as sync but returns `Task` |
+| **Engine options** | `EngineOptions` record (`init`-only): `Docx`, `Pdf`, `DocxLoader`, `Redactor` seams, per document |
 
 ## Quality Gate
 
@@ -95,6 +107,9 @@ Tables contain `WordRow`s; rows contain `WordCell`s. All support polymorphic `Ap
 
 ## Sample project coverage note
 
-The `FluentDocx.Samples` project demonstrates only a small subset of the API
-(heading, simple paragraph, header/footer, table via params rows, section break, save).
-For full usage patterns see the README.md or the model classes under `FluentDocx/Model/`.
+The `FluentDocx.Samples` project demonstrates the **whole public surface** from another
+assembly with no `InternalsVisibleTo` — the portability proof (heading levels 1–9, paragraph
+and run formatting, tables, header/footer, sections, images, hyperlinks, lists, rules,
+watermarks, notes/comments, extended elements, styles, properties, templates, operations,
+signatures, conversion, saves). Artifacts land in `samples-output/`. For full usage patterns
+see the README.md or the model classes under `FluentDocx/Model/`.
