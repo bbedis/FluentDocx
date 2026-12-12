@@ -2082,9 +2082,18 @@ internal sealed class StyleInheritance
                 continue;
 
             into[side] = new SideBorder(style.Value, ReadBorderColour(border.Color?.ToString()),
-                ReadBorderWidth(border.Size));
+                ReadBorderWidth(border.Size), ReadBorderSpace(border.Space));
         }
     }
+
+    /// <summary>
+    /// Reads <c>w:space</c> — the gap in points between the text and the line's near edge.
+    /// A stated zero is kept as stated; a side that states none reads as
+    /// <see langword="null"/> and the renderer draws it tight, the answer the engine gave
+    /// before the attribute was read.
+    /// </summary>
+    private static double? ReadBorderSpace(DocumentFormat.OpenXml.UInt32Value? space)
+        => space?.Value is uint points ? points : null;
 
     /// <summary>
     /// Reads the cell's own <c>w:tcBorders</c>: the four edges, each as the style and

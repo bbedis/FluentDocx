@@ -246,9 +246,10 @@ public class RuleSerializationTests
 
     /// <summary>
     /// Builds a one-paragraph document whose paragraph carries a bottom border with the
-    /// given eighths-of-a-point weight, loads it, and returns the loaded border.
+    /// given eighths-of-a-point weight and text-to-line gap, loads it, and returns the
+    /// loaded border.
     /// </summary>
-    private static SideBorder LoadParagraphBottomBorder(uint? eighths)
+    private static SideBorder LoadParagraphBottomBorder(uint? eighths, uint? space = null)
     {
         using var ms = new MemoryStream();
         using (var package = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
@@ -258,6 +259,8 @@ public class RuleSerializationTests
             var bottom = new BottomBorder { Val = BorderValues.Single };
             if (eighths is uint e)
                 bottom.Size = e;
+            if (space is uint s)
+                bottom.Space = s;
 
             var borders = new ParagraphBorders { BottomBorder = bottom };
 
@@ -406,6 +409,88 @@ public class RuleSerializationTests
         var border = LoadTableBottomBorder(null);
 
         Assert.Null(border.WidthPt);
+    }
+
+    #endregion
+
+    #region Border spacing (w:space)
+
+    [Fact]
+    public void ParagraphBorder_StatedSpace_IsReadIntoTheModel()
+    {
+        var border = LoadParagraphBottomBorder(4, space: 2);
+
+        Assert.Equal(WordBorder.Single, border.Style);
+        Assert.Equal(0.5, border.WidthPt);
+        Assert.Equal(2.0, border.SpacePt);
+    }
+
+    [Fact]
+    public void ParagraphBorder_NoStatedSpace_IsNull()
+    {
+        var border = LoadParagraphBottomBorder(4);
+
+        Assert.Null(border.SpacePt);
+    }
+
+    [Fact]
+    public void ParagraphBorder_StatedSpace_RoundTripsThroughSerialize()
+    {
+        using var ms = new MemoryStream();
+        using (var package = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+        {
+            var main = package.AddMainDocumentPart();
+
+            var bottom = new BottomBorder { Val = BorderValues.Single, Size = 4u, Space = 1u };
+            var borders = new ParagraphBorders { BottomBorder = bottom };
+            var pPr = new ParagraphProperties { ParagraphBorders = borders };
+            var paragraph = new Paragraph(pPr, new Run(new Text("ruled")));
+
+            main.Document = new Document(new Body(paragraph));
+            main.Document!.Save();
+        }
+
+        ms.Seek(0, SeekOrigin.Begin);
+
+        var loaded = WordDocument.Create();
+        new OpenXmlDocxLoader().Load(loaded, ms);
+
+        var emitted = Render(loaded);
+        using var check = WordprocessingDocument.Open(new MemoryStream(emitted), false);
+        var p = check.MainDocumentPart!.Document!.Body!.Elements<Paragraph>().First();
+        var line = p.ParagraphProperties!.ParagraphBorders!.BottomBorder;
+
+        Assert.Equal(1u, line!.Space!.Value);
+    }
+
+    [Fact]
+    public void ParagraphBorder_UnstatedSpace_EmitsNoAttribute()
+    {
+        using var ms = new MemoryStream();
+        using (var package = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+        {
+            var main = package.AddMainDocumentPart();
+
+            var bottom = new BottomBorder { Val = BorderValues.Single };
+            var borders = new ParagraphBorders { BottomBorder = bottom };
+            var pPr = new ParagraphProperties { ParagraphBorders = borders };
+            var paragraph = new Paragraph(pPr, new Run(new Text("ruled")));
+
+            main.Document = new Document(new Body(paragraph));
+            main.Document!.Save();
+        }
+
+        ms.Seek(0, SeekOrigin.Begin);
+
+        var loaded = WordDocument.Create();
+        new OpenXmlDocxLoader().Load(loaded, ms);
+
+        var emitted = Render(loaded);
+        using var check = WordprocessingDocument.Open(new MemoryStream(emitted), false);
+        var p = check.MainDocumentPart!.Document!.Body!.Elements<Paragraph>().First();
+        var line = p.ParagraphProperties!.ParagraphBorders!.BottomBorder;
+
+        Assert.Null(line!.Space);
     }
 
     #endregion

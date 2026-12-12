@@ -842,7 +842,7 @@ both are top-of-page slices — p13's whole page carries the same content as the
 shifted ~47 px up, and p3's rule gap is a placement question, not a line-box one. Recorded,
 not chased here.
 
-## 21. The p13 shift and the p3 rule (2026-12-12): chased — page-start baseline, not line pitch
+## 21. The p13 shift and the p3 rule (2026-12-12): chased — p13 is the page-start baseline; p3 was `w:space`
 
 The two open slices from §20 were chased against the Word pages at 300 dpi.
 
@@ -875,13 +875,28 @@ the starting Y differs. The root cause is the page-start baseline: Skia's ascent
 the first face places the first baseline a fraction of a point higher than Word's,
 and a borderline paragraph at the page bottom flips on that fraction.
 
-**The p3 rule: the vertical offset is the same residue; the thickness is antialiasing.**
-The rule is a paragraph bottom border (`w:pBdr/w:bottom w:val="single" w:sz="4"`,
-0.5 pt). The engine draws it at the correct weight — the 1 px thickness difference
-(3 px vs 2 px at 300 dpi) is antialiasing bleed at the `< 200` luminance threshold,
-not a calculation error. The 6 px vertical offset accumulates over the ~290 px of
-content between the page's first band and the rule — the same page-start baseline
-residue as p13, compounded over more lines.
+**The p3 rule: `w:space` was dropped — fixed; the thickness is antialiasing.**
+The page-start-baseline explanation above was tried for p3 as well and is **wrong**:
+p3's first ink band stands at rows 302–410 on *both* sides, so
+the page-start cannot be it — the divergence arises inside the ~290 px inkless gap
+between the first band and the rule, and the layout probe attributes it to a single
+cause. The rule is a paragraph bottom border (`w:pBdr/w:bottom w:val="single"
+w:sz="4" w:space="1"`, 0.5 pt). Word holds a paragraph rule off the text by `w:space`
+points — the gap Word itself writes is 1 pt — and draws the line's near edge there;
+the engine drew the stroke *centred on the paragraph's bottom edge*, ignoring the
+attribute entirely (nothing in the codebase read `w:space`). The measured numbers fit:
+the engine's stroke top stood at 700.5 px, Word's at 706.0 px — 5.5 px ≈ 1 pt (the
+space) + 0.25 pt (centred-vs-edge) + subpixel. Fixed: the loader reads `w:space`
+(points) into `SideBorder.SpacePt`; the renderer holds every paragraph-border side off
+the text by `space + thickness/2`, so the near edge lands where Word's does; the
+serializer writes the stated gap back. After the fix the engine's rule rows are
+705–707 against Word's 706–707 — the residual 0.34 px is antialiasing bleed at the
+`< 200` threshold, and the 1 px thickness difference (3 px vs 2 px) was always that,
+not a calculation error. The read is scoped to paragraph borders: the cell and table
+paths do not read `w:space` (the CV states none there, and table-to-text spacing is a
+different fidelity question), and a side that states no gap is drawn tight — Word's
+default for an omitted `w:space` was not measured, so the engine keeps the answer it
+gave before. Four tests pin the read, the null, the round-trip and the omitted case.
 
 **The fix that was available: `w:sz` end-to-end.** The loader read border style and
 colour but discarded `w:sz`; the renderer hardcoded 0.5 pt (1.5 pt for Thick). A
@@ -894,10 +909,11 @@ the round-trip, and the fallback. The CV itself declares 0.5 pt — the engine's
 default — so its output does not move; the fix is for documents that state other
 weights.
 
-**What remains:** the page-start baseline residue. Skia's ascent for a given face
-places the first baseline a fraction of a point from where Word places it; the
+**What remains:** the page-start baseline residue — and only that. The p3 rule slice
+is closed by the `w:space` fix above. What is left is Skia's ascent for a given face
+placing the first baseline a fraction of a point from where Word places it: the
 fraction is too small to see per-line (pitch is identical) but large enough to flip
-borderline fit decisions at the page bottom and to offset rules and content by a few
-pixels over a page. Closing it would require matching Skia's font ascent/descent to
-Word's for every face — a measurement-table effort, not a bounded slice. The p13 and
-p3 slices are explained and bounded; the residue they expose is the same open problem.
+borderline fit decisions at the page bottom (the p13 cascade) and to contribute to the
+mean per-page pixel residue. Closing it would require matching Skia's font
+ascent/descent to Word's for every face — a measurement-table effort, not a bounded
+slice.
