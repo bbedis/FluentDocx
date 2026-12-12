@@ -954,3 +954,49 @@ baseline (the p13 cascade), the break-face line box (the p11 gaps), and the adva
 and antialiasing behind the mean. Those are one problem — Skia's font metrics against
 Word's — and closing it is a per-face measurement-table effort, recorded here and left
 open by decision, not by oversight.
+
+## 23. The font-metrics residue re-examined (2026-12-12): chased — confirmed unbounded, with the reason evidenced
+
+The product owner directed the §21/§22 residue be chased rather than left as a qualitative
+description. The question put to a throwaway probe (deleted after the run, as §18's probes
+were) was the one that decides whether a bounded fix exists at all: **is there a font table
+Word reads and Skia does not?** Three answers, against the reference CV and its Word pages.
+
+**1. Skia's vertical metrics are the font's `hhea` box.** The probe parsed the installed
+faces' `hhea` / `OS/2` / `head` tables and compared them with what `SKFont.GetFontMetrics`
+reports. The match is exact where a table can be read: Arial Unicode MS `hhea` ascender
+2189 / 2048 upem × 11 pt = 11.7573 pt — precisely what the seam reports — and its descender
+555 → 2.9810 pt, likewise; Trebuchet MS `hhea` descender 455 → 2.6660 pt, likewise. The
+engine's single-spaced line height is the face's `hhea` ascent + descent + gap, and the gap
+is zero for both.
+
+**2. The tables are not reachable through Skia.** `SKTypeface` exposes no path, font-data
+or table accessor — every candidate probed and absent. A table-selection fix would have to
+locate the font file on disk by family name (a heuristic: the probe matched "Arial Unicode
+MS" to `Arial Unicode.ttf` by prefix) and parse it, hanging a font-file dependency on the
+rendering seam for a gain it could not verify against Word.
+
+**3. Word's offset is no table.** The Word pages stand their first ink at rows 304 (p1),
+305 (p11), 304 (p12) and 357 (p13) at 300 dpi — about 2 px (0.48 pt) below the engine's
+first baseline, the page-start difference §21 found. That offset is none of the font's
+tables: for the faces the CV names, `hhea` and `OS/2 usWin*` are *identical* (ascender
+1923 / 2189, descender 455 / 555), so switching between them moves nothing; `OS/2 sTypo*`
+is *smaller* (1510 / 1491), which would raise the line, not lower it. There is no alternate
+table whose numbers are Word's. The Calibri → Carlito substitution is confirmed and benign —
+Carlito is Calibri's metric twin, and the resolver records the substitution (§9.5).
+
+**The verdict.** The residue is not a "read the right table" bug; it is a per-face difference
+between Word's layout engine and Skia's — the per-face measurement-table effort §22
+predicted, now with the reason evidenced: the numbers Word produces are not derivable from
+any font table the faces carry, and Skia does not expose the tables to consult in the first
+place. No bounded slice closes it. §22's decision stands — the residue stays open by
+decision. Closing it needs a per-face line-metrics table maintained against Word's renderings
+(the §G.4 font-bundling direction), a plan of its own, not a task inside this phase.
+
+**Housekeeping on the same pass.** Two stale README lines in the Develop section were
+corrected: the build no longer multi-targets net8/net9 (net10 only, per the 2026-12-08
+amendment), and the dependency-rule guard now points at CLAUDE.md's allowed-deps table rather
+than the long-struck "OpenXml + QuestPDF". Flagged, not rewritten: the reference-CV export
+harness (`CvFidelityTests.Docx_into_the_pdf` / `Docx_into_the_docx`) writes to fixed absolute
+paths under the author's Downloads — pre-existing on main, not introduced by this phase, and
+not portable to another machine or CI.
