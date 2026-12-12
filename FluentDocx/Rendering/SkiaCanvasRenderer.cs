@@ -235,9 +235,12 @@ internal sealed class SkiaCanvasRenderer
 
     /// <summary>
     /// Draws a paragraph's own borders (<c>w:pBdr</c>): the box spans the text column
-    /// less the paragraph's indents. The top is drawn where the paragraph begins and
-    /// the bottom where it ends; a paragraph split across pages keeps its sides on
-    /// every placement and its cap lines only on the placements that own them.
+    /// less the paragraph's indents, each line held off the text by the side's
+    /// <c>w:space</c> — Word draws a paragraph rule its own distance below the text
+    /// (<c>w:space="1"</c> is the gap Word itself writes), so the near edge of every
+    /// line sits that far outside the paragraph's box. A paragraph split across pages
+    /// keeps its sides on every placement and its cap lines only on the placements that
+    /// own them.
     /// </summary>
     private void RenderParagraphBorders(SKCanvas canvas, ParagraphBlock paragraph, PlacedBlock placement)
     {
@@ -259,19 +262,27 @@ internal sealed class SkiaCanvasRenderer
             if (side == WordBorderSide.Bottom && !endsHere)
                 continue;
 
+            var cell = ToCellBorder(border);
+            double space = border.SpacePt ?? 0;
+            double half = BorderThickness(cell) / 2;
+
             switch (side)
             {
                 case WordBorderSide.Top:
-                    RenderBorderLine(canvas, left, top, right, top, ToCellBorder(border));
+                    double topY = top - space - half;
+                    RenderBorderLine(canvas, left, topY, right, topY, cell);
                     break;
                 case WordBorderSide.Bottom:
-                    RenderBorderLine(canvas, left, bottom, right, bottom, ToCellBorder(border));
+                    double bottomY = bottom + space + half;
+                    RenderBorderLine(canvas, left, bottomY, right, bottomY, cell);
                     break;
                 case WordBorderSide.Left:
-                    RenderBorderLine(canvas, left, top, left, bottom, ToCellBorder(border));
+                    double leftX = left - space - half;
+                    RenderBorderLine(canvas, leftX, top, leftX, bottom, cell);
                     break;
                 case WordBorderSide.Right:
-                    RenderBorderLine(canvas, right, top, right, bottom, ToCellBorder(border));
+                    double rightX = right + space + half;
+                    RenderBorderLine(canvas, rightX, top, rightX, bottom, cell);
                     break;
             }
         }
@@ -430,6 +441,13 @@ internal sealed class SkiaCanvasRenderer
     }
 
     /// <summary>
+    /// The weight a side's line is drawn at: the weight the source states, or the style's
+    /// default when it states none.
+    /// </summary>
+    private static double BorderThickness(CellBorder border)
+        => border.WidthPt ?? (border.Style == WordBorder.Thick ? 1.5 : 0.5);
+
+    /// <summary>
     /// Draws one border line at the weight and colour the two engines agree on — the
     /// QuestPDF path's mapping, kept so a border does not arrive at a different thickness
     /// in the two outputs. A dashed or dotted style gets a dash pattern; a double style
@@ -441,7 +459,7 @@ internal sealed class SkiaCanvasRenderer
         if (border.Style == WordBorder.None)
             return;
 
-        double thickness = border.WidthPt ?? (border.Style == WordBorder.Thick ? 1.5 : 0.5);
+        double thickness = BorderThickness(border);
 
         using var paint = new SKPaint
         {

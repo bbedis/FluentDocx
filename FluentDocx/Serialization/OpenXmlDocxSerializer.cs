@@ -976,6 +976,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             Size = border.WidthPt is double w
                 ? (uint)Math.Round(w * 8)
                 : BorderEighths(border.Style),
+            Space = border.SpacePt is double s ? (uint)Math.Round(s) : null,
             Color = border.Color?.Hex ?? "000000",
         };
 
