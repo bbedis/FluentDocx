@@ -55,25 +55,82 @@ internal static class PdfToDocxConverter
 
         foreach (var page in pdf.GetPages())
         {
-            foreach (var runs in GroupIntoParagraphs(page))
-            {
-                var paragraph = new WordParagraph();
-                foreach (var run in runs)
-                    paragraph.AddRun(run);
-                doc.Model.Add(paragraph);
-            }
+            foreach (var element in ReconstructPage(page))
+                doc.Model.Add(element);
         }
 
         return doc;
     }
 
     /// <summary>
+    /// Reconstructs one page into flow order: paragraphs and images interleaved by
+    /// their vertical position, top of page first. An image's <c>Bounds.Top</c> is the
+    /// visual top — the §9 probe's glyph boxes put Top above the baseline — and a
+    /// paragraph stands at its first line's baseline, so the two sort into one flow.
+    /// </summary>
+    private static List<WordElement> ReconstructPage(Page page)
+    {
+        var items = new List<(double TopPt, WordElement Element)>();
+
+        foreach (var (runs, topPt) in GroupIntoParagraphs(page))
+        {
+            var paragraph = new WordParagraph();
+            foreach (var run in runs)
+                paragraph.AddRun(run);
+            items.Add((topPt, paragraph));
+        }
+
+        foreach (var image in page.GetImages())
+        {
+            var wordImage = ImageOf(image);
+            if (wordImage is not null)
+                items.Add((image.BoundingBox.Top, wordImage));
+        }
+
+        return [.. items.OrderByDescending(item => item.TopPt).Select(item => item.Element)];
+    }
+
+    /// <summary>
+    /// Reads one PDF image into the model. PDF-bitmap images decode to PNG; a
+    /// directly-embedded JPEG is already a valid JPEG file (the wiki: <c>TryGetBytes</c>
+    /// returns false for it, <c>RawBytes</c> is the file), so the magic bytes decide
+    /// the format, not an extension. An image neither door yields is skipped —
+    /// recorded, not papered over.
+    /// </summary>
+    private static WordImage? ImageOf(IPdfImage image)
+    {
+        byte[] data;
+        string format;
+
+        if (image.TryGetPng(out var png))
+        {
+            data = png.ToArray();
+            format = "png";
+        }
+        else if (image.RawBytes is { Length: > 2 } raw && raw[0] == 0xFF && raw[1] == 0xD8)
+        {
+            // RawBytes is a Span in 0.1.16 (the wiki's snippet says byte[]) — copy it.
+            data = raw.ToArray();
+            format = "jpeg";
+        }
+        else
+        {
+            return null;
+        }
+
+        var bounds = image.BoundingBox;
+        return new WordImage(data, format, bounds.Width, bounds.Height);
+    }
+
+    /// <summary>
     /// Groups a page's letters into paragraphs: lines top to bottom, a new paragraph at
     /// every effective-size change (§9.4 — the only boundary the probe could evidence).
+    /// Each paragraph stands at its first line's baseline Y — the flow position the
+    /// page's images are interleaved against.
     /// </summary>
-    private static List<List<WordRun>> GroupIntoParagraphs(Page page)
+    private static List<(List<WordRun> Runs, double TopPt)> GroupIntoParagraphs(Page page)
     {
-        var paragraphs = new List<List<WordRun>>();
+        var paragraphs = new List<(List<WordRun> Runs, double TopPt)>();
         List<WordRun>? current = null;
         double? paragraphSize = null;
 
@@ -87,7 +144,7 @@ internal static class PdfToDocxConverter
             if (current is null || !Nullable.Equals(size, paragraphSize))
             {
                 current = new List<WordRun>();
-                paragraphs.Add(current);
+                paragraphs.Add((current, line[0].Location.Y));
                 paragraphSize = size;
             }
 
