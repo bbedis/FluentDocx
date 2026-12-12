@@ -52,12 +52,12 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         var headerId = headerPart is null ? null : mainDocument.GetIdOfPart(headerPart);
         var footerId = footerPart is null ? null : mainDocument.GetIdOfPart(footerPart);
 
-        // Emit the styles part: Word's default template styles (docDefaults,
-        // Normal, Heading 1–9, Title, …) always, plus any named styles the
-        // model registered. Always emitting them means every document
-        // FluentDocx writes inherits Word's own look — the same way a
-        // python-docx document starts from Word's template — instead of
-        // whatever bare defaults the viewer happens to apply.
+        // Emit the styles part. A loaded document writes the source's own styles
+        // verbatim — its authored styles and its docDefaults (lang, kern,
+        // ligatures) intact — so the round trip returns what Word wrote. A created
+        // document gets Word's default template styles (docDefaults, Normal,
+        // Heading 1–9, Title, …) plus any named styles the model registered, the
+        // same way a python-docx document starts from Word's template.
         {
             // A table style *is* a named style — the same registry, no parallel
             // one. A style a table references is therefore written as a table
@@ -106,23 +106,63 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             // A deterministic relationship id (E.0), so the same document always
             // names this part the same way.
             mainDocument.ChangeIdOfPart(stylesPart, "rIdStyles");
-            stylesPart.FeedData(new System.IO.MemoryStream(
-                System.Text.Encoding.UTF8.GetBytes(
-                    DefaultTemplate.StylesXmlWith(stylesDoc, model.Defaults))));
+            if (model.TryGetPreservedPart("word/styles.xml", out var preservedStyles)
+                && preservedStyles is { Length: > 0 })
+            {
+                // A loaded document: the source's own styles part, verbatim. The
+                // typed model's styles are lossy reconstructions of styles this part
+                // already defines in full, so writing them over it would re-introduce
+                // the very drift preservation exists to stop.
+                stylesPart.FeedData(new System.IO.MemoryStream(preservedStyles));
+            }
+            else
+            {
+                stylesPart.FeedData(new System.IO.MemoryStream(
+                    System.Text.Encoding.UTF8.GetBytes(
+                        DefaultTemplate.StylesXmlWith(stylesDoc, model.Defaults))));
+            }
         }
 
         // Word's design tokens: the theme the default styles reference (fonts
-        // and colours) and the font table, both carrying the same Office theme
-        // values a python-docx document inherits from Word's template.
+        // and colours) and the font table. A loaded document writes the source's
+        // own; a created document carries the Office theme values a python-docx
+        // document inherits from Word's template.
         var themePart = mainDocument.AddNewPart<ThemePart>();
         mainDocument.ChangeIdOfPart(themePart, "rIdTheme");
-        themePart.FeedData(new System.IO.MemoryStream(
-            System.Text.Encoding.UTF8.GetBytes(DefaultTemplate.ThemeXml)));
+        if (model.TryGetPreservedPart("word/theme.xml", out var preservedTheme)
+            && preservedTheme is { Length: > 0 })
+            themePart.FeedData(new System.IO.MemoryStream(preservedTheme));
+        else
+            themePart.FeedData(new System.IO.MemoryStream(
+                System.Text.Encoding.UTF8.GetBytes(DefaultTemplate.ThemeXml)));
 
         var fontTablePart = mainDocument.AddNewPart<FontTablePart>();
         mainDocument.ChangeIdOfPart(fontTablePart, "rIdFontTable");
-        fontTablePart.FeedData(new System.IO.MemoryStream(
-            System.Text.Encoding.UTF8.GetBytes(DefaultTemplate.FontTableXml)));
+        if (model.TryGetPreservedPart("word/fontTable.xml", out var preservedFontTable)
+            && preservedFontTable is { Length: > 0 })
+            fontTablePart.FeedData(new System.IO.MemoryStream(preservedFontTable));
+        else
+            fontTablePart.FeedData(new System.IO.MemoryStream(
+                System.Text.Encoding.UTF8.GetBytes(DefaultTemplate.FontTableXml)));
+
+        // A loaded document's own settings and web settings, verbatim — the tab
+        // stops, compatibility mode, hyphenation zone and the rest the typed model
+        // does not carry. A created document states neither, exactly as before.
+        if (model.TryGetPreservedPart("word/settings.xml", out var preservedSettings)
+            && preservedSettings is { Length: > 0 })
+        {
+            var settingsPart = mainDocument.AddNewPart<DocumentSettingsPart>();
+            mainDocument.ChangeIdOfPart(settingsPart, "rIdSettings");
+            settingsPart.FeedData(new System.IO.MemoryStream(preservedSettings));
+        }
+
+        if (model.TryGetPreservedPart("word/webSettings.xml", out var preservedWebSettings)
+            && preservedWebSettings is { Length: > 0 })
+        {
+            var webSettingsPart = mainDocument.AddNewPart<WebSettingsPart>();
+            mainDocument.ChangeIdOfPart(webSettingsPart, "rIdWebSettings");
+            webSettingsPart.FeedData(new System.IO.MemoryStream(preservedWebSettings));
+        }
 
         // Set document metadata.
         var pkgProps = wordDoc.PackageProperties;
@@ -164,14 +204,31 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         }
 
         // Build numbering definitions (if any list items)
-        string? numberingNumId = HasListItems(model)
-            ? BuildNumberingPart(mainDocument, model)
-            : null;
+        // Pure round trip: the source's own numbering.xml travels verbatim when the
+        // document has one AND every list item carries the numId it loaded with, so
+        // each list points at the definition the source document wrote. A document
+        // the user adds a list to breaks the all-NumIds condition — that part falls
+        // back to the rebuilt numbering and the item NumIds are ignored, since the
+        // rebuilt part defines only numId 1/2 and a stray source id would dangle.
+        var listItems = model.Elements.OfType<WordListItem>().ToList();
+        var hasPreservedNumbering = model.TryGetPreservedPart(
+            "word/numbering.xml", out var preservedNumbering)
+            && preservedNumbering is { Length: > 0 };
+        var pureRoundTripNumbering = listItems.Count > 0
+            && listItems.All(li => li.NumId is not null)
+            && hasPreservedNumbering;
+
+        string? numberingNumId = null;
+        if (listItems.Count > 0 && !pureRoundTripNumbering)
+            numberingNumId = BuildNumberingPart(mainDocument, model);
+        else if (pureRoundTripNumbering)
+            WritePreservedNumberingPart(mainDocument, preservedNumbering!);
 
         // Render body elements via the visitor: polymorphic dispatch (OCP). A new element
         // type only needs a new Accept()/Visit() pair — this loop never changes.
         var visitor = new BodyVisitor(
-            mainDocument, body, imageDedupMap, numberingNumId, headerId, footerId, model);
+            mainDocument, body, imageDedupMap, numberingNumId, headerId, footerId, model,
+            pureRoundTripNumbering);
         foreach (var element in model.Elements)
             element.Accept(visitor, null);
 
@@ -254,6 +311,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         private readonly Body _body;
         private readonly Dictionary<string, string> _imageDedupMap;
         private readonly string? _numberingNumId;
+        private readonly bool _preservedNumbering;
         private readonly string? _headerId;
         private readonly string? _footerId;
         private readonly DocumentModel _model;
@@ -286,12 +344,14 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             string? numberingNumId,
             string? headerId,
             string? footerId,
-            DocumentModel model)
+            DocumentModel model,
+            bool preservedNumbering = false)
         {
             _main = main;
             _body = body;
             _imageDedupMap = imageDedupMap;
             _numberingNumId = numberingNumId;
+            _preservedNumbering = preservedNumbering;
             _headerId = headerId;
             _footerId = footerId;
             _model = model;
@@ -355,8 +415,19 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         public void Visit(WordListItem listItem, IRenderTarget? _)
         {
             var para = BuildListItemParagraph(listItem);
-            if (_numberingNumId is not null)
-                ApplyNumberingProperties(para, _numberingNumId!, listItem.IsNumbered, listItem.IndentLevel);
+
+            // Under a pure round trip the item points at the source document's own
+            // numId, which the preserved numbering.xml defines. Otherwise the rebuilt
+            // numbering maps bullet → numId 1 and numbered → numId 2, and the item's
+            // source id (null for a user-added list) is ignored.
+            string? numId = null;
+            if (_preservedNumbering && listItem.NumId is int src)
+                numId = src.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            else if (_numberingNumId is not null)
+                numId = listItem.IsNumbered && _numberingNumId == "1" ? "2" : "1";
+
+            if (numId is not null)
+                ApplyNumberingProperties(para, numId, listItem.IndentLevel);
             _body.AppendChild(para);
         }
 
@@ -1534,9 +1605,18 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         return para;
     }
 
-    /// <summary>Whether the model carries any list item.</summary>
-    private static bool HasListItems(DocumentModel model) =>
-        model.Elements.OfType<WordListItem>().Any();
+    /// <summary>
+    /// Writes the source document's own <c>word/numbering.xml</c> back verbatim, the
+    /// same way settings and web settings are written back. The part is only created
+    /// when every list item carries the numId it loaded with, so no body reference
+    /// can dangle against it.
+    /// </summary>
+    private static void WritePreservedNumberingPart(MainDocumentPart main, byte[] preserved)
+    {
+        var numberingPart = main.AddNewPart<NumberingDefinitionsPart>();
+        main.ChangeIdOfPart(numberingPart, "rIdNumbering");
+        numberingPart.FeedData(new System.IO.MemoryStream(preserved));
+    }
 
     /// <summary>
     /// The glyph and face Word's bullet template gives a level: the Symbol bullet,
@@ -1620,7 +1700,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
     }
 
     private static void ApplyNumberingProperties(
-        Paragraph para, string? numId, bool isNumbered, int level)
+        Paragraph para, string numId, int level)
     {
         // Remove the old pPr from para and rebuild it with numbering reference
         var existingPPr = (ParagraphProperties?)para.ChildElements.FirstOrDefault(e => e is ParagraphProperties);
@@ -1628,9 +1708,8 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             para.RemoveChild(existingPPr);
 
         var newPPr = new DocumentFormat.OpenXml.Wordprocessing.ParagraphProperties();
-        var targetId = isNumbered && numId == "1" ? "2" : "1";
         var numPrXml = $"<w:numPr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">" +
-                       $"<w:ilvl w:val=\"{level}\"/><w:numId w:val=\"{targetId}\"/></w:numPr>";
+                       $"<w:ilvl w:val=\"{level}\"/><w:numId w:val=\"{numId}\"/></w:numPr>";
 
         newPPr.InnerXml = numPrXml;
         if (existingPPr != null)

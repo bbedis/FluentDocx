@@ -1,4 +1,5 @@
 using Bogus;
+using DocumentFormat.OpenXml.Packaging;
 using FluentDocx.Model;
 using FluentDocx.Serialization;
 
@@ -95,5 +96,38 @@ public class CorePropertiesTests
         Assert.Null(props.LastModifiedBy);
         Assert.Null(props.Revision);
         Assert.Null(props.Version);
+    }
+
+    /// <summary>
+    /// The defect this round-trip fixes: <c>Load</c> never called
+    /// <c>ExtractProperties</c>, so a loaded document came back with empty
+    /// metadata and its <c>core.xml</c> was not rewritten on save. Loading must
+    /// populate the model, and saving must write the properties back.
+    /// </summary>
+    [Fact]
+    public void Load_PackageProperties_PopulatesModel_AndRewritesCorePart()
+    {
+        var doc = WordDocument.Create();
+        doc.Properties(p =>
+        {
+            p.Author = "Author A";
+            p.Title = "Title T";
+            p.LastModifiedBy = "Editor E";
+            p.Revision = "3";
+        });
+        var bytes = Render(doc);
+
+        var loaded = WordDocument.Load(new MemoryStream(bytes));
+        Assert.Equal("Author A", loaded.PropertiesModel.Author);
+        Assert.Equal("Title T", loaded.PropertiesModel.Title);
+        Assert.Equal("Editor E", loaded.PropertiesModel.LastModifiedBy);
+        Assert.Equal("3", loaded.PropertiesModel.Revision);
+
+        using var outMs = new MemoryStream();
+        EngineOptions.Default.Docx().Serialize(loaded, outMs);
+        using var check = WordprocessingDocument.Open(new MemoryStream(outMs.ToArray()), false);
+        Assert.Equal("Author A", check.PackageProperties.Creator);
+        Assert.Equal("Editor E", check.PackageProperties.LastModifiedBy);
+        Assert.Equal("3", check.PackageProperties.Revision);
     }
 }

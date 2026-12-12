@@ -15,6 +15,7 @@ public sealed class WordListItem : WordElement
         var copy = new WordListItem(Text, IsNumbered)
         {
             IndentLevel = IndentLevel,
+            NumId = NumId,
             MarkerGlyph = MarkerGlyph,
             MarkerFontName = MarkerFontName,
             LeftIndent = LeftIndent,
@@ -90,6 +91,13 @@ public sealed class WordListItem : WordElement
     /// A loaded document's deeper levels travel with their indent and their glyph.
     /// </summary>
     public int IndentLevel { get; set; }
+
+    /// <summary>
+    /// The source document's <c>w:numId</c> for this item, read at load. Set only when
+    /// the item arrived from a document; an item the user adds carries null, and a
+    /// serializer that must fall back to its own numbering ignores it.
+    /// </summary>
+    internal int? NumId { get; set; }
 
     /// <summary>
     /// The marker character the numbering level states in <c>w:lvlText</c>, read at
