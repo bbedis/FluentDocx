@@ -291,6 +291,61 @@ public sealed class PdfToDocxTests : IDisposable
         Assert.Equal("Read from a path with options.", paragraphs[0].FullText);
     }
 
+    [Fact]
+    public void LoadPdf_reads_bold_and_italic_from_the_font_details()
+    {
+        // The promise is faithfulness to the PDF on any machine, not a fixed face name:
+        // the model carries what the PDF's own font details state. The exporter resolves
+        // bold/italic to real faces where installed (Carlito-Bold, Arial-ItalicMT on this
+        // machine) and synthesises elsewhere; the flags follow the PDF either way. The
+        // three sizes split into three paragraphs (§9.4).
+        var doc = WordDocument.Create();
+        doc.AddParagraph(r => r.FontSize(18).Bold().Text("Bold text."));
+        doc.AddParagraph(r => r.FontSize(14).Italic().Text("Italic text."));
+        doc.AddParagraph(r => r.FontSize(12).Text("Plain text."));
+
+        var bytes = ExportPdf(doc);
+
+        using var pdf = PdfDocument.Open(new MemoryStream(bytes));
+        var letters = pdf.GetPages().SelectMany(p => p.Letters).ToList();
+        var pdfBold = letters.First(l => l.Value == "B").FontDetails?.IsBold ?? false;
+        var pdfItalic = letters.First(l => l.Value == "I").FontDetails?.IsItalic ?? false;
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(bytes));
+        var paragraphs = reconstructed.Elements.OfType<WordParagraph>().ToList();
+        Assert.Equal(3, paragraphs.Count);
+
+        // Bold and italic follow what the PDF states — faithful on any machine.
+        Assert.Equal(pdfBold, paragraphs[0].Runs[0].Bold is true);
+        Assert.Equal(pdfItalic, paragraphs[1].Runs[0].Italic is true);
+        // Plain text is never flagged, whatever the machine.
+        Assert.Null(paragraphs[2].Runs[0].Bold);
+        Assert.Null(paragraphs[2].Runs[0].Italic);
+    }
+
+    [Fact]
+    public void LoadPdf_reads_bold_and_italic_together()
+    {
+        // One run carrying both flags — the combined face (Carlito-BoldItalic on this
+        // machine) reports IsBold and IsItalic both true; the reconstruction reads them.
+        var doc = WordDocument.Create();
+        doc.AddParagraph(r => r.FontSize(16).Bold().Italic().Text("Bold italic text."));
+
+        var bytes = ExportPdf(doc);
+
+        using var pdf = PdfDocument.Open(new MemoryStream(bytes));
+        var letters = pdf.GetPages().SelectMany(p => p.Letters).ToList();
+        var first = letters.First(l => l.Value == "B");
+        var pdfBold = first.FontDetails?.IsBold ?? false;
+        var pdfItalic = first.FontDetails?.IsItalic ?? false;
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(bytes));
+        var paragraph = Assert.Single(reconstructed.Elements.OfType<WordParagraph>());
+
+        Assert.Equal(pdfBold, paragraph.Runs[0].Bold is true);
+        Assert.Equal(pdfItalic, paragraph.Runs[0].Italic is true);
+    }
+
     /// <summary>A test double for the <see cref="IPdfImporter"/> seam — proves the engine is
     /// substitutable without touching PdfPig.</summary>
     private sealed class MarkerImporter : IPdfImporter

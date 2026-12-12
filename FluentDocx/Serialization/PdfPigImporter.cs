@@ -158,6 +158,8 @@ internal sealed class PdfPigImporter : IPdfImporter
                 {
                     FontSize = runs[0].FontSize,
                     FontName = runs[0].FontName,
+                    Bold = runs[0].Bold,
+                    Italic = runs[0].Italic,
                 };
             }
 
@@ -199,31 +201,48 @@ internal sealed class PdfPigImporter : IPdfImporter
     }
 
     /// <summary>
-    /// Splits one line into runs wherever the size or the subset-stripped family changes;
-    /// each run carries its text, point size and family (§4.4).
+    /// Splits one line into runs wherever the size, the subset-stripped family or the
+    /// bold/italic state changes; each run carries its text, point size, family and the
+    /// bold/italic flags read from <c>FontDetails</c> (§4.4, §9.6). The family name is
+    /// kept as the PDF names it — a style suffix may remain — and the flags are the
+    /// authoritative style; underline is not a font flag and is not read here.
     /// </summary>
     private static List<WordRun> RunsOfLine(List<Letter> line)
     {
         var runs = new List<WordRun>();
         double? runSize = null;
         string? runFont = null;
+        bool runBold = false;
+        bool runItalic = false;
 
         foreach (var letter in line)
         {
             var size = letter.PointSize;
             var font = StripSubsetPrefix(letter.FontName);
+            var details = letter.FontDetails;
+            var bold = details?.IsBold ?? false;
+            var italic = details?.IsItalic ?? false;
 
             if (runs.Count > 0 &&
                 Nullable.Equals(size, runSize) &&
-                string.Equals(font, runFont, StringComparison.Ordinal))
+                string.Equals(font, runFont, StringComparison.Ordinal) &&
+                bold == runBold &&
+                italic == runItalic)
             {
                 runs[^1].Text += letter.Value;
             }
             else
             {
-                runs.Add(new WordRun(letter.Value) { FontSize = size, FontName = font });
+                var run = new WordRun(letter.Value) { FontSize = size, FontName = font };
+                if (bold)
+                    run.Bold = true;
+                if (italic)
+                    run.Italic = true;
+                runs.Add(run);
                 runSize = size;
                 runFont = font;
+                runBold = bold;
+                runItalic = italic;
             }
         }
 
