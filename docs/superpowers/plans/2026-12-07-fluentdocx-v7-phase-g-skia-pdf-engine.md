@@ -909,11 +909,48 @@ the round-trip, and the fallback. The CV itself declares 0.5 pt — the engine's
 default — so its output does not move; the fix is for documents that state other
 weights.
 
-**What remains:** the page-start baseline residue — and only that. The p3 rule slice
-is closed by the `w:space` fix above. What is left is Skia's ascent for a given face
-placing the first baseline a fraction of a point from where Word places it: the
-fraction is too small to see per-line (pitch is identical) but large enough to flip
-borderline fit decisions at the page bottom (the p13 cascade) and to contribute to the
-mean per-page pixel residue. Closing it would require matching Skia's font
-ascent/descent to Word's for every face — a measurement-table effort, not a bounded
-slice.
+**What remains:** the face-metrics residue, in the three forms the measurements took.
+(1) **The page-start baseline** — Skia's ascent for a given face places the first
+baseline a fraction of a point from where Word's; too small to see per-line (pitch is
+identical) but enough to flip the borderline fit at the page bottom (the p13 cascade).
+(2) **The break-face line box** — the CV's leading breaks stand their blank lines at
+Arial Unicode MS 11 pt, and Skia's line box for that face stands short of Word's by
+the ~15 px per gap the p11 profile still shows; every face the CV uses is installed,
+so this is the face's own metrics, not a substitution. (3) **The advances and
+antialiasing** that make up the bulk of the mean per-page residue. Closing any of them
+requires matching Skia's font metrics to Word's for every face — a measurement-table
+effort, not a bounded slice.
+
+## 22. Re-measurement and closure (2026-12-12): Phase G's bounded scope is complete
+
+After the `w:space` fix the whole document was re-rendered at 300 dpi and pixel-diffed
+against the Word pages again (probe `TmpRenderAll`, deleted after use). Per page:
+
+| page | §20 | now | note |
+|---|---|---|---|
+| 1 | 1.78 | 1.78 | |
+| 2 | 2.71 | 2.71 | |
+| 3 | 6.53 | **6.46** | the rule moved down 1 pt |
+| 4 | 7.51 | **7.46** | a rule |
+| 5 | 4.69 | **4.65** | a rule |
+| 6 | 7.80 | **7.73** | a rule |
+| 7 | 6.68 | 6.68 | |
+| 8 | 3.03 | 3.03 | |
+| 9 | 3.24 | 3.24 | |
+| 10 | 5.30 | 5.30 | |
+| 11 | 9.75 | 9.75 | the break-face residue |
+| 12 | 11.62 | 11.62 | |
+| 13 | 12.04 | **12.03** | the cascade page |
+
+Mean 6.36 % → **6.34 %**. The five rules moved down the 1 pt Word holds them off by;
+the pages carrying them improved; no page regressed; pagination did not move — the
+offset is a draw-time one, exactly as scoped.
+
+**Phase G is complete in its bounded scope.** Every task is built and merged; every
+defect the validation found and that had a bounded cause is fixed — the bullet markers
+(§19), the break's line box (§20), the border weight `w:sz` (§21), the border spacing
+`w:space` (§21). What remains is the face-metrics residue §21 records: the page-start
+baseline (the p13 cascade), the break-face line box (the p11 gaps), and the advances
+and antialiasing behind the mean. Those are one problem — Skia's font metrics against
+Word's — and closing it is a per-face measurement-table effort, recorded here and left
+open by decision, not by oversight.
