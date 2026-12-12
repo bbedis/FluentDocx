@@ -996,7 +996,9 @@ decision. Closing it needs a per-face line-metrics table maintained against Word
 **Housekeeping on the same pass.** Two stale README lines in the Develop section were
 corrected: the build no longer multi-targets net8/net9 (net10 only, per the 2026-12-08
 amendment), and the dependency-rule guard now points at CLAUDE.md's allowed-deps table rather
-than the long-struck "OpenXml + QuestPDF". Flagged, not rewritten: the reference-CV export
-harness (`CvFidelityTests.Docx_into_the_pdf` / `Docx_into_the_docx`) writes to fixed absolute
-paths under the author's Downloads — pre-existing on main, not introduced by this phase, and
-not portable to another machine or CI.
+than the long-struck "OpenXml + QuestPDF". Removed on the author's confirmation: the
+reference-CV export harness (`CvFidelityTests.Docx_into_the_pdf` / `Docx_into_the_docx`)
+wrote to fixed absolute paths under the author's Downloads — pre-existing on main, not
+introduced by this phase, and not portable to another machine or CI. The author confirmed
+they were a save facility, not a fidelity gate; both are deleted and the suite no longer
+touches the home directory.

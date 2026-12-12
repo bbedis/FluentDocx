@@ -94,24 +94,6 @@ public sealed class CvFidelityTests
     }
 
     [Fact]
-    public void Docx_into_the_pdf()
-    {
-        using var doc = WordDocument.Load("/Users/bacembadis/Downloads/BADIS_Bacem_CV_2025-2.docx");
-        doc.SavePdf("/Users/bacembadis/Downloads/BADIS_Bacem_CV_2025-2.pdf");
-        
-        Assert.True(File.Exists("/Users/bacembadis/Downloads/BADIS_Bacem_CV_2025-2.pdf"), "PDF was not written.");
-    }
-
-    [Fact]
-    public void Docx_into_the_docx()
-    {
-        using var doc = WordDocument.Load("/Users/bacembadis/Downloads/BADIS_Bacem_CV_2025-2.docx");
-        doc.SaveAs("/Users/bacembadis/Downloads/BADIS_Bacem_CV_2025-3.docx");
-
-        Assert.True(File.Exists("/Users/bacembadis/Downloads/BADIS_Bacem_CV_2025-3.docx"), "DOCX was not written.");
-    }
-
-    [Fact]
     public void The_cv_exports_to_a_pdf_that_opens()
     {
         using var doc = WordDocument.Load(AssetPath);
