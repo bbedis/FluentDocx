@@ -86,14 +86,16 @@ Slice 1 reconstructs **text and images**. The algorithm, in the order it runs:
    median glyph height — the tolerance is calibrated in task 1, not guessed); order each line
    by X. A rotated letter (`TextDirection` not the common rotation) is recorded and skipped —
    slice 1 does not reconstruct rotated text.
-3. **Paragraphs:** a new paragraph starts where the vertical gap between consecutive lines
-   exceeds a threshold, or where the effective font size changes materially. Both thresholds
-   are calibrated against the exporter's own output (task 1) — Word's paragraph gap is
-   `SpacingAfter` + line pitch, and the probe measures what the exporter actually writes.
-4. **Runs:** within a paragraph, split where `FontName` or effective `FontSize` changes;
-   each run carries text + size + name. Bold/italic inference from font *names* ("Bold"
-   suffixes) is **not** slice 1 — recorded as a later slice, because it is a heuristic that
-   would silently mis-format.
+3. **Paragraphs:** a new paragraph starts where the effective font size changes (§9.4 — the
+   only boundary the probe could evidence; a gap threshold cannot be calibrated from a
+   default document because same-size paragraphs and wrapped lines are geometrically
+   identical). The consequence — consecutive same-size paragraphs merge into one — is
+   recorded as a limitation on `LoadPdf`, and the fix (a per-face line-pitch table) is the
+   §23 metrics effort, a later slice.
+4. **Runs:** within a paragraph, split where the subset-stripped `FontName` changes (§9.5);
+   each run carries text + `PointSize` + name. Bold/italic is **not** slice 1 — `FontDetails`
+   reports the flags (§9.6), but whether the exporter's bold face sets them is unverified,
+   and a guess would silently mis-format; a later slice confirms and lands it.
 5. **Images:** `page.GetImages()` per page; `TryGetPng` for PDF-bitmap images, `RawBytes` for
    directly-embedded JPEGs (`TryGetBytes` returns false for JPEG — verified fact from the
    wiki); placement from `Bounds` (points → the model's width/height); images join the flow
@@ -136,6 +138,8 @@ Recorded, not papered over:
 - **Multi-column layouts, footnotes, comments** — not reconstructed; a PDF carries no markup
   for them beyond geometry.
 - **Margins** — not recoverable (§4.6).
+- **Same-size paragraph boundaries** — consecutive paragraphs at one size merge into a single
+  paragraph (§9.4); the fix is a per-face line-pitch table, the §23 effort.
 
 ## 7. Validation plan
 
@@ -182,9 +186,51 @@ complete). **Acceptance:** docs match the code; `dotnet list package` shows the 
 Tables (rule detection), headings (size heuristic), lists (glyph detection), hyperlinks
 (`GetLinks`), bold/italic inference, rotated text, async `LoadPdf`, per-page sections.
 
-## 9. Calibration results (task 1 — to be filled by the probe)
+## 9. Calibration results (task 1 — measured 2026-12-12, probe deleted after the run)
 
-_(pending — the probe records what it measured here before task 2 lands)_
+The probe drew a document at known sizes (10/10/14/18 pt paragraphs plus a 12 pt paragraph
+wrapping to three lines) through `SkiaPdfExporter`, read it back with PdfPig 0.1.16, and
+measured. What it found, in the order task 2 needs it:
+
+1. **`Letter.PointSize` is the size in points, 1:1** — 10, 12, 14, 18 pt came back exactly.
+   (`Letter.FontSize` is the PDF-relative value the wiki warns about; it happened to match
+   here, but `PointSize` is the documented points member — task 2 uses it.) No scaling
+   strategy is needed; the fallbacks §3 recorded (glyph height, text matrix) are not needed.
+2. **Lines share an exact baseline Y.** Every letter of one line reported the same
+   `Location.Y` (762.50, 750.29, 735.09, 715.00, 697.52, 682.88, 668.23). Line grouping is
+   equality-within-a-fraction-of-a-point, not a fuzzy band.
+3. **The line pitch inside a paragraph is 1.221 × the size** for this face (10 pt → 12.21,
+   12 pt → 14.64/14.65 — jitter ≤ 0.02 pt). It is the face's `hhea` line height — a
+   **per-font constant**, which is why no gap threshold can be a universal number.
+4. **Two consecutive same-size paragraphs are geometrically identical to one wrapped
+   paragraph.** The default document carries no `SpacingAfter`, so the gap between the two
+   10 pt paragraphs measured exactly the pitch (12.21) — the same number a wrapped line
+   produces. **A size change is the only reliable paragraph boundary** the probe could
+   evidence; a gap threshold cannot be calibrated from a default document, and calibrating
+   one per font is the §23 per-face metrics effort, not this slice. §4.3 is amended
+   accordingly: task 2 splits paragraphs at effective-size changes only, and the limitation
+   (same-size paragraph boundaries merge) is recorded on `LoadPdf`.
+5. **The font name carries a PDF subset prefix** — `AAAAAA+Carlito`. Task 2 strips everything
+   up to and including `+` before the name reaches the model.
+6. **`FontDetails` reports `IsBold` / `IsItalic` / `Weight`** (all false / 500 on this
+   regular-face run). Bold/italic is therefore readable, not only inferable from names — but
+   whether the exporter's bold face reports `IsBold=true` is unverified, so bold/italic stays
+   a later slice (§6) until a probe confirms it.
+7. **Spaces have an empty `BoundingBox`** (0×0) — advances come from `Location.X` + `Width`,
+   never from the bounding box.
+8. **`TextOrientation`** (not the wiki's `TextDirection`) reports `Horizontal` here; rotated
+   text is detectable and skipped (§4.2).
+9. The left text edge sat at X = 72.00 pt on a 595 × 842 pt page — margins are *observable*
+   in principle, but §4.6 keeps the reconstruction on default margins for this slice.
+10. PdfPig returns letters in content order, which matched reading order here — task 2 still
+    sorts by (Y descending, X ascending) rather than trusting order (§4.2).
+
+**Aspose.Words cross-check (Context7, 2026-12-12).** Aspose loads PDFs into its DOM through
+`LoadFormat.Pdf` / `PdfLoadOptions` — the same shape as this plan (PDF → document model, not
+a byte round-trip). Its `RecoveryMode` (default `TryRecover`) is the lenient-parsing concept
+PdfPig exposes as `ParsingOptions.UseLenientParsing`; Aspose publishes no reconstruction
+fidelity statement either, which is why §1's "fidelity is reported, not promised" stands.
+Aspose's reconstruction internals are closed, so nothing above contradicts them.
 
 ---
 
