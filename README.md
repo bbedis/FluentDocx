@@ -60,6 +60,21 @@ var document = await WordDocument.LoadAsync("template.docx");
 
 Load reads an existing `.docx` file into the in-memory model, enabling template fill, merge, and redact workflows.
 
+### Load a PDF (v7 §G.1)
+
+```csharp
+var document = WordDocument.LoadPdf("scan.pdf");
+var document = WordDocument.LoadPdf(pdfStream);
+```
+
+PDF → DOCX is a **reconstruction**, not a round-trip: the converter reads per-glyph geometry
+with `PdfPig` (internal — no `PdfPig` type appears in a public signature) and rebuilds the
+model from lines grouped by baseline, paragraphs split at font-size changes, and images placed
+at their bounding box. Stated limits: paragraphs of the same size merge (a PDF has no
+paragraph marks), rotated text is skipped, tables/lists/headings arrive as plain text, bold /
+italic / underline are not read, margins default, and page size and orientation come from the
+first page. What survives is the text, the sizes, the fonts and the image placement.
+
 ### Headings & Paragraphs
 
 ```csharp
@@ -486,7 +501,7 @@ document.SaveAs("report.docx");    // .docx -> Open XML SDK
 
 ## Dependencies & Independence
 
-FluentDocx has exactly **four** dependencies, all free under permissive licenses
+FluentDocx has exactly **five** dependencies, all free under permissive licenses
 (the governing table is in `CLAUDE.md`):
 
 - **`DocumentFormat.OpenXml`** 3.5.1 — MIT; `.docx` read/write.
@@ -495,8 +510,10 @@ FluentDocx has exactly **four** dependencies, all free under permissive licenses
   ligatures enter the advance), the official SkiaSharp companion.
 - **`System.Security.Cryptography.Pkcs`** 11.0.0 — MIT, Microsoft first-party; CMS/PKCS#7
   signatures.
+- **`PdfPig`** 0.1.16 — Apache-2.0; PDF → `.docx` reconstruction (`LoadPdf`, v7 §G.1). Stops
+  at the internal converter — no `PdfPig` type crosses the public boundary. Pinned: pre-1.0.
 
-`PdfPig` and `Bogus` are test-only (never referenced by a shipped assembly);
+`Bogus` is test-only (never referenced by a shipped assembly);
 `BenchmarkDotNet` is permitted but not yet added.
 
 There is **no** LibreOffice/`soffice`, **no** Word/COM, **no** paid package. "Zero binary"
@@ -513,8 +530,9 @@ width), rules, watermarks, fields, bookmarks, footnotes/endnotes, comments, cont
 controls, table of contents, section breaks, images, hyperlinks, lists, named
 styles, document properties, a template engine (token replace, `{{#each}}`/`{{#if}}`
 blocks, schema inspection, batch merge), document operations (merge, split, compare,
-tracked changes, redaction), **deterministic output**, and **HTML/Markdown conversion**
-(v7 §F). The python-docx formatting-property gaps are closed (v7 §D3/§D4) — the measured comparison, and the
+tracked changes, redaction), **deterministic output**, **HTML/Markdown conversion**
+(v7 §F), and **PDF → DOCX reconstruction** (`LoadPdf`, v7 §G.1 — slice 1 on
+`feature/g1-pdf-to-docx`). The python-docx formatting-property gaps are closed (v7 §D3/§D4) — the measured comparison, and the
 architectural tail it deliberately deferred, are in `docs/features-gap-python-docx.md`
 — and saves are byte-reproducible (v7 §E.0).
 
@@ -538,7 +556,10 @@ Aspose.Words.
 - **v7 G**: Skia PDF layout engine + Word-fidelity fixes (complete in bounded scope, 2026-12-12;
   the font-metrics residue against Word is open by decision — a per-face line-metrics table
   effort that needs a plan of its own).
-- **v7 G.1 / G.2**: PDF → DOCX, DOCX → image public surface (pending).
+- **v7 G.1**: PDF → DOCX — `LoadPdf`, slice 1 (text, sizes, fonts, images) built on
+  `feature/g1-pdf-to-docx`; later slices (tables, headings, lists, hyperlinks, bold/italic)
+  are recorded in the plan, not scheduled.
+- **v7 G.2**: DOCX → image public surface (pending — the renderer can already do it).
 - **Quality**: benchmarks, integration hardening (pending).
 
 ### Known limitations

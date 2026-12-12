@@ -42,7 +42,7 @@ the pin (0.1.16) and by the boundary test — if PdfPig's API churns, the break 
 one internal file.
 
 **Consequence for the dep table:** the `PdfPig` row's status changes from *test-only* to *in
-use — core* (task 4 amends CLAUDE.md and `docs/features.md` §5).
+use — core* (CLAUDE.md amended with task 2; `docs/features.md` §5 amended with task 4).
 
 ## 3. What PdfPig gives us — verified
 
@@ -174,18 +174,29 @@ CLAUDE.md dep-table amendment that task 4 planned landed **with task 2** — the
 rule forbids adding a package to a shipped assembly without amending the table in the same
 change, so the two could not be split. Task 4 is therefore the README/features.md docs only.
 
-### Task 3 — Images
+### Task 3 — Images — ✅ done 2026-12-12 (commit b08f2b1)
 
 `page.GetImages()` → `WordImage` in flow order; PNG via `TryGetPng`, JPEG via `RawBytes`;
 size from `Bounds` in points. Tests: a document with an image survives the PDF round trip with
-its bytes; a JPEG-only PDF recovers. **Acceptance:** image tests green; boundary green.
+its bytes; a JPEG-only PDF recovers. **Acceptance:** image tests green; boundary green. —
+**Met:** 3 tests green (PNG recovery with placement, JPEG recovery, image interleaved between
+two size-changed paragraphs); suite 1123 + 57 green; coverage 96.52% line, converter file
+96.15%. Two 0.1.16 API surprises against the wiki, both compiler-caught: `TryGetPng`'s out
+and `RawBytes` are `Span<byte>`, not `byte[]` (the wiki FAQ snippet is stale), and `Bounds`
+is obsolete — `BoundingBox` replaces it (same members). The direct-JPEG `RawBytes` branch is
+exercised only when a foreign PDF embeds a JPEG directly; the exporter re-encodes, so the
+JPEG-source test asserts format ∈ {png, jpeg} rather than pinning one.
 
-### Task 4 — Docs (README, features.md)
+### Task 4 — Docs (README, features.md) — ✅ done 2026-12-12
 
 CLAUDE.md's `PdfPig` row, placement note and guard line were amended **with task 2** (see the
-reordering note above). What remains: `docs/features.md` §5 table and §6 item 6; README (Load
-section, Status, roadmap — G.1 complete). **Acceptance:** docs match the code; `dotnet list
-package` shows the shipped set.
+reordering note above). What remained, now done: `docs/features.md` — Load row (`LoadPdf`),
+test state (1180 = 1123 + 57, coverage 96.52% measured on this branch), the `FluentDocx.Conversion`
+note (resolved: no assembly created, conversion lives in core), §5 PdfPig row (test-only →
+in use) and the amendment line, §6 item 6 (conversion: PDF → DOCX built, slice 1, limits
+stated); README — Load-a-PDF section with the reconstruction limits, Dependencies (four →
+five, PdfPig in core), Status, roadmap (G.1 slice 1 complete, G.2 pending). **Acceptance:**
+docs match the code; `dotnet list package` shows the shipped set. — **Met.**
 
 ### Later slices — recorded, not scheduled
 
@@ -243,5 +254,5 @@ Aspose's reconstruction internals are closed, so nothing above contradicts them.
 ## Quality gate (unchanged)
 
 Coverage ≥ 95% before any commit that modifies code; every public method has a direct-path
-unit test; `dotnet test` green after every task. The allowed-deps table is amended by task 4
-(`PdfPig` status only — no new package).
+unit test; `dotnet test` green after every task. The allowed-deps table's `PdfPig` row
+(status only — no new package) was amended **with task 2**, per the reordering note above.

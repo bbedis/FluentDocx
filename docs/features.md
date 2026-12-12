@@ -59,13 +59,13 @@ Two things FluentDocx is *not*:
 | **Compare** | `CompareWith(other)` — a positional report of what was added, removed or changed |
 | **Tracked changes** | `WordRevision` — `w:ins` / `w:del`, resolved by `AcceptTrackedChanges()` / `RejectTrackedChanges()` |
 | **Redaction** | `Redact(selector)` — removes text matching a predicate |
-| **Load** | `Load(path)`, `Load(stream)`, `LoadAsync(path)` |
+| **Load** | `Load(path)`, `Load(stream)`, `LoadAsync(path)`; `LoadPdf(path)` / `LoadPdf(stream)` — PDF → DOCX reconstruction (v7 §G.1) |
 | **Save** | `Save()`, `SaveAs(path)`, `SavePdf(path)` and async variants, routed by extension |
 | **Output** | `.docx` and `.pdf` |
 | **Determinism** | two saves of one document are byte-identical (SHA-256) — relationship ids, entry order, timestamps and the core-properties part are canonical (v7 §E.0) |
 | **Conversion** | `ToHtml()` — standalone HTML5; `ToMarkdown()` — CommonMark/GFM (v7 §F). Semantic where the format allows, inline markers where it does not |
 
-**Test state:** 1168 tests pass (1111 core + 57 CvStudio), 0 failures — measured 2026-12-12 on main after v7 Phase G closure. Line coverage 97.5% (`FluentDocx`) — last measured 2026-12-12 (Phase G §19; gate ≥ 95%). Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `SkiaSharp` 4.159.0 + `SkiaSharp.HarfBuzz` 4.159.0 + `System.Security.Cryptography.Pkcs` 11.0.0; `QuestPDF` removed in Phase G task 5. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
+**Test state:** 1180 tests pass (1123 core + 57 CvStudio), 0 failures — measured 2026-12-12 on `feature/g1-pdf-to-docx` after v7 §G.1 tasks 2–3 (text reconstruction + images; 12 of the core tests are the PDF-to-DOCX suite). Line coverage 96.52% (`FluentDocx`) — measured the same run (gate ≥ 95%; the previous measurement, 97.5%, was Phase G §19 on main). Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `SkiaSharp` 4.159.0 + `SkiaSharp.HarfBuzz` 4.159.0 + `System.Security.Cryptography.Pkcs` 11.0.0 + `PdfPig` 0.1.16 (v7 §G.1); `QuestPDF` removed in Phase G task 5. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
 
 **python-docx formatting parity (v7 §D3/§D4) and deterministic output (§E.0) landed.** D3 closed the run-, paragraph- and table-level formatting gaps the python-docx comparison measured; D4 closed the tail (underline *styles*, the fourteen run decorations, right indent, page-break-before, the line-spacing rule, cell width, table alignment, autofit, tab leaders, core properties) and fixed the loader hyperlink defect D3's comparison surfaced. E.0 — the prerequisite for signatures — makes two saves of one document byte-identical by SHA-256; building it surfaced a third churn source the original repro missed (the core-properties part is named with a random GUID), recorded in the v7 plan. The measured comparison is `docs/features-gap-python-docx.md`.
 
@@ -159,13 +159,13 @@ FluentDocx            ← the .docx engine and its PDF export feature
 
 Inside `FluentDocx`, the folders are `Model/`, `Serialization/`, `Template/`, `Operations/` (from v7 §C.2) and `Rendering/` (from v7 Phase G — the internal Skia engine). `WordDocument` no longer holds the template engine or the I/O routing — those are `Template/` (`TokenReplacer`, `TemplateEngine`, `TemplateScope`, `BatchRenderer`) and `Serialization/DocumentOutput`.
 
-`FluentDocx.Conversion` is **not** part of the collapse — it is added later, only when a conversion feature actually needs `PdfPig` or `SkiaSharp`, so that consumers who only write `.docx` never download platform-native rasterizer assets.
+`FluentDocx.Conversion` was kept out of the collapse as a *later* assembly — **resolved 2026-12-12 (v7 §G.1): no such assembly was created.** Conversion features live in the core library: `SkiaSharp` was already there (the leanness rationale was spent), `PdfPig` has zero transitive dependencies, and the clean boundary holds the same way it holds for the HTML/Markdown converters — the input types stop at an internal converter (`Operations/PdfToDocxConverter`), so no `PdfPig` type appears in a public signature. The enlarged shipped package is the accepted cost, recorded in the plan's §2.
 
 ---
 
 ## 5. Dependencies
 
-Amended 2026-12-06 in `CLAUDE.md`; amended again 2026-12-09 (QuestPDF removed) and 2026-12-11 (HarfBuzz companions added). The previous rule — "OpenXml + QuestPDF, nothing else" — made digital signatures, PDF→DOCX and DOCX→Image unbuildable. Each addition is tied to the feature that requires it.
+Amended 2026-12-06 in `CLAUDE.md`; amended again 2026-12-09 (QuestPDF removed), 2026-12-11 (HarfBuzz companions added) and 2026-12-12 (`PdfPig` moved from test-only to in use, v7 §G.1). The previous rule — "OpenXml + QuestPDF, nothing else" — made digital signatures, PDF→DOCX and DOCX→Image unbuildable. Each addition is tied to the feature that requires it.
 
 | Package | License | Enables | Status |
 |---|---|---|---|
@@ -174,7 +174,7 @@ Amended 2026-12-06 in `CLAUDE.md`; amended again 2026-12-09 (QuestPDF removed) a
 | `SkiaSharp.HarfBuzz` | MIT | `.pdf` export — shaping-aware measurement and draw | **in use**, 4.159.0 (v7 Phase G task 10) |
 | `HarfBuzzSharp` | MIT | the shaping engine — transitive via `SkiaSharp.HarfBuzz` | **ships**, 15.0.0.100 |
 | `System.Security.Cryptography.Pkcs` | MIT, Microsoft first-party | digital signatures — `SignedCms` signs and verifies CMS/PKCS#7 | **in use**, 11.0.0 (v7 §E) |
-| `PdfPig` | Apache-2.0 | PDF → `.docx`; test-only PDF reading in the validation suite | **test-only**, 0.1.16 |
+| `PdfPig` | Apache-2.0 | PDF → `.docx` reconstruction (`LoadPdf`, v7 §G.1); also test-only PDF reading in the validation suite | **in use** (core), 0.1.16 — pinned, pre-1.0 |
 | `Bogus` | MIT | fake CV data for CvStudio tests | **test-only**, 35.6.5 |
 | ~~`QuestPDF`~~ | — | was `.pdf` export | **removed** 2026-12-09 (Phase G task 5) |
 | `BenchmarkDotNet` | MIT | benchmarks | permitted, test-only |
@@ -192,7 +192,7 @@ Ordered by what the library is *for*. Full detail in `docs/superpowers/plans/`.
 3. **DOM completion** — ✅ mostly done (§C.1): table of contents and content controls landed; legacy form fields were declined — see the note under §3.1.
 4. **Document operations** — ✅ mostly done. Split, compare and tracked changes are built; merge moved into `Operations/`. Redaction's strategies stay in `Serialization/` — see the note under §3.1.
 5. **CV template fidelity** — ✅ built (§D2), inserted before signatures at the product owner's request. Per-side borders and a rule primitive (§D2.1), the CvStudio layout for the supplied "Benjamin Leroy" template (§D2.2) and the layout for the supplied "Alexandre Richard" template (§D2.5) are all done — CvStudio produces both. Bundling a font (§D2.3) is **deferred to §G.4** of the v7 plan — it is PDF work, and nothing is bundled yet, so there is no unbundled-font rule to enforce. Absolute positioning is recorded as declined (§D2.4): the second supplied template is one anchored group holding 120 shapes, 80 text boxes and 40 vector paths, which this engine cannot express. What §D2.5 offers instead is the same design in flow, not the same file.
-6. **Conversion** — ◑ partial. DOCX → HTML and DOCX → Markdown are built (§F): `WordDocument.ToHtml()` / `ToMarkdown()`, no new dependency, 14 tests. PDF → DOCX via `PdfPig` remains (§G.1).
+6. **Conversion** — ◑ partial. DOCX → HTML and DOCX → Markdown are built (§F): `WordDocument.ToHtml()` / `ToMarkdown()`, no new dependency, 14 tests. PDF → DOCX is **built, slice 1** (§G.1, 2026-12-12): `WordDocument.LoadPdf(path)` / `LoadPdf(stream)` reconstructs the model from per-glyph geometry via `PdfPig` — text, sizes, fonts, images at their placement, page size and orientation from the first page. It is a reconstruction, not a round-trip: same-size paragraphs merge, rotated text is skipped, tables/lists/headings arrive as plain text, bold/italic/underline are not read, margins default. Later slices (tables, headings, lists, hyperlinks, bold/italic, rotated text) are recorded in the plan, not scheduled.
 7. **Signatures** — ✅ built (§E). `DocumentSignature.Sign`/`Verify` produce and check a detached CMS/PKCS#7 message (SHA-256) over the package bytes, via `System.Security.Cryptography.Pkcs` 11.0.0. Because §E.0 makes two saves byte-identical, a signature made over one save verifies against any other save of the same logical document. XAdES / OOXML-strict remains out of scope.
 8. **DOCX → image** — last. Via `SkiaSharp`.
 9. **Quality** — integration tests, benchmarks.
