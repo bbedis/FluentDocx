@@ -542,7 +542,7 @@ Aspose.Words.
 ## Develop
 
 ```bash
-dotnet build     # multi-targets net8.0 / net9.0 / net10.0
+dotnet build     # net10.0
 dotnet test      # xUnit
 ```
 
@@ -552,7 +552,7 @@ Run the sample project:
 dotnet run --project FluentDocx.Samples
 ```
 
-Guard the dependency rule (must list only OpenXml + QuestPDF):
+Guard the dependency rule (only the packages in CLAUDE.md's allowed-deps table):
 
 ```bash
 dotnet list package --project FluentDocx/FluentDocx.csproj
