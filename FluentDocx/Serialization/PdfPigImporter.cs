@@ -2,20 +2,22 @@ using FluentDocx.Model;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Content;
 
-namespace FluentDocx.Operations;
+namespace FluentDocx.Serialization;
 
 /// <summary>
-/// Reconstructs an in-memory <see cref="WordDocument"/> from a PDF (v7 §G.1).
-/// PdfPig reads the per-glyph geometry; this class turns it into the model the
-/// serializers already consume. It is a reconstruction from text positions, not
-/// a faithful round-trip — what it cannot state is documented on
-/// <see cref="WordDocument.LoadPdf"/> and in the plan's §6 and §9.
+/// The PdfPig implementation of <see cref="IPdfImporter"/> (v7 §G.1): PdfPig reads the
+/// per-glyph geometry and this class turns it into the model the serializers already
+/// consume. It is a reconstruction from text positions, not a faithful round-trip — what
+/// it cannot state is documented on <see cref="WordDocument.LoadPdf"/> and in the plan's
+/// §6 and §9.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Internal by the <c>HtmlConverter</c>/<c>MarkdownConverter</c> precedent: the public
-/// surface is <c>WordDocument.LoadPdf</c>, and no PdfPig type appears in any signature
-/// (the boundary test asserts it).
+/// Internal by design: the public surface is <see cref="IPdfImporter"/> plus
+/// <c>WordDocument.LoadPdf</c>, reached through the <see cref="EngineOptions.PdfImporter"/>
+/// seam, and no PdfPig type appears in any signature (the boundary test asserts it). The
+/// seam exists so the engine can be substituted — another library, or a reader this project
+/// ships later — without the call site changing.
 /// </para>
 /// <para>
 /// The reconstruction constants are the §9 calibration probe's measurements, not guesses:
@@ -24,7 +26,7 @@ namespace FluentDocx.Operations;
 /// evidences; font names carry a six-letter subset tag to strip.
 /// </para>
 /// </remarks>
-internal static class PdfToDocxConverter
+internal sealed class PdfPigImporter : IPdfImporter
 {
     /// <summary>
     /// The baseline-Y band within which letters count as one line. The §9 probe measured
@@ -33,38 +35,36 @@ internal static class PdfToDocxConverter
     /// </summary>
     private const double BaselineTolerancePt = 0.5;
 
-    /// <summary>Reconstructs a document from a PDF stream.</summary>
-    public static WordDocument Convert(Stream source)
+    /// <inheritdoc />
+    public void Import(WordDocument target, Stream source)
     {
+        ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(source);
 
-        var doc = new WordDocument();
         using var pdf = PdfDocument.Open(source, new ParsingOptions { UseLenientParsing = true });
 
         if (pdf.NumberOfPages == 0)
-            return doc;
+            return;
 
         // Page geometry from the first page (plan §4.6): size and orientation are
         // observable; margins are not, so the document keeps its defaults.
         var first = pdf.GetPage(1);
-        doc.Model.PageWidthPt = first.Width;
-        doc.Model.PageHeightPt = first.Height;
-        doc.Model.PageOrientation = first.Width > first.Height
+        target.Model.PageWidthPt = first.Width;
+        target.Model.PageHeightPt = first.Height;
+        target.Model.PageOrientation = first.Width > first.Height
             ? WordPageOrientation.Landscape
             : WordPageOrientation.Portrait;
 
         foreach (var page in pdf.GetPages())
         {
             foreach (var element in ReconstructPage(page))
-                doc.Model.Add(element);
+                target.Model.Add(element);
         }
-
-        return doc;
     }
 
     /// <summary>
     /// Reconstructs one page into flow order: paragraphs and images interleaved by
-    /// their vertical position, top of page first. An image's <c>Bounds.Top</c> is the
+    /// their vertical position, top of page first. An image's <c>BoundingBox.Top</c> is the
     /// visual top — the §9 probe's glyph boxes put Top above the baseline — and a
     /// paragraph stands at its first line's baseline, so the two sort into one flow.
     /// </summary>
