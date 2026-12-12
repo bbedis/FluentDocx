@@ -2,7 +2,8 @@
 
 A modern, fluent .NET library to **create Word `.docx` files and export `.pdf`** — with
 **no Microsoft Office dependency**, **no paid NuGet package**, and **no system binary** to
-install. Cross-platform (Windows / macOS / Linux). Targets .NET 8, 9 and 10.
+install. Cross-platform (Windows / macOS / Linux). Targets .NET 10 (amended 2026-12-08: was
+.NET 8/9/10 — net8/9 only produced Pkcs TFM warnings and nothing tested them).
 
 FluentDocx builds a document through a readable, chainable API on top of an in-memory model.
 That model is the single source of truth consumed by two serializers:
@@ -99,8 +100,9 @@ document.AddParagraph(r =>
 Run-level formatting also covers `AllCaps`, `SmallCaps`, `DoubleStrike`, `Emboss`,
 `Imprint`, `Hidden`, `WebHidden`, `NoProof`, `Outline`, `Shadow`, `RightToLeft`,
 `ComplexScript`, `SpecVanish` and `SnapToGrid` — the decoration set python-docx
-carries (v7 §D4.1). Body-level links use `AddHyperlink` below; the run-level
-`Hyperlink(...)` is **not yet serialized** and is recorded as a known limitation.
+carries (v7 §D4.1). Body-level links use `AddHyperlink` below; a run that states a URL
+(`r.Hyperlink(url)`) serializes as a `w:hyperlink` around the run, with the OPC hyperlink
+relationship type and a deterministic id (v7 §D4.5).
 
 ### Tables
 
@@ -484,10 +486,18 @@ document.SaveAs("report.docx");    // .docx -> Open XML SDK
 
 ## Dependencies & Independence
 
-FluentDocx has exactly **two** dependencies, both free to use:
+FluentDocx has exactly **four** dependencies, all free under permissive licenses
+(the governing table is in `CLAUDE.md`):
 
-- **`DocumentFormat.OpenXml`** — MIT licensed.
-- **`SkiaSharp`** — MIT licensed; the Skia layout engine that draws the PDF.
+- **`DocumentFormat.OpenXml`** 3.5.1 — MIT; `.docx` read/write.
+- **`SkiaSharp`** 4.159.0 — MIT; the Skia layout engine that draws the PDF.
+- **`SkiaSharp.HarfBuzz`** 4.159.0 — MIT; shaping-aware measurement and draw (kerning and
+  ligatures enter the advance), the official SkiaSharp companion.
+- **`System.Security.Cryptography.Pkcs`** 11.0.0 — MIT, Microsoft first-party; CMS/PKCS#7
+  signatures.
+
+`PdfPig` and `Bogus` are test-only (never referenced by a shipped assembly);
+`BenchmarkDotNet` is permitted but not yet added.
 
 There is **no** LibreOffice/`soffice`, **no** Word/COM, **no** paid package. "Zero binary"
 means no *install-time* system binary; Skia ships its platform-native assets inside NuGet
@@ -525,18 +535,22 @@ Aspose.Words.
 - **v7 E.0**: Deterministic serialisation — the prerequisite for signatures (complete).
 - **v7 E**: CMS/PKCS#7 signatures via `System.Security.Cryptography.Pkcs` (complete).
 - **v7 F**: Conversion — DOCX → HTML and DOCX → Markdown, no new dependency (complete).
-- **v7 G–H**: PDF → DOCX, DOCX → image (last), quality (pending).
+- **v7 G**: Skia PDF layout engine + Word-fidelity fixes (complete in bounded scope, 2026-12-12;
+  the font-metrics residue against Word is open by decision — a per-face line-metrics table
+  effort that needs a plan of its own).
+- **v7 G.1 / G.2**: PDF → DOCX, DOCX → image public surface (pending).
+- **Quality**: benchmarks, integration hardening (pending).
 
 ### Known limitations
 
-- Header/footer is **document-global** (no per-section distinct header/footer, no first-page/even-page variants).
-- **One alignment** per header/footer block (no mixed left/right on the same line).
+- Header/footer is document-global, and **per-section chrome round-trips through `Load`** — a loaded `WordSection` carries its own geometry, chrome distances and header/footer content, and the serializer and PDF renderer honour them (v7 Phase G task 11). There is no public authoring API for per-section geometry or chrome yet (`PageSetup`-style authoring is a planned follow-on); first-page/even-page variants are absent.
+- **One alignment** per header/footer block (no mixed left/right on the same line); a header's paragraphs flatten into that single alignment.
 - Header/footer content supports only plain text + PAGE/NUMPAGES fields (no bold / italic / font size inside them).
 - Lists are single-level only (nested lists deferred).
 - Tables: ragged rows are normalized to the widest row.
 - The v7 §D3/§D4 formatting (run decorations, underline styles, line-spacing rules, tab stops, character spacing) is rendered by the Skia `.pdf` path as well as `.docx`; hyperlinks flatten to styled text and footnotes render inline in the PDF (recorded limits of the Skia path).
-- Run-level `WordRunBuilder.Hyperlink(...)` is **not yet serialized** — a decorated run is written as plain text. Body-level `AddHyperlink` works and round-trips (v7 §D4.5).
-- The hyperlink relationship type is `http://www.w3.org/1999/xlink`, not the OPC hyperlink type; the round-trip is unaffected, but whether Word renders the link as clickable is a fidelity question still open (v7 §D4.5).
+- Run-level `WordRunBuilder.Hyperlink(...)` serializes (a `w:hyperlink` around the run, OPC hyperlink relationship, deterministic id) and body-level `AddHyperlink` round-trips (v7 §D4.5).
+- The body-level `AddHyperlink` relationship type is `http://www.w3.org/1999/xlink`, not the OPC hyperlink type; the round-trip is unaffected, but whether Word renders the link as clickable is a fidelity question still open (v7 §D4.5). The run-level path uses the OPC type.
 - Signatures are **detached** CMS/PKCS#7 messages over the package bytes (§E); OOXML-embedded (XAdES-style) signatures are out of scope.
 
 ## Develop

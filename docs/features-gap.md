@@ -1,6 +1,12 @@
 # FluentDocx vs. Aspose.Words for .NET — Feature Gap Analysis
 
 **Date:** 2026-12-05 (Aspose-side re-verification 2026-12-06)
+
+> **Correction note (2026-12-12).** This is a dated comparison record and is left intact. Its
+> statements about FluentDocx's PDF engine were true on the measurement date only: **QuestPDF was
+> removed 2026-12-09** (v7 Phase G task 5) and `.pdf` export now runs on the **Skia layout
+> engine** — the same kind of engine Aspose.Words bundles. The "Fundamental gap" §1.1 describes
+> has narrowed accordingly; the font-metrics residue against Word is open by decision (Phase G §23).
 **Compared against:** `docs/superpowers/plans/2026-12-05-fluentdocx-v6-features.md` ("Full Implementation Plan to Reach Feature Parity with Aspose.Words for .NET") — **deleted 2026-12-06** as superseded by `2026-12-06-fluentdocx-v7-plan.md`. Recover it with `git show 27b98a6:docs/superpowers/plans/2026-12-05-fluentdocx-v6-features.md`. The v6-specific findings below (§1.2, §3, §7) are retained as the record of *why* it was rejected; its subject is no longer in the tree.
 **Aspose.Words version researched:** 26.11.0 (NuGet, published 2026-11-10)
 

@@ -10,7 +10,7 @@ This version separates **verified reality** (§3) from **planned work** (§6). N
 
 **FluentDocx is a `.docx` engineering library.** Creating and manipulating Word documents is the product. PDF export is a *feature of it*, not its purpose — the library does not attempt to reproduce Microsoft Word's page-layout engine, and no dependency choice could make it.
 
-Target: **.NET 8 / 9 / 10**, latest stable C#, no Microsoft Office, no Word interop, no install-time system binary.
+Target: **.NET 10** (amended 2026-12-08: was .NET 8/9/10 — net8/9 only produced Pkcs TFM warnings and nothing tested them), latest stable C#, no Microsoft Office, no Word interop, no install-time system binary.
 
 Two things FluentDocx is *not*:
 
@@ -40,7 +40,7 @@ Two things FluentDocx is *not*:
 | **Rules** | `WordRule` — a horizontal rule at a weight and colour of its own, emitted as `w:pBdr` in `.docx` and as a line in `.pdf` |
 | **Text & formatting** | bold, italic, size, font name, color, alignment, spacing — plus underline, strike, sub/superscript, highlight, character spacing, underline *styles* and the fourteen run decorations (v7 §D3.1/§D4.1) — per paragraph, per run, per cell, per style |
 | **Lists** | bulleted and numbered |
-| **Headers / footers** | document-global, with `PAGE` / `NUMPAGES` fields |
+| **Headers / footers** | document-global, with `PAGE` / `NUMPAGES` fields; **per-section chrome round-trips through `Load`** — a loaded `WordSection` carries its own page size, margins, chrome distances and header/footer content, honoured by the serializer and the PDF renderer (v7 Phase G task 11). No public authoring API for per-section geometry yet |
 | **Images** | from path or bytes, optional width/height |
 | **Hyperlinks** | text + URL; round-trips through `Load` (v7 §D4.5) |
 | **Styles** | named styles applied per paragraph |
@@ -65,7 +65,7 @@ Two things FluentDocx is *not*:
 | **Determinism** | two saves of one document are byte-identical (SHA-256) — relationship ids, entry order, timestamps and the core-properties part are canonical (v7 §E.0) |
 | **Conversion** | `ToHtml()` — standalone HTML5; `ToMarkdown()` — CommonMark/GFM (v7 §F). Semantic where the format allows, inline markers where it does not |
 
-**Test state:** 1042 tests pass (996 core + 46 CvStudio), 0 failures. Line coverage 97.94% (`FluentDocx`), 86.80% branch — measured 2026-12-09 after v7 Phase G. Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `SkiaSharp` 4.159.0 + `System.Security.Cryptography.Pkcs` 11.0.0; `QuestPDF` removed in Phase G task 5. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
+**Test state:** 1168 tests pass (1111 core + 57 CvStudio), 0 failures — measured 2026-12-12 on main after v7 Phase G closure. Line coverage 97.5% (`FluentDocx`) — last measured 2026-12-12 (Phase G §19; gate ≥ 95%). Dependencies: `DocumentFormat.OpenXml` 3.5.1 + `SkiaSharp` 4.159.0 + `SkiaSharp.HarfBuzz` 4.159.0 + `System.Security.Cryptography.Pkcs` 11.0.0; `QuestPDF` removed in Phase G task 5. Engine strategies are configured **per document** through `EngineOptions` — not process-globally.
 
 **python-docx formatting parity (v7 §D3/§D4) and deterministic output (§E.0) landed.** D3 closed the run-, paragraph- and table-level formatting gaps the python-docx comparison measured; D4 closed the tail (underline *styles*, the fourteen run decorations, right indent, page-break-before, the line-spacing rule, cell width, table alignment, autofit, tab leaders, core properties) and fixed the loader hyperlink defect D3's comparison surfaced. E.0 — the prerequisite for signatures — makes two saves of one document byte-identical by SHA-256; building it surfaced a third churn source the original repro missed (the core-properties part is named with a random GUID), recorded in the v7 plan. The measured comparison is `docs/features-gap-python-docx.md`.
 
@@ -79,7 +79,7 @@ Two things FluentDocx is *not*:
 
 Each has a schema-validation test that fails without its fix.
 
-**Layout** (v7 §A.2, §B.2): `Model/` holds the elements and `DocumentModel`, the content owner; `Serialization/` holds the writers, the loader, the redactors and `DocumentOutput`, which routes a path to a writer; `Template/` holds `TokenReplacer` and `BatchRenderer`. `WordDocument` is the fluent builder over all of them and owns no state of its own beyond the model it accumulates into.
+**Layout** (v7 §A.2, §B.2, Phase G): `Model/` holds the elements and `DocumentModel`, the content owner; `Serialization/` holds the writers, the loader, the redactors and `DocumentOutput`, which routes a path to a writer; `Template/` holds `TokenReplacer` and `BatchRenderer`; `Operations/` (from v7 §C.2) holds the document operations and the converters; `Rendering/` (from v7 Phase G) holds the Skia layout engine — internal, `SKShaper` and friends stop at its boundary. `WordDocument` is the fluent builder over all of them and owns no state of its own beyond the model it accumulates into.
 
 **Template blocks (v7 §D.2).** `ApplyTemplate(data)` binds by public property name, case-insensitive, innermost scope first — so `{{Label}}` inside `{{#each Rows}}` resolves against the item and falls back to the document's data. A block is **paragraph-level**: its opener and closer each sit on a paragraph of their own, and those marker paragraphs are consumed. A block whose opener and closer share one paragraph is *left as written* rather than half-expanded — the same rule as an unbound token, which stays visible instead of vanishing. Inline blocks are a later slice.
 
@@ -157,7 +157,7 @@ FluentDocx            ← the .docx engine and its PDF export feature
 
 `Abstractions`, `Internal`, `Commands` and `Events` are deleted. Shared utilities live as `internal` types in the folder matching their namespace, inside the assembly that uses them. A helper becomes a project only when a second codebase must compile against it.
 
-Inside `FluentDocx`, the folders are `Model/`, `Serialization/`, `Template/` and (from v7 §C.2) `Operations/`. `WordDocument` no longer holds the template engine or the I/O routing — those are `Template/` (`TokenReplacer`, `TemplateEngine`, `TemplateScope`, `BatchRenderer`) and `Serialization/DocumentOutput`.
+Inside `FluentDocx`, the folders are `Model/`, `Serialization/`, `Template/`, `Operations/` (from v7 §C.2) and `Rendering/` (from v7 Phase G — the internal Skia engine). `WordDocument` no longer holds the template engine or the I/O routing — those are `Template/` (`TokenReplacer`, `TemplateEngine`, `TemplateScope`, `BatchRenderer`) and `Serialization/DocumentOutput`.
 
 `FluentDocx.Conversion` is **not** part of the collapse — it is added later, only when a conversion feature actually needs `PdfPig` or `SkiaSharp`, so that consumers who only write `.docx` never download platform-native rasterizer assets.
 
@@ -165,14 +165,17 @@ Inside `FluentDocx`, the folders are `Model/`, `Serialization/`, `Template/` and
 
 ## 5. Dependencies
 
-Amended 2026-12-06 in `CLAUDE.md`. The previous rule — "OpenXml + QuestPDF, nothing else" — made digital signatures, PDF→DOCX and DOCX→Image unbuildable. Each addition is tied to the feature that requires it.
+Amended 2026-12-06 in `CLAUDE.md`; amended again 2026-12-09 (QuestPDF removed) and 2026-12-11 (HarfBuzz companions added). The previous rule — "OpenXml + QuestPDF, nothing else" — made digital signatures, PDF→DOCX and DOCX→Image unbuildable. Each addition is tied to the feature that requires it.
 
 | Package | License | Enables | Status |
 |---|---|---|---|
 | `DocumentFormat.OpenXml` | MIT | `.docx` read/write | **in use**, 3.5.1 |
 | `SkiaSharp` | MIT | `.pdf` export (Skia layout engine) + `.docx` → image | **in use**, 4.159.0 |
+| `SkiaSharp.HarfBuzz` | MIT | `.pdf` export — shaping-aware measurement and draw | **in use**, 4.159.0 (v7 Phase G task 10) |
+| `HarfBuzzSharp` | MIT | the shaping engine — transitive via `SkiaSharp.HarfBuzz` | **ships**, 15.0.0.100 |
 | `System.Security.Cryptography.Pkcs` | MIT, Microsoft first-party | digital signatures — `SignedCms` signs and verifies CMS/PKCS#7 | **in use**, 11.0.0 (v7 §E) |
 | `PdfPig` | Apache-2.0 | PDF → `.docx`; test-only PDF reading in the validation suite | **test-only**, 0.1.16 |
+| `Bogus` | MIT | fake CV data for CvStudio tests | **test-only**, 35.6.5 |
 | ~~`QuestPDF`~~ | — | was `.pdf` export | **removed** 2026-12-09 (Phase G task 5) |
 | `BenchmarkDotNet` | MIT | benchmarks | permitted, test-only |
 
@@ -193,6 +196,11 @@ Ordered by what the library is *for*. Full detail in `docs/superpowers/plans/`.
 7. **Signatures** — ✅ built (§E). `DocumentSignature.Sign`/`Verify` produce and check a detached CMS/PKCS#7 message (SHA-256) over the package bytes, via `System.Security.Cryptography.Pkcs` 11.0.0. Because §E.0 makes two saves byte-identical, a signature made over one save verifies against any other save of the same logical document. XAdES / OOXML-strict remains out of scope.
 8. **DOCX → image** — last. Via `SkiaSharp`.
 9. **Quality** — integration tests, benchmarks.
+
+Open by decision, not scheduled: the **font-metrics residue** between the Skia PDF engine and
+Word (Phase G §23 — Skia's metrics are the font's `hhea` box; Word's offset is not derivable
+from any font table the faces carry). Closing it needs a per-face line-metrics table
+maintained against Word's renderings — a plan of its own, not a task inside Phase G.
 
 ### Explicitly out of scope
 
