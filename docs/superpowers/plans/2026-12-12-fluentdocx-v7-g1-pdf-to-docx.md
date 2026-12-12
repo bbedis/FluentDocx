@@ -92,10 +92,11 @@ Slice 1 reconstructs **text and images**. The algorithm, in the order it runs:
    identical). The consequence — consecutive same-size paragraphs merge into one — is
    recorded as a limitation on `LoadPdf`, and the fix (a per-face line-pitch table) is the
    §23 metrics effort, a later slice.
-4. **Runs:** within a paragraph, split where the subset-stripped `FontName` changes (§9.5);
-   each run carries text + `PointSize` + name. Bold/italic is **not** slice 1 — `FontDetails`
-   reports the flags (§9.6), but whether the exporter's bold face sets them is unverified,
-   and a guess would silently mis-format; a later slice confirms and lands it.
+4. **Runs:** within a paragraph, split where the subset-stripped `FontName` or the bold/italic
+   state changes (§9.5); each run carries text + `PointSize` + name + the bold/italic flags read
+   from `FontDetails` (§9.6 — the probe confirmed the exporter's faces set them). The family name
+   is kept as the PDF names it (a style suffix may remain); the flags are the authoritative style.
+   Underline is not a font flag — a PDF draws it as a path — and stays a later slice.
 5. **Images:** `page.GetImages()` per page; `TryGetPng` for PDF-bitmap images, `RawBytes` for
    directly-embedded JPEGs (`TryGetBytes` returns false for JPEG — verified fact from the
    wiki); placement from `Bounds` (points → the model's width/height); images join the flow
@@ -139,7 +140,7 @@ Recorded, not papered over:
   size as run formatting, which is the honest statement of what was measured.
 - **Lists** — bullet/number glyph detection is a later slice.
 - **Hyperlinks** — link annotations (`Page.GetLinks`) are a later slice.
-- **Bold / italic / underline** — font-name inference is a later slice (see §4.4).
+- **Underline** — a PDF draws it as a path operation, not a font flag; a later slice. (Bold and italic *are* read — `FontDetails`, §4.4/§9.6.)
 - **Rotated text** — recorded and skipped (§4.2).
 - **Multi-column layouts, footnotes, comments** — not reconstructed; a PDF carries no markup
   for them beyond geometry.
@@ -207,7 +208,7 @@ docs match the code; `dotnet list package` shows the shipped set. — **Met.**
 ### Later slices — recorded, not scheduled
 
 Tables (rule detection), headings (size heuristic), lists (glyph detection), hyperlinks
-(`GetLinks`), bold/italic inference, rotated text, async `LoadPdf`, per-page sections.
+(`GetLinks`), rotated text, async `LoadPdf`, per-page sections. (Bold/italic — landed, §4.4/§9.6.)
 
 ## 9. Calibration results (task 1 — measured 2026-12-12, probe deleted after the run)
 
@@ -235,10 +236,12 @@ measured. What it found, in the order task 2 needs it:
    (same-size paragraph boundaries merge) is recorded on `LoadPdf`.
 5. **The font name carries a PDF subset prefix** — `AAAAAA+Carlito`. Task 2 strips everything
    up to and including `+` before the name reaches the model.
-6. **`FontDetails` reports `IsBold` / `IsItalic` / `Weight`** (all false / 500 on this
-   regular-face run). Bold/italic is therefore readable, not only inferable from names — but
-   whether the exporter's bold face reports `IsBold=true` is unverified, so bold/italic stays
-   a later slice (§6) until a probe confirms it.
+6. **`FontDetails` reports `IsBold` / `IsItalic` / `Weight`**, and a dedicated bold/italic probe
+   (2026-12-12, deleted after the run) confirmed the exporter's faces set them: `Carlito-Bold` →
+   IsBold=True (Weight 700), `Arial-ItalicMT` → IsItalic=True, `Carlito-BoldItalic` → both. Bold
+   and italic are therefore **read**, not merely inferable — the reconstruction reads the flags
+   from `FontDetails`, not the family name. Underline is *not* a font flag (a drawing operation)
+   and stays a later slice.
 7. **Spaces have an empty `BoundingBox`** (0×0) — advances come from `Location.X` + `Width`,
    never from the bounding box.
 8. **`TextOrientation`** (not the wiki's `TextDirection`) reports `Horizontal` here; rotated

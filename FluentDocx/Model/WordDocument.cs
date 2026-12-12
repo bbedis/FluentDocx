@@ -183,8 +183,9 @@ public sealed class WordDocument : IDisposable
     /// not layout semantics, so what the reconstruction cannot state is recorded here rather
     /// than papered over — consecutive paragraphs at one font size merge into a single
     /// paragraph (the two are geometrically identical); rotated text is skipped; page margins
-    /// keep the document defaults (they are not observable in the geometry); bold, italic and
-    /// underline are not read; tables, lists and headings arrive as text at their measured
+    /// keep the document defaults (they are not observable in the geometry); bold and italic are
+    /// read from the font details (underline is not — a PDF draws it as a path, not a flag);
+    /// tables, lists and headings arrive as text at their measured
     /// sizes. The page size and orientation are carried from the PDF's first page. Fidelity
     /// is reported, not promised. The reader is the <see cref="EngineOptions.PdfImporter"/>
     /// strategy — the default is the internal PdfPig reconstruction; substitute your own by

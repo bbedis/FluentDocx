@@ -72,9 +72,10 @@ implementation (no `PdfPig` type appears in a public signature) and rebuilds the
 lines grouped by baseline, paragraphs split at font-size changes, and images placed at their
 bounding box. The engine is substitutable — assign `EngineOptions.PdfImporter` to swap it for
 another library or one this project ships later, without the call site changing. Stated limits: paragraphs of the same size merge (a PDF has no
-paragraph marks), rotated text is skipped, tables/lists/headings arrive as plain text, bold /
-italic / underline are not read, margins default, and page size and orientation come from the
-first page. What survives is the text, the sizes, the fonts and the image placement.
+paragraph marks), rotated text is skipped, tables/lists/headings arrive as plain text, bold and
+italic are read from the font details (underline is not — a PDF draws it as a path, not a flag),
+margins default, and page size and orientation come from the first page. What survives is the
+text, the sizes, the fonts, the bold/italic flags and the image placement.
 
 ### Headings & Paragraphs
 
@@ -558,8 +559,8 @@ Aspose.Words.
 - **v7 G**: Skia PDF layout engine + Word-fidelity fixes (complete in bounded scope, 2026-12-12;
   the font-metrics residue against Word is open by decision — a per-face line-metrics table
   effort that needs a plan of its own).
-- **v7 G.1**: PDF → DOCX — `LoadPdf`, slice 1 (text, sizes, fonts, images) built on
-  `feature/g1-pdf-to-docx`; later slices (tables, headings, lists, hyperlinks, bold/italic)
+- **v7 G.1**: PDF → DOCX — `LoadPdf`, slice 1 (text, sizes, fonts, images, bold/italic) built on
+  `feature/g1-pdf-to-docx`; later slices (tables, headings, lists, hyperlinks)
   are recorded in the plan, not scheduled.
 - **v7 G.2**: DOCX → image public surface (pending — the renderer can already do it).
 - **Quality**: benchmarks, integration hardening (pending).
