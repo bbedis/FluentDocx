@@ -26,7 +26,7 @@ Microsoft Office dependency, plus PDF export. Targets .NET 10 (amended 2026-12-0
   |---|---|---|---|
   | `DocumentFormat.OpenXml` | MIT | 3.5.1 | `.docx` read/write |
   | `System.Security.Cryptography.Pkcs` | MIT (Microsoft, first-party) | 11.0.0 | digital signatures — `SignedCms` signs and verifies CMS/PKCS#7 |
-  | `PdfPig` | Apache-2.0 | 0.1.16 | PDF → `.docx` — text, per-glyph geometry, images; **test-only** PDF reading in the validation suite |
+  | `PdfPig` | Apache-2.0 | 0.1.16 | PDF → `.docx` — text, per-glyph geometry, images; **in use in core** since v7 §G.1 (2026-12-12): `Operations/PdfToDocxConverter` (internal — no PdfPig type in a public signature), plus test-only PDF reading in the validation suite. Pinned: pre-1.0 |
   | `SkiaSharp` | MIT | 4.159.0 | `.pdf` export (the Skia layout engine) + `.docx` → image rasterization |
   | `SkiaSharp.HarfBuzz` | MIT | 4.159.0 | `.pdf` export — shaping-aware measurement and draw (kerning/ligatures enter the advance); the official SkiaSharp companion, exact version match |
   | `HarfBuzzSharp` | MIT | 15.0.0.100 | the shaping engine itself — transitive via `SkiaSharp.HarfBuzz`, listed because it ships |
@@ -36,7 +36,7 @@ Microsoft Office dependency, plus PDF export. Targets .NET 10 (amended 2026-12-0
 
 - **Clean boundary**: the public API must never leak Open XML SDK, PdfPig, SkiaSharp or SkiaSharp.HarfBuzz types (`SKShaper` and friends stop at `Rendering/`, which is internal). The in-memory document model is the public surface. Extended 2026-12-06 to cover the new dependencies — a converter's input types must not appear in signatures either.
 - "Zero binary" means no *install-time* system binary. **`SkiaSharp` is an accepted exception**: it ships platform-native assets (`SkiaSharp.NativeAssets.macOS`, `.Win32`, `.Linux`, …) *inside* NuGet packages rather than requiring a separately installed binary. This is the same approach Aspose.Words takes — its NuGet package pulls `SkiaSharp` ≥ 4.152.1. The trade-off is accepted knowingly: the output becomes platform-specific and the package larger. Fonts resolve from the system through Skia's font manager; a family that is not installed is substituted and the substitution recorded, not silent.
-- **Dependency placement is a plan decision, not a constraint.** The table above governs what is *permitted*; which assembly each package lands in is decided by the plan. Note the tension: Phase A collapses the solution to 5 projects, and putting `PdfPig`/`SkiaSharp`/`Pkcs` into `FluentDocx` would enlarge the single shipped package. Whether conversion features live in the core library or beside it is unresolved.
+- **Dependency placement is a plan decision, not a constraint.** The table above governs what is *permitted*; which assembly each package lands in is decided by the plan. **Resolved 2026-12-12 (v7 §G.1 plan): conversion features live in the core library** — `SkiaSharp` was already there (the sibling-assembly leanness rationale was spent), `PdfPig` has zero transitive dependencies, and the clean boundary holds via the internal-converter precedent. The tension note above (Phase A's 5 projects, enlarged shipped package) is recorded in the plan's §2; no `FluentDocx.Conversion` assembly was created.
 
 ## Architecture
 
@@ -103,7 +103,7 @@ for rendering. Headers/footers carry `WordPageContent` (internal), built through
 - Test all: `dotnet test`
 - Single test: `dotnet test --filter "FullyQualifiedName~NameOfTest"`
 - Run sample: `dotnet run --project FluentDocx.Samples`
-- Guard deps: `dotnet list package --project FluentDocx/FluentDocx.csproj` must show only packages from the **Allowed deps** table above. As of 2026-12-11 the core library carries `DocumentFormat.OpenXml` + `SkiaSharp` + `SkiaSharp.HarfBuzz` + `System.Security.Cryptography.Pkcs`; `PdfPig`/`Bogus` are test-only (the validation suite reads exported PDFs with PdfPig; CvStudio tests fake data with Bogus), and `BenchmarkDotNet` is permitted but not yet added.
+- Guard deps: `dotnet list package --project FluentDocx/FluentDocx.csproj` must show only packages from the **Allowed deps** table above. As of 2026-12-12 the core library carries `DocumentFormat.OpenXml` + `SkiaSharp` + `SkiaSharp.HarfBuzz` + `System.Security.Cryptography.Pkcs` + `PdfPig` (v7 §G.1); `Bogus` is test-only (CvStudio tests fake data with Bogus), and `BenchmarkDotNet` is permitted but not yet added.
 
 ## Sample project coverage note
 
