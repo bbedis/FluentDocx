@@ -119,9 +119,15 @@ WordDocument doc = WordDocument.LoadPdf(stream);
   `Load`, with the reconstruction nature documented on the method.
 - Sync only in slice 1. An async variant is a later slice if a consumer asks (the sync path
   reads the file bytes first, as `LoadAsync` does).
-- The converter (`Operations/PdfToDocxConverter`) is **internal** — the
-  `HtmlConverter`/`MarkdownConverter` precedent: converters are internal, the surface lives on
-  `WordDocument`.
+- The engine is reached through a **public seam**: `IPdfImporter` (public contract, model types
+  only) with the internal `PdfPigImporter` (PdfPig) behind it, wired as the
+  `EngineOptions.PdfImporter` strategy and reached by `WordDocument.LoadPdf`. *Refined during
+  implementation (2026-12-12, after the initial internal-converter plan):* the product owner
+  asked for the engine to be substitutable — another library, or one this project ships later —
+  so the bare internal static became an `IPdfImporter` implementation behind a public seam. The
+  boundary is unchanged (no PdfPig type in a public signature); `LoadPdf` gained the `Load`-style
+  `EngineOptions` overloads, and the other four engines are public classes while this one is
+  internal — a deliberate difference, so the swappable engine is not part of the nameable surface.
 
 ## 6. What this slice does not do
 
@@ -165,7 +171,7 @@ signature of `SpacingAfter`. Record the answers in §9. **No shipped code.** Pro
 
 ### Task 2 — The converter and the surface
 
-`Operations/PdfToDocxConverter` (internal) + `WordDocument.LoadPdf(path)` / `LoadPdf(stream)`.
+`Operations/PdfToDocxConverter` (internal — later refined to the `IPdfImporter` seam + internal `PdfPigImporter`, §5) + `WordDocument.LoadPdf(path)` / `LoadPdf(stream)`.
 Lines → paragraphs → runs per §4 with the calibrated constants. Page size from the first page.
 Tests per §7. **Acceptance:** round-trip test green; boundary green; coverage ≥ 95%.
 

@@ -48,6 +48,14 @@ public sealed record EngineOptions
     public Func<IDocxLoader> DocxLoader { get; init; } = () => new OpenXmlDocxLoader();
 
     /// <summary>
+    /// Produces the <see cref="IPdfImporter"/> that reads an existing <c>.pdf</c> back into
+    /// the model (v7 §G.1). Default: the internal PdfPig reconstruction. The implementation
+    /// is internal — assign this seam to substitute your own importer (another library, or
+    /// one this project ships later) without changing <c>WordDocument.LoadPdf</c>.
+    /// </summary>
+    public Func<IPdfImporter> PdfImporter { get; init; } = () => new PdfPigImporter();
+
+    /// <summary>
     /// Produces the <see cref="IDocxRedactor"/> that clears text matching a selector.
     /// Default: <see cref="ExactMatchRedactor"/>.
     /// </summary>

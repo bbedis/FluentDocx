@@ -67,10 +67,11 @@ var document = WordDocument.LoadPdf("scan.pdf");
 var document = WordDocument.LoadPdf(pdfStream);
 ```
 
-PDF → DOCX is a **reconstruction**, not a round-trip: the converter reads per-glyph geometry
-with `PdfPig` (internal — no `PdfPig` type appears in a public signature) and rebuilds the
-model from lines grouped by baseline, paragraphs split at font-size changes, and images placed
-at their bounding box. Stated limits: paragraphs of the same size merge (a PDF has no
+PDF → DOCX is a **reconstruction**, not a round-trip: the `IPdfImporter` seam reads per-glyph geometry with `PdfPig` behind an internal
+implementation (no `PdfPig` type appears in a public signature) and rebuilds the model from
+lines grouped by baseline, paragraphs split at font-size changes, and images placed at their
+bounding box. The engine is substitutable — assign `EngineOptions.PdfImporter` to swap it for
+another library or one this project ships later, without the call site changing. Stated limits: paragraphs of the same size merge (a PDF has no
 paragraph marks), rotated text is skipped, tables/lists/headings arrive as plain text, bold /
 italic / underline are not read, margins default, and page size and orientation come from the
 first page. What survives is the text, the sizes, the fonts and the image placement.
@@ -511,7 +512,8 @@ FluentDocx has exactly **five** dependencies, all free under permissive licenses
 - **`System.Security.Cryptography.Pkcs`** 11.0.0 — MIT, Microsoft first-party; CMS/PKCS#7
   signatures.
 - **`PdfPig`** 0.1.16 — Apache-2.0; PDF → `.docx` reconstruction (`LoadPdf`, v7 §G.1). Stops
-  at the internal converter — no `PdfPig` type crosses the public boundary. Pinned: pre-1.0.
+  behind the `IPdfImporter` seam (public contract, internal implementation) — no `PdfPig` type
+  crosses the public boundary. Pinned: pre-1.0.
 
 `Bogus` is test-only (never referenced by a shipped assembly);
 `BenchmarkDotNet` is permitted but not yet added.

@@ -227,4 +227,77 @@ public sealed class PdfToDocxTests : IDisposable
     {
         Assert.Throws<ArgumentNullException>(() => WordDocument.LoadPdf((Stream)null!));
     }
+
+    [Fact]
+    public void LoadPdf_throws_on_a_null_path_with_options()
+    {
+        Assert.Throws<ArgumentNullException>(
+            () => WordDocument.LoadPdf((string)null!, EngineOptions.Default));
+    }
+
+    [Fact]
+    public void LoadPdf_throws_on_a_null_stream_with_options()
+    {
+        Assert.Throws<ArgumentNullException>(
+            () => WordDocument.LoadPdf((Stream)null!, EngineOptions.Default));
+    }
+
+    [Fact]
+    public void LoadPdf_uses_the_injected_importer_seam()
+    {
+        // The seam replaces the engine: the marker importer runs instead of PdfPig, so the
+        // reconstructed document carries the marker and none of the PDF's own text.
+        var source = WordDocument.Create();
+        source.AddParagraph("PdfPig would reconstruct this.");
+        var options = EngineOptions.Default with { PdfImporter = () => new MarkerImporter() };
+
+        using var reconstructed =
+            WordDocument.LoadPdf(new MemoryStream(ExportPdf(source)), options);
+
+        var paragraphs = reconstructed.Elements.OfType<WordParagraph>().ToList();
+        Assert.Single(paragraphs);
+        Assert.Equal("imported through the seam", paragraphs[0].FullText);
+    }
+
+    [Fact]
+    public void LoadPdf_reads_a_pdf_from_a_path()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var pdfPath = Path.Combine(_tempDir, "from-path.pdf");
+        var doc = WordDocument.Create();
+        doc.AddParagraph(r => r.FontSize(14).Text("Read from a file path."));
+        File.WriteAllBytes(pdfPath, ExportPdf(doc));
+
+        using var reconstructed = WordDocument.LoadPdf(pdfPath);
+
+        var paragraphs = reconstructed.Elements.OfType<WordParagraph>().ToList();
+        Assert.Single(paragraphs);
+        Assert.Equal("Read from a file path.", paragraphs[0].FullText);
+    }
+
+    [Fact]
+    public void LoadPdf_reads_a_pdf_from_a_path_with_options()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var pdfPath = Path.Combine(_tempDir, "from-path-options.pdf");
+        var doc = WordDocument.Create();
+        doc.AddParagraph(r => r.FontSize(14).Text("Read from a path with options."));
+        File.WriteAllBytes(pdfPath, ExportPdf(doc));
+
+        using var reconstructed = WordDocument.LoadPdf(pdfPath, EngineOptions.Default);
+
+        var paragraphs = reconstructed.Elements.OfType<WordParagraph>().ToList();
+        Assert.Single(paragraphs);
+        Assert.Equal("Read from a path with options.", paragraphs[0].FullText);
+    }
+
+    /// <summary>A test double for the <see cref="IPdfImporter"/> seam — proves the engine is
+    /// substitutable without touching PdfPig.</summary>
+    private sealed class MarkerImporter : IPdfImporter
+    {
+        public void Import(WordDocument target, Stream source)
+        {
+            target.AddParagraph("imported through the seam");
+        }
+    }
 }

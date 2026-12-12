@@ -172,37 +172,61 @@ public sealed class WordDocument : IDisposable
     #region Load existing .pdf (reconstruction)
 
     /// <summary>
-    /// Reconstructs a document from a PDF file (v7 §G.1). This is a reconstruction from
-    /// text positions, not a faithful round-trip: a PDF carries geometry, not layout
-    /// semantics, so what the reconstruction cannot state is recorded here rather than
-    /// papered over — consecutive paragraphs at one font size merge into a single
-    /// paragraph (the two are geometrically identical); rotated text is skipped; page
-    /// margins keep the document defaults (they are not observable in the geometry);
-    /// bold, italic and underline are not read; tables, lists and headings arrive as
-    /// text at their measured sizes. The page size and orientation are carried from the
-    /// PDF's first page. Fidelity is reported, not promised.
+    /// Reconstructs a document from a PDF file (v7 §G.1). See
+    /// <see cref="LoadPdf(string, EngineOptions)"/> for what the reconstruction cannot state.
+    /// </summary>
+    public static WordDocument LoadPdf(string path) => LoadPdf(path, EngineOptions.Default);
+
+    /// <summary>
+    /// Reconstructs a document from a PDF file using <paramref name="options"/>. This is a
+    /// reconstruction from text positions, not a faithful round-trip: a PDF carries geometry,
+    /// not layout semantics, so what the reconstruction cannot state is recorded here rather
+    /// than papered over — consecutive paragraphs at one font size merge into a single
+    /// paragraph (the two are geometrically identical); rotated text is skipped; page margins
+    /// keep the document defaults (they are not observable in the geometry); bold, italic and
+    /// underline are not read; tables, lists and headings arrive as text at their measured
+    /// sizes. The page size and orientation are carried from the PDF's first page. Fidelity
+    /// is reported, not promised. The reader is the <see cref="EngineOptions.PdfImporter"/>
+    /// strategy — the default is the internal PdfPig reconstruction; substitute your own by
+    /// assigning that seam.
     /// </summary>
     /// <exception cref="ArgumentNullException">
-    /// <paramref name="path"/> is <see langword="null"/>.
+    /// <paramref name="path"/> or <paramref name="options"/> is <see langword="null"/>.
     /// </exception>
-    public static WordDocument LoadPdf(string path)
+    public static WordDocument LoadPdf(string path, EngineOptions options)
     {
         ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(options);
         using var stream = File.OpenRead(path);
-        return LoadPdf(stream);
+        return LoadPdfInternal(options.PdfImporter(), stream, options);
     }
 
     /// <summary>
-    /// Reconstructs a document from a PDF stream. The limitations are the ones
-    /// <see cref="LoadPdf(string)"/> records — the reconstruction is the same.
+    /// Reconstructs a document from a PDF stream (v7 §G.1). The limitations are the ones
+    /// <see cref="LoadPdf(string, EngineOptions)"/> records — the reconstruction is the same.
+    /// </summary>
+    public static WordDocument LoadPdf(Stream source) => LoadPdf(source, EngineOptions.Default);
+
+    /// <summary>
+    /// Reconstructs a document from a PDF stream using <paramref name="options"/>. The
+    /// limitations are the ones <see cref="LoadPdf(string, EngineOptions)"/> records — the
+    /// reconstruction is the same.
     /// </summary>
     /// <exception cref="ArgumentNullException">
-    /// <paramref name="source"/> is <see langword="null"/>.
+    /// <paramref name="source"/> or <paramref name="options"/> is <see langword="null"/>.
     /// </exception>
-    public static WordDocument LoadPdf(Stream source)
+    public static WordDocument LoadPdf(Stream source, EngineOptions options)
     {
         ArgumentNullException.ThrowIfNull(source);
-        return PdfToDocxConverter.Convert(source);
+        ArgumentNullException.ThrowIfNull(options);
+        return LoadPdfInternal(options.PdfImporter(), source, options);
+    }
+
+    private static WordDocument LoadPdfInternal(IPdfImporter importer, Stream source, EngineOptions options)
+    {
+        var doc = new WordDocument(options);
+        importer.Import(doc, source);
+        return doc;
     }
 
     #endregion
