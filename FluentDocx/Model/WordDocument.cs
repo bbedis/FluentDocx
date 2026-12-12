@@ -169,6 +169,44 @@ public sealed class WordDocument : IDisposable
         return doc;
     }
 
+    #region Load existing .pdf (reconstruction)
+
+    /// <summary>
+    /// Reconstructs a document from a PDF file (v7 §G.1). This is a reconstruction from
+    /// text positions, not a faithful round-trip: a PDF carries geometry, not layout
+    /// semantics, so what the reconstruction cannot state is recorded here rather than
+    /// papered over — consecutive paragraphs at one font size merge into a single
+    /// paragraph (the two are geometrically identical); rotated text is skipped; page
+    /// margins keep the document defaults (they are not observable in the geometry);
+    /// bold, italic and underline are not read; tables, lists and headings arrive as
+    /// text at their measured sizes. The page size and orientation are carried from the
+    /// PDF's first page. Fidelity is reported, not promised.
+    /// </summary>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="path"/> is <see langword="null"/>.
+    /// </exception>
+    public static WordDocument LoadPdf(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        using var stream = File.OpenRead(path);
+        return LoadPdf(stream);
+    }
+
+    /// <summary>
+    /// Reconstructs a document from a PDF stream. The limitations are the ones
+    /// <see cref="LoadPdf(string)"/> records — the reconstruction is the same.
+    /// </summary>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="source"/> is <see langword="null"/>.
+    /// </exception>
+    public static WordDocument LoadPdf(Stream source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        return PdfToDocxConverter.Convert(source);
+    }
+
+    #endregion
+
     /// <summary>Appends all elements from another <see cref="WordDocument"/> into this one.</summary>
     public void Append(WordDocument other)
     {

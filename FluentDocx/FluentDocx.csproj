@@ -35,6 +35,10 @@
          Aspose.Words bundles behind its layout seam. MIT, official SkiaSharp companion at
          the matching version; pulls HarfBuzzSharp (MIT) as the shaping engine. -->
     <PackageReference Include="SkiaSharp.HarfBuzz" Version="4.159.0" />
+    <!-- v7 §G.1: PDF → DOCX. PdfPig (Apache-2.0) reads the per-glyph geometry the
+         reconstruction consumes; it stops at Operations/PdfToDocxConverter (internal),
+         so no PdfPig type appears in a public signature. Pinned — PdfPig is pre-1.0. -->
+    <PackageReference Include="PdfPig" Version="0.1.16" />
   </ItemGroup>
 
   <ItemGroup>

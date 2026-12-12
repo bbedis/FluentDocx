@@ -169,17 +169,23 @@ signature of `SpacingAfter`. Record the answers in §9. **No shipped code.** Pro
 Lines → paragraphs → runs per §4 with the calibrated constants. Page size from the first page.
 Tests per §7. **Acceptance:** round-trip test green; boundary green; coverage ≥ 95%.
 
+*Reordering recorded at build time (2026-12-12):* the `PdfPig` PackageReference and the
+CLAUDE.md dep-table amendment that task 4 planned landed **with task 2** — the allowed-deps
+rule forbids adding a package to a shipped assembly without amending the table in the same
+change, so the two could not be split. Task 4 is therefore the README/features.md docs only.
+
 ### Task 3 — Images
 
 `page.GetImages()` → `WordImage` in flow order; PNG via `TryGetPng`, JPEG via `RawBytes`;
 size from `Bounds` in points. Tests: a document with an image survives the PDF round trip with
 its bytes; a JPEG-only PDF recovers. **Acceptance:** image tests green; boundary green.
 
-### Task 4 — Dep table and docs
+### Task 4 — Docs (README, features.md)
 
-Amend CLAUDE.md's `PdfPig` row (test-only → in use, core) and the placement note (§2 resolves
-it); `docs/features.md` §5 table and §6 item 6; README (Load section, Status, roadmap — G.1
-complete). **Acceptance:** docs match the code; `dotnet list package` shows the shipped set.
+CLAUDE.md's `PdfPig` row, placement note and guard line were amended **with task 2** (see the
+reordering note above). What remains: `docs/features.md` §5 table and §6 item 6; README (Load
+section, Status, roadmap — G.1 complete). **Acceptance:** docs match the code; `dotnet list
+package` shows the shipped set.
 
 ### Later slices — recorded, not scheduled
 
