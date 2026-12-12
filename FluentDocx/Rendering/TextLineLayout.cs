@@ -150,6 +150,11 @@ internal sealed class TextLineLayout
 
             var fragments = new List<TextFragment>();
 
+            // The face of the break that ends this line, when a break ends it: Word gives
+            // the break's run a line box of its own on the line it stands on, and the line
+            // stands at the tallest face on it — the break's included.
+            FontSpec? breakFont = null;
+
             // The line's running advance and the fragment being accumulated into it. A
             // fragment ends at a font change, a tab or a line break — a fragment carries
             // one font, so a run that changes face underneath it starts a new one.
@@ -202,7 +207,10 @@ internal sealed class TextLineLayout
                 {
                     // A manual line break (w:br) — Word's shift+Enter. The fragment
                     // ends here and the next line starts fresh; the character itself
-                    // is consumed, and the line it ends is the line below.
+                    // is consumed, and the line it ends is the line below. The break's
+                    // own face joins the line's metrics: a leading break stands its
+                    // blank line at the break's face, the way Word shows it.
+                    breakFont = character.Font;
                     Flush();
                     index++;
                     markLine = true;
@@ -313,7 +321,7 @@ internal sealed class TextLineLayout
 
             Flush();
 
-            lines.Add(BuildLine(fragments, advance, options, origin));
+            lines.Add(BuildLine(fragments, advance, options, origin, breakFont));
         }
 
         if (lines.Count == 0)
@@ -332,7 +340,8 @@ internal sealed class TextLineLayout
     /// paragraph's alignment and line-spacing rule.
     /// </summary>
     private LaidLine BuildLine(
-        List<TextFragment> fragments, double advance, TextLayoutOptions options, double origin)
+        List<TextFragment> fragments, double advance, TextLayoutOptions options, double origin,
+        FontSpec? breakFont = null)
     {
         double available = options.Width - options.LeftIndent - options.RightIndent;
         double offset = options.Alignment switch
@@ -348,7 +357,7 @@ internal sealed class TextLineLayout
             .Select(fragment => fragment with { X = origin + offset + fragment.X })
             .ToArray();
 
-        var (height, baseline) = LineMetrics(positioned, options);
+        var (height, baseline) = LineMetrics(positioned, options, breakFont);
 
         return new LaidLine
         {
@@ -367,7 +376,8 @@ internal sealed class TextLineLayout
     /// below the text.
     /// </summary>
     private (double Height, double Baseline) LineMetrics(
-        IReadOnlyList<TextFragment> fragments, TextLayoutOptions options)
+        IReadOnlyList<TextFragment> fragments, TextLayoutOptions options,
+        FontSpec? breakFont = null)
     {
         double natural = 0;
         double baseline = 0;
@@ -380,6 +390,20 @@ internal sealed class TextLineLayout
             {
                 natural = height;
                 baseline = _measurer.MeasureAscent(fragment.Font);
+            }
+        }
+
+        // The break's run has a line box on the line it stands on even when it paints
+        // nothing: a leading break's blank line stands at the break's own face — the
+        // tall face of the CV's break runs included — not at the mark's.
+        if (breakFont is { } br)
+        {
+            double height = _measurer.MeasureLineHeight(br);
+
+            if (height > natural)
+            {
+                natural = height;
+                baseline = _measurer.MeasureAscent(br);
             }
         }
 

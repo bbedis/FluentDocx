@@ -819,3 +819,25 @@ of page 2's marker column now shows the ring where the Word page shows it.
 **What remains:** the per-page residue above — line-level text metrics (Skia's advances
 against Word's), the extra ~58 px blank-sized gap on p3 around y ≈ 2114–2228 that the Word
 page does not carry, and the taller pages 11–13. The markers close; the metrics do not.
+
+## 20. The break's line box (2026-12-12): a `w:br` stands its line at its own face
+
+The p11 profile showed the engine standing ~23 px (5.5 pt) short of the Word page at every
+gap a hard break opens. The cause is the break's line box: Word gives the run that carries
+the `w:br` a line box on the line it stands on, and the line stands at the tallest face on
+it — so the CV's leading breaks (Arial Unicode MS at 11 pt, a tall face) stand their blank
+lines at that face, while the engine stood every inkless line at the paragraph mark's face.
+
+**The fix.** `TextLineLayout` records the face of the break character that ends a line and
+joins it to the line's metrics beside the fragments' faces; the inkless fallback to the mark
+now fires only when neither the fragments nor the break state a face. A line that carries
+ink and ends at a break stands at the taller of its faces, the break's included — the same
+rule Word applies. One test pins it: a leading break at 20 pt stands its blank line at 20 pt,
+not at the 10 pt mark.
+
+**The measurement after.** Mean per-page diff against the Word pages 6.62 % → 6.36 %:
+p10 5.53 → 5.30, p11 12.62 → 9.75, p12 12.98 → 11.62. Pages without break paragraphs
+(p2, p3) do not move. p13 regressed 10.93 → 12.04 and p3's rule still stands ~6 px high:
+both are top-of-page slices — p13's whole page carries the same content as the Word page
+shifted ~47 px up, and p3's rule gap is a placement question, not a line-box one. Recorded,
+not chased here.

@@ -87,6 +87,23 @@ public sealed class TextLineLayoutTests
         Assert.Equal("cc dd", string.Concat(lines[1].Fragments.Select(f => f.Text)));
     }
 
+    [Fact]
+    public void A_manual_break_stands_its_line_at_the_break_runs_own_face()
+    {
+        // Word gives the break's run a line box on the line it stands on: a leading
+        // break's blank line stands at the break's face — 20 pt here — not at the
+        // paragraph mark's face the inkless fallback stands at. The CV's break runs
+        // (Arial Unicode MS at 11 pt) are what exposed it: the engine stood those
+        // blank lines short of the Word page by the break face's extra height.
+        var options = Options(width: 100) with { EmptyLineFont = Font(10) };
+        var lines = Layout.LayOut(
+            [Run("\n", Font(20)), Run("x", Font(10))], options);
+
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(20, lines[0].Height, precision: 6);
+        Assert.Equal(10, lines[1].Height, precision: 6);
+    }
+
     // --- Tracking ---
 
     [Fact]
