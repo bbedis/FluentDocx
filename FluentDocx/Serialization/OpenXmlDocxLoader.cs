@@ -18,7 +18,28 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(source);
 
-        using var doc = WordprocessingDocument.Open(source, false);
+        // The package bytes are read twice — once raw, for the parts the typed model
+        // does not represent, and once through the SDK for the body. A caller stream
+        // may be forward-only, so copy to a seekable buffer first; the SDK then parses
+        // the same bytes it always did.
+        using var package = new MemoryStream();
+        source.CopyTo(package);
+        package.Position = 0;
+
+        // Capture the source's own package parts verbatim (fidelity round trip): the
+        // layers the typed model cannot carry — styles, settings, theme, font table,
+        // web settings — travel as raw bytes and go back on save.
+        CapturePackageParts(target.Model, package);
+
+        package.Position = 0;
+        using var doc = WordprocessingDocument.Open(package, false);
+
+        // The package's core properties go into the model so they round-trip on
+        // save. Load used to drop them — ExtractProperties existed and was tested,
+        // but Load never called it, so a loaded document came back with empty metadata.
+        try { ReadPackageProperties(target.Model.Properties, doc); }
+        catch { /* Best-effort: an unreadable properties block leaves the model's defaults. */ }
+
         var mainPart = doc.MainDocumentPart;
         if (mainPart?.Document?.Body == null)
             return;
@@ -101,6 +122,64 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         // paragraphs keep whatever the runs state directly.
         try { RegisterReferencedStyles(target, doc); }
         catch { /* Best-effort: a document without readable styles still loads. */ }
+    }
+
+    /// <summary>
+    /// Captures the source package's parts that the typed model does not represent —
+    /// styles, settings, theme, font table, web settings — as raw bytes on the model,
+    /// keyed by part name, so a save writes them back verbatim instead of FluentDocx's
+    /// rebuilt layers. Read straight from the package's zip entries: the bytes are the
+    /// source's, untouched by the SDK's parse.
+    /// </summary>
+    /// <remarks>
+    /// Best-effort by design: a package that cannot be opened as a zip still loads
+    /// through the SDK — it simply carries no preserved parts, exactly as before.
+    /// </remarks>
+    private static void CapturePackageParts(DocumentModel model, Stream package)
+    {
+        try
+        {
+            // leaveOpen: the package stream is read again through the SDK after this,
+            // so disposing the zip must not close it.
+            using var zip = new System.IO.Compression.ZipArchive(
+                package, System.IO.Compression.ZipArchiveMode.Read, leaveOpen: true);
+            foreach (var entry in zip.Entries)
+            {
+                var key = CanonicalPartKey(entry.FullName);
+                if (key is null)
+                    continue;
+
+                using var entryStream = entry.Open();
+                using var buffer = new MemoryStream();
+                entryStream.CopyTo(buffer);
+                model.PreservePart(key, buffer.ToArray());
+            }
+        }
+        catch
+        {
+            /* Best-effort: an unreadable package still loads via the SDK. */
+        }
+    }
+
+    /// <summary>
+    /// Maps a zip entry's full name to the model's preservation key, or <see langword="null"/>
+    /// for a part the round trip does not preserve. The theme part is normalised to one key
+    /// whatever its file is named (<c>word/theme/theme1.xml</c> and friends), since the
+    /// serializer writes it back through the typed <c>ThemePart</c> at the standard location.
+    /// </summary>
+    private static string? CanonicalPartKey(string entryFullName)
+    {
+        var name = entryFullName.TrimStart('/');
+        return name switch
+        {
+            "word/styles.xml" => "word/styles.xml",
+            "word/settings.xml" => "word/settings.xml",
+            "word/fontTable.xml" => "word/fontTable.xml",
+            "word/webSettings.xml" => "word/webSettings.xml",
+            "word/numbering.xml" => "word/numbering.xml",
+            _ when name.StartsWith("word/theme/", StringComparison.Ordinal) => "word/theme.xml",
+            _ => null,
+        };
     }
 
     /// <summary>
@@ -329,24 +408,34 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         ms.Seek(0, SeekOrigin.Begin);
 
         using var doc = WordprocessingDocument.Open(ms, false);
-        return new WordProperties
-        {
-            Author   = doc.PackageProperties.Creator,
-            Title    = doc.PackageProperties.Title,
-            Subject  = doc.PackageProperties.Subject,
-            // Keywords reads back from the OPC keywords field it was written to.
-            // It used to read from Description, which the serializer never wrote
-            // to — an asymmetry that lost keywords on every round-trip and would
-            // collide with the Comments field below.
-            Keywords = doc.PackageProperties.Keywords,
-            Comments = doc.PackageProperties.Description,
-            Category = doc.PackageProperties.Category,
-            LastModifiedBy = doc.PackageProperties.LastModifiedBy,
-            Revision = doc.PackageProperties.Revision,
-            Version  = doc.PackageProperties.Version,
-            Created  = doc.PackageProperties.Created as DateTime?,
-            Modified = doc.PackageProperties.Modified as DateTime?,
-        };
+        var props = new WordProperties();
+        ReadPackageProperties(props, doc);
+        return props;
+    }
+
+    /// <summary>
+    /// Reads the package's core properties into <paramref name="props"/>. Shared by
+    /// <see cref="ExtractProperties"/> and <see cref="Load"/> so a loaded document
+    /// carries its metadata into the model — Load used to drop it entirely.
+    /// </summary>
+    private static void ReadPackageProperties(WordProperties props, WordprocessingDocument doc)
+    {
+        var pp = doc.PackageProperties;
+        props.Author = pp.Creator;
+        props.Title = pp.Title;
+        props.Subject = pp.Subject;
+        // Keywords reads back from the OPC keywords field it was written to.
+        // It used to read from Description, which the serializer never wrote
+        // to — an asymmetry that lost keywords on every round-trip and would
+        // collide with the Comments field below.
+        props.Keywords = pp.Keywords;
+        props.Comments = pp.Description;
+        props.Category = pp.Category;
+        props.LastModifiedBy = pp.LastModifiedBy;
+        props.Revision = pp.Revision;
+        props.Version = pp.Version;
+        props.Created = pp.Created as DateTime?;
+        props.Modified = pp.Modified as DateTime?;
     }
 
     #region Numbering Info
@@ -848,6 +937,10 @@ internal sealed class StyleInheritance
         var numId = inheritance.NumberingIdFor(paragraph);
         var ilvl = paragraph.ParagraphProperties?.NumberingProperties?.NumberingLevelReference?.Val?.Value ?? 0;
         item.IndentLevel = ilvl;
+        // The source numId travels with the item so a pure round trip can write the
+        // preserved numbering.xml back verbatim and point the body at it. Null when
+        // the paragraph had no numbering, and for a user-added item.
+        item.NumId = numId;
         if (numId is int id && numbering.Indents.TryGetValue((id, ilvl), out var indent))
         {
             item.LeftIndent = indent.Left;

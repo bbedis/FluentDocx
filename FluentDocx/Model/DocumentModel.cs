@@ -90,6 +90,39 @@ internal sealed class DocumentModel
     /// </summary>
     public DocumentDefaults? Defaults { get; set; }
 
+    // --- Package part preservation (fidelity round trip) ---
+    // The source package's parts that the typed model does not represent — styles,
+    // settings, theme, font table, web settings — kept as raw bytes keyed by part
+    // name. Non-null only when the model was loaded from a package; a created model
+    // leaves the dictionary null. The serializer writes these back verbatim, so a
+    // load → save returns the source's own layers instead of FluentDocx's rebuilt
+    // ones. Content-only operations (AppendFrom, CloneContent) do not carry these:
+    // they describe the package, not the document's flow.
+
+    private Dictionary<string, byte[]>? _packageParts;
+
+    /// <summary>Records a source package part for verbatim write-back. Last write per name wins.</summary>
+    /// <exception cref="ArgumentNullException"><paramref name="partName"/> or <paramref name="content"/> is <see langword="null"/>.</exception>
+    public void PreservePart(string partName, byte[] content)
+    {
+        ArgumentNullException.ThrowIfNull(partName);
+        ArgumentNullException.ThrowIfNull(content);
+        (_packageParts ??= new Dictionary<string, byte[]>(StringComparer.Ordinal))[partName] = content;
+    }
+
+    /// <summary>Returns a preserved part when present; <see langword="false"/> for a created model.</summary>
+    public bool TryGetPreservedPart(string partName, out byte[]? content)
+    {
+        if (_packageParts is not null && _packageParts.TryGetValue(partName, out var found))
+        {
+            content = found;
+            return true;
+        }
+
+        content = null;
+        return false;
+    }
+
     /// <summary>
     /// The path stored by <c>Create(path)</c>, so a later argument-less <c>Save()</c>
     /// knows where to write. <see langword="null"/> when the document was created without one.

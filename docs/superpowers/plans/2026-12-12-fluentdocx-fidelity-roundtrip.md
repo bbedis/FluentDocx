@@ -1,0 +1,179 @@
+# FluentDocx — Fidelity round trip & rich model
+
+**Date:** 2026-12-12 · **Branch:** `feature/g1-pdf-to-docx` · **Status:** Phase 1 built (package-part preservation, uncommitted); Phase 2 slice 1 built (numbering preservation, uncommitted); rest planned
+**Supersedes nothing; extends v7.** The v7 §G.1 PDF→DOCX slice is complete; this plan fixes a
+defect in the *DOCX* round trip that §G never covered.
+
+---
+
+## 1. The problem
+
+`WordDocument.Load(path)` → `SaveAs(path)` **loses data**. A real-world `.docx` re-saved through
+FluentDocx reflows in Word — "every page takes more text", the last page diverges. Proven by
+diffing a user's CV (`BADIS_Bacem_CV_2025-2.docx`) against its round trip:
+
+| layer | original | round trip | verdict |
+|---|---|---|---|
+| `word/styles.xml` | 29,936 B — 6 authored styles (`Paragraphedeliste`, `Listepuces`, `TableauNormal`, `Policepardfaut`, `Aucuneliste`, `Normal`) | 8,926 B — FluentDocx's built-in English set | **custom styles dropped** |
+| `word/settings.xml` | present (`defaultTabStop=708`, `characterSpacingControl=doNotCompress`, `compat`, `hyphenationZone`) | **absent** | **dropped** |
+| `docDefaults` | `kern=2`, `ligatures=standardContextual`, `lang=fr-FR` | `en-US`, no kern/ligatures | **dropped** |
+| run props | `szCs=28 ×28`, `sz=22 ×346` | `szCs` gone, `sz=22 ×345` | **dropped** |
+| style refs in body | `Paragraphedeliste ×1` | `ListParagraph ×105` | **re-styled** |
+| `word/theme`, `word/fontTable`, `docProps/*`, `webSettings.xml` | present | rebuilt from `DefaultTemplate` / absent | **not preserved** |
+| sectPr, explicit `w:spacing`, text (23912 chars), paragraphs (444), page breaks (2) | — | — | preserved ✓ |
+
+The Skia PDF export *looks* correct because `SkiaPdfExporter` renders from the in-memory model with
+its own font metrics (§23 residue) — it never re-reads the dropped package layers. Word re-resolves
+them and drifts. Same model, two renderers; only Word depends on what we throw away.
+
+## 2. Root cause (in the code)
+
+- `OpenXmlDocxSerializer.Serialize` (`OpenXmlDocxSerializer.cs:27`) builds a **fresh** package:
+  `WordprocessingDocument.Create` → `AddMainDocumentPart`, then re-creates every part from
+  `DefaultTemplate` — `StyleDefinitionsPart` from `DefaultTemplate.StylesXmlWith` (line 105),
+  `ThemePart` from `DefaultTemplate.ThemeXml` (117), `FontTablePart` from `FontTableXml` (122),
+  `NumberingDefinitionsPart` from `BuildNumberingPart` (167). **No `settings.xml`, no preservation
+  of the source's own parts.**
+- `DefaultTemplate.LoadedDocDefaultsXml` (`DefaultTemplate.cs:392`) rebuilds `docDefaults` from the
+  model's `DocumentDefaults` but **hardcodes** `w:lang="en-US"` and the theme fonts — the source's
+  `lang`, `kern`, `ligatures`, `rFonts` are not in the model, so they cannot be written.
+- `OpenXmlDocxLoader.Load` (`OpenXmlDocxLoader.cs:16`) parses the body into the model, reads
+  *referenced* styles only (`RegisterReferencedStyles`, line 114) and spacing/size defaults
+  (`ReadDocumentDefaults`, line 38). Everything else in the package is discarded.
+- `DocumentModel` (`DocumentModel.cs:19`) is `internal` and carries document-level geometry +
+  `DocumentDefaults` (spacing + font size only) + elements/styles. It has **no store for the
+  source package's parts**, and no per-section geometry of its own (sections are `WordSection`,
+  internal).
+
+So the round trip is lossy by construction: the model is not rich enough to represent a real
+Word package, and the serializer rebuilds a stripped one instead of keeping the source's.
+
+## 3. Goal (the standard this must meet)
+
+> Loading a `.docx` reads **everything** into the model and loses nothing. Saving writes it all
+> back. The model is as rich as Word — at minimum the most common formatting — so the user can
+> override anything: a section's orientation (page 3 portrait→landscape), the font/bold/underline
+> of any line or word, without the rest of the document moving.
+
+Two honesty notes that shape the design:
+
+1. **"Type every OOXML element" is open-ended.** Word's schema is thousands of elements; a
+   literally-complete typed model is not a promise anyone can keep (Aspose.Words is years of a
+   large team). Chasing it is a trap.
+2. **"Lose nothing" is achievable, and it is the real goal.** The mechanism is *preservation* for
+   what the typed model does not represent, plus *enrichment* for the common surface. Untouched
+   content comes back byte-faithful; edited content is written from the model.
+
+## 4. Approach
+
+The model stays the source of truth — but it must **carry everything the loader reads**, by two
+complementary mechanisms:
+
+- **Preservation (opaque carry).** Package parts and body fragments the typed model does not
+  represent are kept as raw XML on the model and written back verbatim. This is the safety net:
+  it makes the round trip lossless *even for things we never type*.
+- **Enrichment (typed model).** The common Word formatting is typed into the model so it is both
+  faithful **and** editable — the "as rich as Word" direction, prioritised by what real documents
+  use most.
+
+Hard constraint unchanged: **no Word/COM, no LibreOffice** — the library stays independent. Word is
+never a dependency; it is only the oracle the *user* checks against.
+
+## 5. Phases
+
+### Phase 1 — package-part preservation  *(stops the CV's drift)* — **BUILT 2026-12-12**
+
+- **Model:** preservation store — `DocumentModel.PreservePart(name, bytes)` /
+  `TryGetPreservedPart(name, out bytes)`, keyed by part name. Present ⇔ the document was loaded
+  from a package; content-only operations (merge / clone) do not carry them.
+- **Loader:** `CapturePackageParts` buffers the source stream into a `MemoryStream` (so a
+  forward-only caller works), reads the raw zip entries with `leaveOpen: true`, and preserves
+  `word/styles.xml`, `word/settings.xml`, `word/theme/theme*.xml` (normalised to `word/theme.xml`),
+  `word/fontTable.xml`, `word/webSettings.xml`.
+- **Serializer:** for a loaded document, writes the preserved bytes back **verbatim** via
+  `AddNewPart` + `ChangeIdOfPart` (deterministic rel ids) + `FeedData` — `FeedData` reproduces the
+  part bytes byte-identically (proven by byte-compare tests).
+  - **Merge rule (corrected from this plan's first draft):** the preserved definition wins
+    **verbatim**. The draft said "the merged style wins" — that was wrong: `RegisterReferencedStyles`
+    rebuilds `WordStyle`s **lossily** (alignment / bold / italic / size / font / colour only), so
+    merged-wins would overwrite a full source definition with the lossy reconstruction and re-introduce
+    the drift. Model-registered styles are written only for **created** documents.
+  - A **created** document (no preserved parts) keeps today's `DefaultTemplate` behaviour exactly
+    (regression-tested).
+- **Deferred to Phase 2** (with reasons):
+  - `word/numbering.xml` — numId resolution: body list refs are re-derived to numId=1, so preserving
+    the source numbering without rewriting the refs would leave them unresolvable; the two must land
+    together.
+  - `docProps/app.xml` — package-level part mechanics.
+  - `docProps/core.xml` — routed through the **model** instead: `Load` now reads the core properties
+    into `model.Properties` (it used to drop them — `ExtractProperties` existed but `Load` never
+    called it). The serializer writes them via `PackageProperties`, which the SDK persists as the
+    OPC-PM part `package/services/metadata/core-properties/core.psmdcp`, **not** the legacy
+    `docProps/core.xml`; fields the model does not carry (e.g. `lastPrinted`) are still lost.
+- **Fixes:** `styles.xml` (every custom style **and** the source `docDefaults` with `lang`/`kern`),
+  `settings.xml`, theme, font table, web settings — each byte-identical on round trip (proven on a
+  real CV). Document properties are preserved through the model (into `psmdcp`).
+
+### Phase 2 — rich body model  *(makes the body itself lossless)*
+
+- **Numbering preservation** *(slice 1 — BUILT 2026-12-12, "pure round trip")* — `word/numbering.xml`
+  is preserved verbatim when the document has one **and every list item carries the numId it loaded
+  with** (`WordListItem.NumId`, internal, loaded + `ApplyTo`-cloned): the source part is written back
+  as-is and each body paragraph keeps its own source numId/ilvl, so a CV's twelve lists no longer
+  collapse into one abstractNum. A document the user adds a list to breaks the all-NumIds condition —
+  the rebuilt numbering writes instead and item NumIds are ignored (the rebuilt part defines only
+  numId 1/2; a stray source id would dangle). `ApplyNumberingProperties` now takes the resolved
+  numId; the bullet/numbered → 1/2 mapping moved to the caller. Verified by
+  `PackagePreservationTests`: verbatim part + per-item numId/ilvl, and the added-list fallback.
+- **Run properties:** `szCs`, full `rFonts`, `kern`, `ligatures`, character spacing, and the rest
+  of what a run states — captured and re-written, not just bold/italic/size/font/colour.
+- **Paragraph properties:** the full `w:pPr` (spacing, indentation, tabs, borders, shading,
+  `keepNext`/`keepLines`, …).
+- **Style references:** preserve the source's `w:pStyle` / `w:rStyle` / `w:tblStyle` ids instead of
+  re-deriving them (a list stays `Paragraphedeliste`, not `ListParagraph`).
+- **`docDefaults`:** extend `DocumentDefaults` to carry `lang`, `kern`, `ligatures`, `rFonts` so a
+  created-or-loaded document states what the source stated.
+- **Opaque body fragments:** any body element the typed model does not represent is preserved as
+  raw XML and re-emitted — the body-level safety net.
+- **Fixes:** the body-level losses in the table above (re-styled refs, `szCs`, dropped run/para
+  props).
+
+### Phase 3 — per-section geometry + `PageSetup` authoring API  *(editability)*
+
+- **Model:** each section carries its own geometry — page size, orientation, margins, header/footer
+  distances — not just the document-level fields `DocumentModel` has today.
+- **Public API:** a `PageSetup` surface to author per-section layout: `Landscape()`/`Portrait()`,
+  margins, page size, chrome distances — the "page 3 vertical→horizontal" case, with no other page
+  moving. (Sections already round trip; there is no public API to author them yet.)
+- **Fixes:** editability without loss.
+
+## 6. Verification
+
+- **Structural (portable, in CI):** preserved parts byte-compared against the source; a
+  load→save→load round trip diffed for zero drift; the existing suite stays green.
+- **Rendering (the user's Word):** no Word/COM here (hard constraint), so the final eyeball is the
+  user's — open the round trip, confirm pagination holds. Structural byte-fidelity of the preserved
+  layers is the strong portable guarantee: identical input into Word ⇒ identical output.
+
+## 7. Risks & mitigations
+
+- **Style preservation, not a merge** (this plan's first draft said "the merged style wins") — that
+  would overwrite a full source definition with the lossy `RegisterReferencedStyles` reconstruction
+  and re-introduce the drift. The built rule: the preserved definition wins verbatim; model styles are
+  written only for created documents. Covered by byte-compare round-trip tests.
+- **Numbering: dangling refs are worse than a rebuild** — the pure round trip requires every item
+  to carry its source numId; any item without one (user-added list) flips the whole document to the
+  rebuilt numbering with NumIds ignored. The two branches are covered by tests
+  (`PackagePreservationTests`).
+- **Existing tests assume `DefaultTemplate`** styles on load — the preserved path is additive (loaded
+  docs keep their source verbatim; created docs keep the template); the suite confirms it (1195 green
+  after the change; 1196 after slice 1 — 1139 + 57).
+- **`CanonicalPackage` determinism** (E.0, signature prerequisite) — preserved parts are fed
+  through the same canonical repackager; ordering/timestamps unchanged.
+- **Scope creep** — phases land independently; Phase 1 alone is shippable and stops the drift.
+
+## 8. Constraints (unchanged)
+
+No Word/COM/LibreOffice. No new NuGet without amending CLAUDE.md's allowed-deps table. Clean
+boundary (no OpenXml/PdfPig/Skia types in a public signature). Coverage ≥ 95%, all tests green
+before commit. The library stays an independent, MIT-licensed .NET assembly.
