@@ -17,6 +17,8 @@ internal sealed record RunFormatting
     public bool Underline { get; init; }
     public bool Strike { get; init; }
     public double? FontSize { get; init; }
+    public double? FontSizeCs { get; init; }
+    public string? Language { get; init; }
     public string? FontName { get; init; }
     public WordColor? Color { get; init; }
     public WordHighlight? Highlight { get; init; }
@@ -83,6 +85,8 @@ internal static class RunPropertyMapper
         Underline = (run.Underline ?? paragraph.Underline) is true,
         Strike = (run.Strike ?? paragraph.Strike) is true,
         FontSize = run.FontSize ?? paragraph.FontSize,
+        FontSizeCs = run.FontSizeCs,
+        Language = run.Language,
         FontName = string.IsNullOrEmpty(run.FontName) ? paragraph.FontName : run.FontName,
         Color = run.Color ?? paragraph.Color,
         Highlight = run.Highlight ?? paragraph.Highlight,
@@ -127,6 +131,8 @@ internal static class RunPropertyMapper
             Underline = run.Underline is true,
             Strike = run.Strike is true,
             FontSize = run.FontSize,
+            FontSizeCs = run.FontSizeCs,
+            Language = run.Language,
             FontName = run.FontName,
             Color = run.Color,
             Highlight = run.Highlight,
@@ -232,6 +238,11 @@ internal static class RunPropertyMapper
         if (formatting.FontSize is double size)
             target.AppendChild(new FontSize { Val = FontSizeHalfPoints(size) });
 
+        // CT_RPr places w:szCs right after w:sz — the complex-script size a run
+        // states beside its main size, read at load so it survives the round trip.
+        if (formatting.FontSizeCs is double sizeCs)
+            target.AppendChild(new FontSizeComplexScript { Val = FontSizeHalfPoints(sizeCs) });
+
         if (formatting.Highlight is WordHighlight highlight)
             target.AppendChild(new Highlight { Val = ToHighlightColor(highlight) });
 
@@ -253,6 +264,11 @@ internal static class RunPropertyMapper
 
         if (formatting.ComplexScript)
             target.AppendChild(new ComplexScript());
+
+        // CT_RPr places w:lang after w:cs and before w:specVanish — the proofing
+        // language a run states, read at load so it survives the round trip.
+        if (!string.IsNullOrEmpty(formatting.Language))
+            target.AppendChild(new Languages { Val = formatting.Language });
 
         if (formatting.SpecVanish)
             target.AppendChild(new SpecVanish());

@@ -1,6 +1,10 @@
 # FluentDocx — Fidelity round trip & rich model
 
-**Date:** 2026-12-12 · **Branch:** `feature/g1-pdf-to-docx` · **Status:** Phase 1 built (package-part preservation, uncommitted); Phase 2 slice 1 built (numbering preservation, uncommitted); rest planned
+**Date:** 2026-12-12 · **Branch:** `feature/g1-pdf-to-docx` · **Status:** Phase 1 + Phase 2 slices 1–2 built (2026-12-13); rest planned.
+**Open — deferred to last (decision 2026-12-13):** the layout still drifts from the original in
+Word. Extensive attempts the morning of 2026-12-13 did not close it: the PDF export shows a small
+difference at page 12, the DOCX round trip a much larger one. Kept as the **last** thing to do —
+retry later, perhaps with a new idea. Phases 2 (rest) and 3 wait on that retry.
 **Supersedes nothing; extends v7.** The v7 §G.1 PDF→DOCX slice is complete; this plan fixes a
 defect in the *DOCX* round trip that §G never covered.
 
@@ -125,8 +129,19 @@ never a dependency; it is only the oracle the *user* checks against.
   numId 1/2; a stray source id would dangle). `ApplyNumberingProperties` now takes the resolved
   numId; the bullet/numbered → 1/2 mapping moved to the caller. Verified by
   `PackagePreservationTests`: verbatim part + per-item numId/ilvl, and the added-list fallback.
-- **Run properties:** `szCs`, full `rFonts`, `kern`, `ligatures`, character spacing, and the rest
-  of what a run states — captured and re-written, not just bold/italic/size/font/colour.
+- **Run properties** *(slice 2 — BUILT 2026-12-13: `szCs` + `lang`)* — `WordRun.FontSizeCs` /
+  `WordRun.Language` and `WordParagraph.MarkFontSizeCs` / `MarkLanguage` (paragraph mark
+  `w:pPr/w:rPr`), read at load and written back in `CT_RPr` order (`w:szCs` after `w:sz`;
+  `w:lang` after `w:cs`, before `w:specVanish`), cloned through `ApplyFormattingFrom` /
+  `CloneWithFormatting` / `ApplyTo`. Measured against the CV: `szCs` ×28 (26 runs + 2 marks),
+  `lang` ×104 (73 runs + 31 marks), all uniform (`szCs=28`, `lang=en-US`) — the two run-level
+  statements the CV actually carries. `rFonts` needs no slice: the CV's are uniform across the
+  four scripts and `BuildRunFonts` already re-emits all four from the one family name. `kern` /
+  `ligatures` are ×0 in the body — they live in `docDefaults`, which Phase 1 preserves verbatim
+  inside `styles.xml`. Character spacing was already in the model. Verified by
+  `LoaderFidelityTests` (load + round trip, run and mark). **Deferred:** `w:lang`'s `eastAsia` /
+  `bidi` attributes (the CV states neither); paragraph-level (non-mark) `szCs`/`lang`;
+  style-level `szCs`/`lang` (styles.xml is preserved verbatim anyway).
 - **Paragraph properties:** the full `w:pPr` (spacing, indentation, tabs, borders, shading,
   `keepNext`/`keepLines`, …).
 - **Style references:** preserve the source's `w:pStyle` / `w:rStyle` / `w:tblStyle` ids instead of

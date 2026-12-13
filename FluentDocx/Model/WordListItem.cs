@@ -26,6 +26,10 @@ public sealed class WordListItem : WordElement
             LineSpacingRule = LineSpacingRule,
             InheritedFontName = InheritedFontName,
             InheritedFontSize = InheritedFontSize,
+            MarkFontName = MarkFontName,
+            MarkFontSizePt = MarkFontSizePt,
+            MarkFontSizeCs = MarkFontSizeCs,
+            MarkLanguage = MarkLanguage,
         };
         foreach (var run in _runs)
             copy._runs.Add(run.CloneWithFormatting());
@@ -65,6 +69,28 @@ public sealed class WordListItem : WordElement
     /// the document's defaults and its style chain.
     /// </summary>
     internal double? InheritedFontSize { get; set; }
+
+    /// <summary>
+    /// The item's paragraph mark (<c>w:pPr/w:rPr</c>): the face and size the mark line
+    /// stands at, read at load. <see cref="WordParagraph.MarkFontName"/> is the same
+    /// statement on a paragraph.
+    /// </summary>
+    /// <remarks>
+    /// A list paragraph whose runs state no size takes its line height from the mark —
+    /// Word sizes a line by its tallest content, the mark included. A mark that is not
+    /// read hands the line to the document's default face at the default size, which is
+    /// a different height, and every list line in the document moves with it.
+    /// </remarks>
+    internal string? MarkFontName { get; set; }
+
+    /// <summary>The mark's size in points, or <see langword="null"/> when it states none.</summary>
+    internal double? MarkFontSizePt { get; set; }
+
+    /// <summary>The mark's complex-script size in points, or <see langword="null"/>.</summary>
+    internal double? MarkFontSizeCs { get; set; }
+
+    /// <summary>The mark's proofing language, or <see langword="null"/> when it states none.</summary>
+    internal string? MarkLanguage { get; set; }
 
     /// <summary>Sets the item's runs, replacing whatever it held.</summary>
     /// <param name="runs">The runs, in document order.</param>

@@ -899,8 +899,8 @@ internal sealed class StyleInheritance
         foreach (var (run, _) in OrderedRuns(paragraph, null))
             foreach (OpenXmlElement child in run.Elements())
             {
-                if (child is Text textElement && !string.IsNullOrEmpty(textElement.Text))
-                    textBuilder.Append(textElement.Text);
+                if (child is Text textElement)
+                    textBuilder.Append(ReadWordText(textElement));
                 else if (child is TabChar)
                     textBuilder.Append('\t');
                 else if (child is Break)
@@ -925,6 +925,18 @@ internal sealed class StyleInheritance
             InheritedFontName = stated.FontName,
             InheritedFontSize = stated.FontSize,
         };
+
+        // The item's own paragraph mark. A list paragraph whose runs state no size takes
+        // its line height from the mark — Word sizes a line by its tallest content and
+        // the mark is content — so a mark left unread hands the line to the document's
+        // default face at the default size, a different height, and every list line in
+        // the document moves with it.
+        var (itemMarkFont, itemMarkSize, itemMarkSizeCs, itemMarkLanguage) =
+            ReadParagraphMark(paragraph.ParagraphProperties);
+        item.MarkFontName = itemMarkFont;
+        item.MarkFontSizePt = itemMarkSize;
+        item.MarkFontSizeCs = itemMarkSizeCs;
+        item.MarkLanguage = itemMarkLanguage;
 
         // The runs are read with the paragraph's own main part so a link inside a bullet
         // keeps its URL the way a paragraph's does.
@@ -1343,6 +1355,42 @@ internal sealed class StyleInheritance
         return segments;
     }
 
+    /// <summary>
+    /// Reads the paragraph mark's own run properties off <c>w:pPr/w:rPr</c>: the face and
+    /// size the mark line stands at. Shared by the paragraph and the list-item paths so
+    /// both carry the same statement — a mark that is not read hands its line to the
+    /// document's default face, and a line sized that way is a different height.
+    /// </summary>
+    /// <returns>
+    /// The face, the size in points, the complex-script size in points and the proofing
+    /// language, each <see langword="null"/> when the mark states nothing of it.
+    /// </returns>
+    private static (string? FontName, double? FontSizePt, double? FontSizeCs, string? Language)
+        ReadParagraphMark(ParagraphProperties? pPr)
+    {
+        string? fontName = null;
+        double? fontSize = null;
+        double? fontSizeCs = null;
+        string? language = null;
+
+        if (pPr?.ParagraphMarkRunProperties is { } markRPr)
+        {
+            if (markRPr.GetFirstChild<RunFonts>() is RunFonts markFonts)
+                fontName = markFonts.Ascii?.ToString() ?? markFonts.AsciiTheme?.ToString();
+            if (markRPr.GetFirstChild<FontSize>() is FontSize markSize &&
+                int.TryParse(markSize.Val?.ToString(), out var markHalfPoints))
+                fontSize = markHalfPoints / 2.0;
+            if (markRPr.GetFirstChild<FontSizeComplexScript>() is FontSizeComplexScript markSzCs &&
+                int.TryParse(markSzCs.Val?.ToString(), out var markSzCsHalfPoints))
+                fontSizeCs = markSzCsHalfPoints / 2.0;
+            if (markRPr.GetFirstChild<Languages>() is Languages markLang &&
+                !string.IsNullOrEmpty(markLang.Val?.ToString()))
+                language = markLang.Val!.ToString();
+        }
+
+        return (fontName, fontSize, fontSizeCs, language);
+    }
+
     /// <summary>Whether the break is a page break (<c>w:br w:type="page"</c>).</summary>
     private static bool IsPageBreak(Break breakElement) =>
         string.Equals(breakElement.Type?.ToString(), "page", StringComparison.OrdinalIgnoreCase);
@@ -1430,16 +1478,7 @@ internal sealed class StyleInheritance
         // The paragraph mark's own run properties (w:pPr/w:rPr): the face an empty
         // line or a break's mark line stands at. Read so a blank line stands at the
         // height Word gives it, not at the resolver's default face.
-        string? markFontName = null;
-        double? markFontSize = null;
-        if (pPr?.ParagraphMarkRunProperties is { } markRPr)
-        {
-            if (markRPr.GetFirstChild<RunFonts>() is RunFonts markFonts)
-                markFontName = markFonts.Ascii?.ToString() ?? markFonts.AsciiTheme?.ToString();
-            if (markRPr.GetFirstChild<FontSize>() is FontSize markSize &&
-                int.TryParse(markSize.Val?.ToString(), out var markHalfPoints))
-                markFontSize = markHalfPoints / 2.0;
-        }
+        var (markFontName, markFontSize, markFontSizeCs, markLanguage) = ReadParagraphMark(pPr);
 
         // Every run the paragraph carries in document order — the runs inside its
         // links included — because a link's run states its own formatting like any
@@ -1520,8 +1559,8 @@ internal sealed class StyleInheritance
             // ends here" when the cell's rows must stay whole.
             foreach (OpenXmlElement child in run.Elements())
             {
-                if (child is Text textElement && !string.IsNullOrEmpty(textElement.Text))
-                    textBuilder.Append(textElement.Text);
+                if (child is Text textElement)
+                    textBuilder.Append(ReadWordText(textElement));
                 else if (child is TabChar)
                     textBuilder.Append('\t');
                 else if (child is Break)
@@ -1661,6 +1700,8 @@ internal sealed class StyleInheritance
 
         wordParagraph.MarkFontName = markFontName;
         wordParagraph.MarkFontSizePt = markFontSize;
+        wordParagraph.MarkFontSizeCs = markFontSizeCs;
+        wordParagraph.MarkLanguage = markLanguage;
         wordParagraph.StyleName = styleId;
         wordParagraph.HeadingLevel = headingLevel;
         wordParagraph.Alignment = alignment;
@@ -1703,8 +1744,8 @@ internal sealed class StyleInheritance
             var text = new System.Text.StringBuilder();
             foreach (OpenXmlElement child in run.Elements())
             {
-                if (child is Text textElement && !string.IsNullOrEmpty(textElement.Text))
-                    text.Append(textElement.Text);
+                if (child is Text textElement)
+                    text.Append(ReadWordText(textElement));
                 else if (child is TabChar)
                     text.Append('\t');
                 else if (child is Break)
@@ -1763,6 +1804,15 @@ internal sealed class StyleInheritance
             fontSizeElem.Val != null &&
             int.TryParse(fontSizeElem.Val.ToString(), out var halfPoints))
             wordRun.FontSize = halfPoints / 2.0;
+
+        // The complex-script size and the proofing language travel with the run:
+        // a document that states them keeps them across the round trip.
+        if (rPr.FontSizeComplexScript?.Val != null &&
+            int.TryParse(rPr.FontSizeComplexScript.Val.ToString(), out var szCsHalfPoints))
+            wordRun.FontSizeCs = szCsHalfPoints / 2.0;
+
+        if (rPr.Languages?.Val is { } language && !string.IsNullOrEmpty(language.ToString()))
+            wordRun.Language = language.ToString();
 
         if (rPr.RunFonts is RunFonts runFonts && runFonts.Ascii != null)
             wordRun.FontName = runFonts.Ascii.ToString();
@@ -1960,6 +2010,13 @@ internal sealed class StyleInheritance
                 if (margins.Top.HasValue || margins.Bottom.HasValue || margins.Left.HasValue || margins.Right.HasValue)
                     wordTable.CellMargins = margins;
             }
+
+            // Table indentation — <w:tblInd>, in points. A document that pushed the table
+            // off the left margin has it there for a reason; dropping the element slides
+            // the whole table back onto the margin and reflows every line under it.
+            if (tblProps.TableIndentation is { } tblInd
+                && ReadMarginPoints(tblInd.Width?.ToString()) is double indent)
+                wordTable.Indentation = indent;
         }
 
         // Column widths from table grid — read whether or not the table carries
@@ -2033,8 +2090,8 @@ internal sealed class StyleInheritance
                     foreach (var (run, _) in OrderedRuns(cellPara, mainPart))
                         foreach (OpenXmlElement child in run.Elements())
                         {
-                            if (child is Text textElement && !string.IsNullOrEmpty(textElement.Text))
-                                textBuilder.Append(textElement.Text);
+                            if (child is Text textElement)
+                                textBuilder.Append(ReadWordText(textElement));
                             else if (child is TabChar)
                                 textBuilder.Append('\t');
                             else if (child is Break)
@@ -2062,6 +2119,10 @@ internal sealed class StyleInheritance
                     // The span the cell states: a spanned cell is one cell across the
                     // columns it names, and the layout and the re-save both need it.
                     ColSpan = Math.Max(1, span),
+
+                    // The cell's own padding, read side by side in points. A cell that
+                    // states none keeps null and inherits the table's w:tblCellMar.
+                    Margins = ReadCellMargins(cell),
                 });
                 gridColumn += Math.Max(1, span);
             }
@@ -2118,6 +2179,7 @@ internal sealed class StyleInheritance
                     RowSpan = c.RowSpan,
                     ColSpan = c.ColSpan,
                     Width = c.Width,
+                    CellMargins = c.Margins,
                 };
 
                 foreach (var paragraph in c.Paragraphs)
@@ -2249,6 +2311,13 @@ internal sealed class StyleInheritance
 
         /// <summary>How many columns the cell spans, read from its <c>w:gridSpan</c>.</summary>
         public int ColSpan { get; set; } = 1;
+
+        /// <summary>
+        /// The cell's own <c>w:tcMar</c>, in points, or <see langword="null"/> when the
+        /// cell states none and inherits the table's. A cell that narrows its own padding
+        /// to pack more text per line sits differently once the padding is dropped.
+        /// </summary>
+        public WordCellMargins? Margins { get; set; }
     }
 
     /// <summary>One extracted row: its cells and the row's minimum height in points.</summary>
@@ -2268,6 +2337,53 @@ internal sealed class StyleInheritance
     /// </summary>
     private static double? ReadMarginPoints(string? twips)
         => int.TryParse(twips, out var value) ? value / 20.0 : null;
+
+    /// <summary>
+    /// Reads a cell's own <c>w:tcMar</c> into points, or <see langword="null"/> when the
+    /// cell states no padding of its own. Scoped to the cell, so a nested table's margins
+    /// cannot leak into the cell that holds it.
+    /// </summary>
+    private static WordCellMargins? ReadCellMargins(TableCell cell)
+    {
+        // Scoped to this cell's own w:tcPr — a nested table inside the cell carries its
+        // own cells, and their padding is not this cell's.
+        var tcMar = cell.Elements<TableCellProperties>()
+            .Select(properties => properties.GetFirstChild<TableCellMargin>())
+            .FirstOrDefault(margin => margin is not null);
+        if (tcMar is null)
+            return null;
+
+        var margins = new WordCellMargins
+        {
+            Top = ReadMarginPoints(tcMar.TopMargin?.Width?.ToString()),
+            Bottom = ReadMarginPoints(tcMar.BottomMargin?.Width?.ToString()),
+            Left = ReadMarginPoints(tcMar.LeftMargin?.Width?.ToString()),
+            Right = ReadMarginPoints(tcMar.RightMargin?.Width?.ToString()),
+        };
+
+        return margins.Top.HasValue || margins.Bottom.HasValue
+            || margins.Left.HasValue || margins.Right.HasValue
+            ? margins
+            : null;
+    }
+
+    /// <summary>
+    /// Reads one <c>w:t</c>'s text the way Word renders it: a <c>w:t</c> that does not
+    /// carry <c>xml:space="preserve"</c> has its leading and trailing whitespace
+    /// stripped, and one that does keeps every character.
+    /// </summary>
+    /// <remarks>
+    /// Reading the raw characters instead hands the model spaces Word would have
+    /// removed. Writing them back — the serializer marks every <c>w:t</c>
+    /// <c>xml:space="preserve"</c> — puts them on the page: a space the source document
+    /// never showed, on a line that then wraps somewhere else, and every line below it
+    /// moves with it.
+    /// </remarks>
+    private static string ReadWordText(Text textElement)
+    {
+        var raw = textElement.Text ?? string.Empty;
+        return textElement.Space?.Value == SpaceProcessingModeValues.Preserve ? raw : raw.Trim();
+    }
 
     /// <summary>
     /// Reads the final body-level <c>w:sectPr</c>'s page size and margins into the

@@ -40,6 +40,8 @@ public sealed class WordParagraph : WordElement
         p.FontName = FontName;
         p.MarkFontName = MarkFontName;
         p.MarkFontSizePt = MarkFontSizePt;
+        p.MarkFontSizeCs = MarkFontSizeCs;
+        p.MarkLanguage = MarkLanguage;
         p.Alignment = Alignment;
         p.SpacingBefore = SpacingBefore;
         p.SpacingAfter = SpacingAfter;
@@ -134,6 +136,19 @@ public sealed class WordParagraph : WordElement
     /// <see langword="null"/>. Reads with <see cref="MarkFontName"/>.
     /// </summary>
     public double? MarkFontSizePt { get; set; }
+
+    /// <summary>
+    /// The complex-script size the paragraph mark states in <c>w:pPr/w:rPr w:szCs</c>,
+    /// in points, or <see langword="null"/>. Read at load and written back, so a
+    /// document that states one keeps it.
+    /// </summary>
+    public double? MarkFontSizeCs { get; set; }
+
+    /// <summary>
+    /// The proofing language the paragraph mark states in <c>w:pPr/w:rPr w:lang</c>
+    /// (e.g. <c>en-US</c>), or <see langword="null"/>. Read at load and written back.
+    /// </summary>
+    public string? MarkLanguage { get; set; }
 
     /// <summary>Paragraph text alignment (DOCX w:jc / PDF alignment). Default is Left.</summary>
     public WordAlignment? Alignment { get; set; }

@@ -181,9 +181,12 @@ public sealed class LoaderFidelityTests
     {
         var paragraphs = LoadParagraphs(body =>
         {
+            // The leading space carries xml:space="preserve" because that is what Word
+            // writes for a space it means to show: a w:t without it has its edge
+            // whitespace stripped, and " plain" would arrive as "plain".
             body.Append(new Paragraph(
                 new Run(new RunProperties(new Bold()), new Text("Bold")),
-                new Run(new Text(" plain"))));
+                new Run(new Text(" plain") { Space = SpaceProcessingModeValues.Preserve })));
         });
 
         var paragraph = Assert.Single(paragraphs);
@@ -195,6 +198,29 @@ public sealed class LoaderFidelityTests
         Assert.Null(paragraph.Runs[1].Bold);
         Assert.False(paragraph.Bold);
         Assert.Equal("Bold plain", paragraph.FullText);
+    }
+
+    /// <summary>
+    /// A <c>w:t</c> without <c>xml:space="preserve"</c> has its edge whitespace stripped
+    /// by Word, so the model must not hold it — a space the source never showed, written
+    /// back as preserved, lands on the page and reflows every line below it.
+    /// </summary>
+    [Fact]
+    public void Load_UnpreservedEdgeWhitespace_IsTrimmed()
+    {
+        var paragraphs = LoadParagraphs(body =>
+        {
+            body.Append(new Paragraph(
+                new Run(new Text("A ") { Space = SpaceProcessingModeValues.Preserve }),
+                new Run(new Text("B")),
+                new Run(new Text(" C"))));
+        });
+
+        var paragraph = Assert.Single(paragraphs);
+
+        // "A " is preserved and keeps its space; " C" states nothing and arrives as "C",
+        // which is what Word shows for it.
+        Assert.Equal("A BC", paragraph.FullText);
     }
 
     /// <summary>A flag carrying an off value says "not here" — it must not inherit the paragraph's.</summary>
@@ -233,6 +259,93 @@ public sealed class LoaderFidelityTests
         Assert.True(run.Italic);
         Assert.Equal(WordUnderline.Wave, run.UnderlineStyle);
         Assert.Equal(WordHighlight.Yellow, run.Highlight);
+    }
+
+    /// <summary>A run stating the complex-script size and the proofing language keeps both.</summary>
+    [Fact]
+    public void Load_RunStatesSzCsAndLanguage_TheyStayOnTheRun()
+    {
+        var paragraphs = LoadParagraphs(body =>
+        {
+            body.Append(new Paragraph(
+                new Run(
+                    new RunProperties(
+                        new FontSize { Val = "28" },
+                        new FontSizeComplexScript { Val = "28" },
+                        new Languages { Val = "en-US" }),
+                    new Text("x"))));
+        });
+
+        var run = Assert.Single(Assert.Single(paragraphs).Runs);
+        Assert.Equal(14.0, run.FontSizeCs);
+        Assert.Equal("en-US", run.Language);
+    }
+
+    /// <summary>A paragraph mark stating the complex-script size and language keeps both.</summary>
+    [Fact]
+    public void Load_ParagraphMarkStatesSzCsAndLanguage_TheyStayOnTheMark()
+    {
+        var paragraphs = LoadParagraphs(body =>
+        {
+            body.Append(new Paragraph(
+                new ParagraphProperties(
+                    new ParagraphMarkRunProperties(
+                        new FontSizeComplexScript { Val = "28" },
+                        new Languages { Val = "en-US" })),
+                new Run(new Text("x"))));
+        });
+
+        var paragraph = Assert.Single(paragraphs);
+        Assert.Equal(14.0, paragraph.MarkFontSizeCs);
+        Assert.Equal("en-US", paragraph.MarkLanguage);
+    }
+
+    /// <summary>
+    /// Both survive the full round trip: the re-saved document states the complex-script
+    /// size and the proofing language the source stated, on the run and on the mark.
+    /// </summary>
+    [Fact]
+    public void RoundTrip_RunAndMarkSzCsAndLanguage_StayInTheOutput()
+    {
+        using var ms = new MemoryStream();
+        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+        {
+            var mainPart = doc.AddMainDocumentPart();
+            mainPart.Document = new Document(new Body(
+                new Paragraph(
+                    new ParagraphProperties(
+                        new ParagraphMarkRunProperties(
+                            new FontSizeComplexScript { Val = "28" },
+                            new Languages { Val = "en-US" })),
+                    new Run(
+                        new RunProperties(
+                            new FontSizeComplexScript { Val = "28" },
+                            new Languages { Val = "en-US" }),
+                        new Text("x")))));
+            mainPart.Document.Save();
+        }
+
+        ms.Seek(0, SeekOrigin.Begin);
+
+        var loaded = WordDocument.Create();
+        new OpenXmlDocxLoader().Load(loaded, ms);
+        using (loaded)
+        {
+            using var output = new MemoryStream();
+            new OpenXmlDocxSerializer().Serialize(loaded, output);
+            output.Seek(0, SeekOrigin.Begin);
+
+            using var check = WordprocessingDocument.Open(output, false);
+            var paragraph = check.MainDocumentPart!.Document!.Body!.Elements<Paragraph>().Single();
+
+            var mark = paragraph.ParagraphProperties!.ParagraphMarkRunProperties!;
+            Assert.Equal("28", mark.GetFirstChild<FontSizeComplexScript>()!.Val!.Value);
+            Assert.Equal("en-US", mark.GetFirstChild<Languages>()!.Val!.Value);
+
+            var rPr = paragraph.Elements<Run>().Single().RunProperties!;
+            Assert.Equal("28", rPr.FontSizeComplexScript!.Val!.Value);
+            Assert.Equal("en-US", rPr.Languages!.Val!.Value);
+        }
     }
 
     /// <summary>A cell carrying three paragraphs keeps three paragraphs, each with its runs.</summary>
