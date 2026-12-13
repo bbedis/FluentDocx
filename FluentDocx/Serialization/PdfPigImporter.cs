@@ -271,7 +271,7 @@ internal sealed class PdfPigImporter : IPdfImporter
                 var item = new WordListItem(
                     string.Concat(runs.Select(run => run.Text)), marker.IsNumbered);
                 item.SetRuns(runs);
-                elements.Add((item, line[0].Location.Y));
+                elements.Add((item, line.Max(letter => letter.Location.Y)));
                 continue;
             }
 
@@ -280,7 +280,10 @@ internal sealed class PdfPigImporter : IPdfImporter
             {
                 Flush();
                 current = new List<WordRun>();
-                currentTop = line[0].Location.Y;
+                // The line's top — its highest letter's Y. For a horizontal line
+                // this is the baseline every letter shares; for a rotated line it
+                // is the top of its extent, the position the flow sorts on.
+                currentTop = line.Max(letter => letter.Location.Y);
                 paragraphSize = size;
             }
 
@@ -344,24 +347,61 @@ internal sealed class PdfPigImporter : IPdfImporter
     }
 
     /// <summary>
-    /// Groups a page's letters into lines, top to bottom. Rotated text is not
-    /// reconstructed (plan §4.2): only horizontal letters carry a reading-order
-    /// baseline. The sort is by (Y descending, X ascending) rather than trusting
-    /// content order — the probe saw the two coincide, but PDFs draw text in any order.
+    /// Groups a page's letters into lines, in flow order: top of page first, then
+    /// left. Horizontal text bands on its baseline Y (reading order left to
+    /// right); <c>Rotate90</c> and <c>Rotate270</c> band on their constant X
+    /// (reading order along Y — top to bottom for 90, bottom to top for 270;
+    /// probe-measured 2026-12-13 — PdfPig's labels face the text, not the angle
+    /// of the matrix). <c>Rotate180</c> and <c>Other</c> (diagonal) are not
+    /// reconstructed — recorded in the plan's §6: a diagonal line is usually
+    /// chrome (a watermark), and recovering it into the flow would contaminate
+    /// the document. The sort is by geometry rather than trusting content order
+    /// — the probe saw the two coincide for horizontal text, but PDFs draw text
+    /// in any order.
     /// </summary>
     private static List<List<Letter>> GroupIntoLines(Page page)
     {
-        var letters = page.Letters
+        var letters = page.Letters.ToList();
+
+        var horizontal = letters
             .Where(letter => letter.TextOrientation == TextOrientation.Horizontal)
             .OrderByDescending(letter => letter.Location.Y)
-            .ThenBy(letter => letter.Location.X)
-            .ToList();
+            .ThenBy(letter => letter.Location.X);
 
+        var rotate90 = letters
+            .Where(letter => letter.TextOrientation == TextOrientation.Rotate90)
+            .OrderByDescending(letter => letter.Location.X)
+            .ThenByDescending(letter => letter.Location.Y);
+
+        var rotate270 = letters
+            .Where(letter => letter.TextOrientation == TextOrientation.Rotate270)
+            .OrderByDescending(letter => letter.Location.X)
+            .ThenBy(letter => letter.Location.Y);
+
+        var lines = new List<List<Letter>>();
+        lines.AddRange(BandIntoLines(horizontal, letter => letter.Location.Y));
+        lines.AddRange(BandIntoLines(rotate90, letter => letter.Location.X));
+        lines.AddRange(BandIntoLines(rotate270, letter => letter.Location.X));
+
+        return [.. lines
+            .OrderByDescending(line => line.Max(letter => letter.Location.Y))
+            .ThenBy(line => line.Min(letter => letter.Location.X))];
+    }
+
+    /// <summary>
+    /// Bands an orientation-sorted letter stream into lines: a letter joins the
+    /// last line while its band key — the baseline Y for horizontal text, the
+    /// constant X for rotated text — stays within the tolerance of the line's
+    /// anchor letter.
+    /// </summary>
+    private static List<List<Letter>> BandIntoLines(
+        IEnumerable<Letter> letters, Func<Letter, double> bandKey)
+    {
         var lines = new List<List<Letter>>();
         foreach (var letter in letters)
         {
             if (lines.Count > 0 &&
-                Math.Abs(letter.Location.Y - lines[^1][0].Location.Y) <= BaselineTolerancePt)
+                Math.Abs(bandKey(letter) - bandKey(lines[^1][0])) <= BaselineTolerancePt)
             {
                 lines[^1].Add(letter);
             }

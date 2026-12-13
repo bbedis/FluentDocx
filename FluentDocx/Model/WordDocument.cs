@@ -182,8 +182,10 @@ public sealed class WordDocument : IDisposable
     /// reconstruction from text positions, not a faithful round-trip: a PDF carries geometry,
     /// not layout semantics, so what the reconstruction cannot state is recorded here rather
     /// than papered over — consecutive paragraphs at one font size merge into a single
-    /// paragraph (the two are geometrically identical); rotated text is skipped; tables
-    /// arrive as text; page margins
+    /// paragraph (the two are geometrically identical); tables
+    /// arrive as text; 90°/270°-rotated text recovers as text — the rotation itself is
+    /// not representable in the model — while upside-down and diagonal text is skipped,
+    /// recorded; page margins
     /// keep the document defaults (they are not observable in the geometry); bold and italic are
     /// read from the font details (underline is not — a PDF draws it as a path, not a flag).
     /// Hyperlinks recover from link annotations onto their runs, lists from bullet/number

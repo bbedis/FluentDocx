@@ -588,6 +588,74 @@ public sealed class PdfToDocxTests : IDisposable
         Assert.Null(paragraph.HeadingLevel);
     }
 
+    [Fact]
+    public void LoadPdf_recovers_rotated_text_as_text()
+    {
+        // The exporter never writes rotated text, so the slice is tested against a
+        // handcrafted PDF (probe 2026-12-13): Rotate90 reads top-to-bottom,
+        // Rotate270 bottom-to-top, both banded on their constant X. The sizes
+        // differ so the §9.4 merge keeps the three lines apart; the diagonal
+        // (Other) is skipped — recorded, not papered over — and must not appear.
+        var bytes = BuildPdfWithRotatedText();
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(bytes));
+
+        var paragraphs = reconstructed.Elements.OfType<WordParagraph>().ToList();
+        Assert.Equal(3, paragraphs.Count);
+
+        // Flow order: top of page first — the 16 pt line (Y up to ~738) leads.
+        Assert.Equal("Vertical up", paragraphs[0].FullText);
+        Assert.Equal(16.0, paragraphs[0].Runs[0].FontSize);
+        Assert.Equal("Vertical down", paragraphs[1].FullText);
+        Assert.Equal(14.0, paragraphs[1].Runs[0].FontSize);
+        Assert.Equal("Horizontal plain", paragraphs[2].FullText);
+
+        var allText = string.Concat(paragraphs.Select(p => p.FullText));
+        Assert.DoesNotContain("Diagonal", allText);
+    }
+
+    /// <summary>
+    /// A minimal PDF with one line per orientation — horizontal, Rotate90 (text
+    /// matrix <c>0 -1 1 0</c>), Rotate270 (<c>0 1 -1 0</c>) and a 45° diagonal —
+    /// at three sizes so the reconstruction keeps them apart. The text is never
+    /// escaped (test-only, plain ASCII).
+    /// </summary>
+    private static byte[] BuildPdfWithRotatedText()
+    {
+        var stream = string.Join("\n", new[]
+        {
+            "BT /F1 12 Tf 72 400 Td (Horizontal plain) Tj ET",
+            "BT /F1 14 Tf 0 -1 1 0 200 680 Tm (Vertical down) Tj ET",
+            "BT /F1 16 Tf 0 1 -1 0 100 650 Tm (Vertical up) Tj ET",
+            "BT /F1 12 Tf 0.7071 0.7071 -0.7071 0.7071 300 500 Tm (Diagonal) Tj ET",
+        });
+
+        var objs = new[]
+        {
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            $"<< /Length {Encoding.UTF8.GetByteCount(stream)} >>\nstream\n{stream}\nendstream",
+        };
+
+        var sb = new StringBuilder("%PDF-1.4\n");
+        var offsets = new List<int>();
+        for (var i = 0; i < objs.Length; i++)
+        {
+            offsets.Add(Encoding.UTF8.GetByteCount(sb.ToString()));
+            sb.Append(i + 1).Append(" 0 obj\n").Append(objs[i]).Append("\nendobj\n");
+        }
+
+        var xrefPos = Encoding.UTF8.GetByteCount(sb.ToString());
+        sb.Append("xref\n0 ").Append(objs.Length + 1).Append("\n0000000000 65535 f \n");
+        foreach (var off in offsets)
+            sb.Append(off.ToString("D10")).Append(" 00000 n \n");
+        sb.Append("trailer\n<< /Size ").Append(objs.Length + 1)
+            .Append(" /Root 1 0 R >>\nstartxref\n").Append(xrefPos).Append("\n%%EOF");
+        return Encoding.UTF8.GetBytes(sb.ToString());
+    }
+
     /// <summary>
     /// A minimal PDF carrying one /Link annotation over plain Helvetica text — the
     /// exporter writes no annotations, so the hyperlinks slice needs a handcrafted

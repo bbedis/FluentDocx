@@ -73,7 +73,7 @@ implementation (no `PdfPig` type appears in a public signature) and rebuilds the
 lines grouped by baseline, paragraphs split at font-size changes, and images placed at their
 bounding box. The engine is substitutable — assign `EngineOptions.PdfImporter` to swap it for
 another library or one this project ships later, without the call site changing. Stated limits: paragraphs of the same size merge (a PDF has no
-paragraph marks), rotated text is skipped, tables arrive as plain text, bold and
+paragraph marks), tables arrive as plain text, bold and
 italic are read from the font details (underline is not — a PDF draws it as a path, not a flag),
 margins default, and page size and orientation carry per page — a size change ends the
 section before it with a break. What survives is the
@@ -565,8 +565,7 @@ Aspose.Words.
   effort that needs a plan of its own).
 - **v7 G.1**: PDF → DOCX — `LoadPdf` on `feature/g1-pdf-to-docx`: text, sizes, fonts, images,
   bold/italic (slice 1), then hyperlinks, lists, headings and async `LoadPdfAsync` (2026-12-13);
-  the remaining slices (tables, rotated text, per-page sections) are recorded in the plan,
-  not scheduled.
+  the remaining slice (tables) is recorded in the plan, not scheduled.
 - **v7 G.2**: DOCX → image public surface (pending — the renderer can already do it).
 - **Quality**: benchmarks, integration hardening (pending).
 
