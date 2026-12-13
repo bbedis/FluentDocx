@@ -558,6 +558,16 @@ trackedDoc.AcceptTrackedChanges();
 trackedDoc.Save();
 Console.WriteLine($"Accepted tracked changes in {Out("tracked.docx")}.");
 
+// A revision is an element like any other — it carries the kind, the text and the
+// author. Accepting keeps an insertion as content; rejecting drops it.
+using var rejectedDoc = WordDocument.Create(Out("tracked-rejected.docx"));
+rejectedDoc.AddParagraph("Before ");
+rejectedDoc.AddElements([new WordRevision(WordRevisionKind.Insertion, "the inserted words")]);
+rejectedDoc.AddParagraph(" after.");
+rejectedDoc.RejectTrackedChanges();
+rejectedDoc.Save();
+Console.WriteLine($"Rejected tracked changes in {Out("tracked-rejected.docx")}.");
+
 // ---------------------------------------------------------------------------
 //  24. Colours
 // ---------------------------------------------------------------------------
@@ -650,6 +660,10 @@ Console.WriteLine(
     $"Signed verifies: {DocumentSignature.Verify(freshBytes, signature)}, " +
     $"tamper detected: {!DocumentSignature.Verify(Tamper(freshBytes), signature)}.");
 
+// The same message over the same bytes, read back off the two files.
+Console.WriteLine(
+    $"VerifyFile: {DocumentSignature.VerifyFile(Out("signed.docx"), Out("signed.docx.cms"))}.");
+
 // ---------------------------------------------------------------------------
 //  26. Conversion — HTML and Markdown from the same document (v7 Phase F)
 // ---------------------------------------------------------------------------
@@ -690,6 +704,54 @@ fontDoc.SavePdf(Out("fonts.pdf"));
 Console.WriteLine(
     $"Fonts: substituted {fontExporter.Substitutions.Count} — " +
     $"{string.Join(", ", fontExporter.Substitutions)}.");
+
+// ---------------------------------------------------------------------------
+//  29. Paragraph layout — tab stops, line spacing, vertical text
+// ---------------------------------------------------------------------------
+doc.AddHeading("Paragraph layout", 2);
+
+// A tab stop is a position in points and how text aligns against it. A literal
+// '\t' in run text advances to the next one; the leader fills the gap.
+doc.AddParagraph(p =>
+{
+    p.TabStops.Add(new WordTabStop(288, WordTabAlignment.Right, WordTabLeader.Dot));
+    p.Text = "Chapter one\t288";
+});
+
+// The rule changes the unit of LineSpacing: a multiple of single spacing under
+// Multiple, a height in points under Exactly and AtLeast.
+doc.AddParagraph(p =>
+{
+    p.LineSpacing = 1.5;
+    p.LineSpacingRule = WordLineSpacingRule.Multiple;
+    p.Text = "One and a half spaced.";
+});
+doc.AddParagraph(p =>
+{
+    p.LineSpacing = 14;
+    p.LineSpacingRule = WordLineSpacingRule.Exactly;
+    p.Text = "Exactly fourteen points tall.";
+});
+
+// Where the text sits relative to the line. The run builder's Superscript() and
+// Subscript() say the same thing per run; this says it for the paragraph.
+doc.AddParagraph(p => { p.Text = "A superscript paragraph."; p.VerticalText = WordVerticalTextAlignment.Superscript; });
+doc.AddParagraph(r => r.Superscript().Text("raised"));
+doc.AddParagraph(r => r.Subscript().Text("lowered"));
+
+Console.WriteLine("Paragraph layout: tab stops, line-spacing rules, vertical text.");
+
+// ---------------------------------------------------------------------------
+//  30. PDF → DOCX — reconstruct a model from a PDF (v7 §G.1)
+// ---------------------------------------------------------------------------
+// A reconstruction from glyph geometry, not a round-trip: a PDF carries geometry,
+// not layout semantics, so what the reconstruction cannot state is recorded on
+// LoadPdf rather than papered over.
+using var fromPdf = WordDocument.LoadPdf(Out("report.pdf"));
+using var fromPdfAsync = await WordDocument.LoadPdfAsync(Out("report.pdf"));
+Console.WriteLine(
+    $"LoadPdf: {fromPdf.Elements.Count} elements; " +
+    $"LoadPdfAsync: {fromPdfAsync.Elements.Count} elements reconstructed.");
 
 // ---------------------------------------------------------------------------
 //  Done. `using` disposes every document above.
