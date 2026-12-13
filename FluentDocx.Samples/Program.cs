@@ -670,6 +670,14 @@ File.WriteAllText(Out("converted.md"), markdown);
 Console.WriteLine($"Conversion: HTML {html.Length} chars, Markdown {markdown.Length} chars — written to disk.");
 
 // ---------------------------------------------------------------------------
+//  27. DOCX → image — the same pages the PDF engine writes, rasterised (v7 §G.2)
+// ---------------------------------------------------------------------------
+var images = doc.ToImages();
+for (int i = 0; i < images.Count; i++)
+    File.WriteAllBytes(Out($"report-page-{i + 1}.png"), images[i]);
+Console.WriteLine($"Images: {images.Count} page(s) drawn as PNG — written to disk.");
+
+// ---------------------------------------------------------------------------
 //  Done. `using` disposes every document above.
 // ---------------------------------------------------------------------------
 bare.Dispose();

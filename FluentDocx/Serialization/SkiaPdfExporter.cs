@@ -41,6 +41,47 @@ public sealed class SkiaPdfExporter : IPdfExporter
         ArgumentNullException.ThrowIfNull(doc);
         ArgumentNullException.ThrowIfNull(target);
 
+        // The resolver owns the cached typefaces and is disposed once the pages are
+        // written; the PDF document is disposed before it, so nothing draws afterwards.
+        using var resolver = new SkiaFontResolver();
+        var measurer = new SkiaTextMeasurer(resolver);
+        var pages = Compose(doc, measurer);
+
+        using var pdf = SKDocument.CreatePdf(target, ToMetadata(doc.Model));
+
+        foreach (var page in pages)
+        {
+            // Every canvas is begun at its own page's geometry — Skia places no limit
+            // here, the pages are begun per page anyway, and a document that mixes
+            // portrait and landscape sections gets each page its own.
+            var context = new PageRenderingContext(
+                page.Geometry, doc.Model.Watermark, page.Header, page.Footer, pages.Count);
+            var renderer = new SkiaCanvasRenderer(measurer, resolver, context);
+
+            var canvas = pdf.BeginPage((float)page.Geometry.WidthPt, (float)page.Geometry.HeightPt);
+            // White paper: a Word page is white, and a transparent PDF renders
+            // inconsistently across viewers — the clear makes the two agree.
+            canvas.Clear(SKColors.White);
+            renderer.RenderPage(canvas, page);
+            pdf.EndPage();
+        }
+    }
+
+    /// <summary>
+    /// Composes the document's pages: the section ranges, the block layout and the
+    /// composer. This is the whole of what the PDF path and the image path share — the
+    /// geometry is decided once, by the layout, and two renderers that disagreed about
+    /// where text goes could not change it.
+    /// </summary>
+    /// <param name="doc">The document to compose.</param>
+    /// <param name="measurer">The text engine to measure against.</param>
+    /// <returns>The composed pages, in document order.</returns>
+    /// <remarks>
+    /// Neither argument is checked: this is internal, and both callers validate the
+    /// document and construct the measurer themselves.
+    /// </remarks>
+    internal static IReadOnlyList<LaidPage> Compose(WordDocument doc, SkiaTextMeasurer measurer)
+    {
         var model = doc.Model;
 
         // The elements split at every section break: each range carries the geometry and
@@ -48,11 +89,6 @@ public sealed class SkiaPdfExporter : IPdfExporter
         // document-global statement. A section that states none of a side falls back to
         // the document-global one, side by side.
         var ranges = SectionRanges(model);
-
-        // The resolver owns the cached typefaces and is disposed once the pages are
-        // written; the PDF document is disposed before it, so nothing draws afterwards.
-        using var resolver = new SkiaFontResolver();
-        var measurer = new SkiaTextMeasurer(resolver);
 
         // The size a run resolves to when nothing states one is the document's own, which
         // a loaded package states under w:docDefaults — not the engine's convention.
@@ -80,27 +116,8 @@ public sealed class SkiaPdfExporter : IPdfExporter
             blocks.AddRange(layout.LayoutRange(ranges[range].Elements, ranges[range].Geometry));
         }
 
-        var pages = new PageComposer(
+        return new PageComposer(
             ranges[0].Geometry, ranges[0].Header, ranges[0].Footer).Compose(blocks);
-
-        using var pdf = SKDocument.CreatePdf(target, ToMetadata(model));
-
-        foreach (var page in pages)
-        {
-            // Every canvas is begun at its own page's geometry — Skia places no limit
-            // here, the pages are begun per page anyway, and a document that mixes
-            // portrait and landscape sections gets each page its own.
-            var context = new PageRenderingContext(
-                page.Geometry, model.Watermark, page.Header, page.Footer, pages.Count);
-            var renderer = new SkiaCanvasRenderer(measurer, resolver, context);
-
-            var canvas = pdf.BeginPage((float)page.Geometry.WidthPt, (float)page.Geometry.HeightPt);
-            // White paper: a Word page is white, and a transparent PDF renders
-            // inconsistently across viewers — the clear makes the two agree.
-            canvas.Clear(SKColors.White);
-            renderer.RenderPage(canvas, page);
-            pdf.EndPage();
-        }
     }
 
     /// <summary>

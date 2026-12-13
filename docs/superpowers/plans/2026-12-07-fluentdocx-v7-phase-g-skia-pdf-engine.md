@@ -170,12 +170,15 @@ smoke test — here the smoke test grows teeth):
 ## 6. What this slice does not do
 
 - PDF → DOCX (§G.1, PdfPig) — separate slice.
-- DOCX → image as a public feature (§G.2) — the renderer can already do it; the public surface
-  for it is a later decision.
+- ~~DOCX → image as a public feature (§G.2)~~ — **built 2026-12-13**: `WordDocument.ToImages()`
+  returns one PNG per page. The composition came out of `Export` as `SkiaPdfExporter.Compose`,
+  which the image path shares, and `SkiaImageExporter` draws the composed pages onto an
+  `SKSurface` — no new dependency, no new seam. One pixel per point; resolution and format are
+  not parameters, recorded as a limitation on the method.
 - Font bundling (§G.4) — still deferred, unchanged.
-- Page setup as a *public authoring* API on `WordDocument` — v1 reads geometry from loaded
-  documents and defaults for created ones; an authoring API (`doc.PageSetup(...)`) is the
-  obvious follow-on and needs its own plan (public surface ⇒ public tests ⇒ coverage).
+- ~~Page setup as a *public authoring* API on `WordDocument`~~ — **built 2026-12-13** as the
+  fidelity plan's Phase 3: `PageSetup(p => …)`, `AddSection(p => …)` and
+  `PageSetup(index, p => …)`.
 ---
 
 ## 7. Task breakdown

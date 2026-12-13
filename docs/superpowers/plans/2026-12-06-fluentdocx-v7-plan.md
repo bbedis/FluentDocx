@@ -1101,6 +1101,16 @@ Lands in a sibling `FluentDocx.Conversion` assembly, **not** in the core — a c
 
 **Verified:** rendered image count matches the document's page count; the core library's dependency list is unchanged.
 
+**Built 2026-12-13 — in core, not in a sibling assembly.** The `FluentDocx.Conversion` boundary
+this section wanted was already spent by §G.1: `SkiaSharp` was in the core by Phase G task 5 and
+`PdfPig` landed there with zero transitive dependencies, so the package weight argument no longer
+separated the two. `WordDocument.ToImages()` returns one PNG per page, drawn by
+`SkiaImageExporter` onto an `SKSurface` from the composition `SkiaPdfExporter.Compose` — the same
+layout the PDF path runs, so the two cannot disagree. **Verified:** image count equals the PDF
+page count for the same document; the dependency list is unchanged (no package added); each
+mixed-orientation page is drawn at its own size. One pixel per point — a preview raster, not a
+print one; resolution and format are not parameters, recorded as a limitation on the method.
+
 ### G.3 PDF export fidelity — explicitly not pursued
 
 QuestPDF is a different layout engine from Microsoft Word's. Word-grade page fidelity requires a layout engine, which is a different product. This is recorded as a decision, not an oversight: the engine's PDF path stays as it is, covered by smoke tests.
