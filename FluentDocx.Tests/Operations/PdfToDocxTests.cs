@@ -277,6 +277,28 @@ public sealed class PdfToDocxTests : IDisposable
     }
 
     [Fact]
+    public async Task LoadPdfAsync_reads_a_pdf_from_a_path()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var pdfPath = Path.Combine(_tempDir, "async.pdf");
+        var doc = WordDocument.Create();
+        doc.AddParagraph(r => r.FontSize(14).Text("Read asynchronously."));
+        await File.WriteAllBytesAsync(pdfPath, ExportPdf(doc));
+
+        using var reconstructed = await WordDocument.LoadPdfAsync(pdfPath);
+
+        var paragraphs = reconstructed.Elements.OfType<WordParagraph>().ToList();
+        Assert.Single(paragraphs);
+        Assert.Equal("Read asynchronously.", paragraphs[0].FullText);
+    }
+
+    [Fact]
+    public async Task LoadPdfAsync_throws_on_a_null_path()
+    {
+        await Assert.ThrowsAsync<ArgumentNullException>(() => WordDocument.LoadPdfAsync(null!));
+    }
+
+    [Fact]
     public void LoadPdf_reads_a_pdf_from_a_path_with_options()
     {
         Directory.CreateDirectory(_tempDir);
