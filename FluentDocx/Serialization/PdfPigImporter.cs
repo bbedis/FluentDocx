@@ -63,24 +63,51 @@ internal sealed class PdfPigImporter : IPdfImporter
         if (pdf.NumberOfPages == 0)
             return;
 
-        // Page geometry from the first page (plan §4.6): size and orientation are
-        // observable; margins are not, so the document keeps its defaults.
-        var first = pdf.GetPage(1);
-        target.Model.PageWidthPt = first.Width;
-        target.Model.PageHeightPt = first.Height;
-        target.Model.PageOrientation = first.Width > first.Height
+        // Page geometry is observable per page (plan §4.6); margins are not, so the
+        // document keeps its defaults. A page whose size differs from the group
+        // before it ends that group with a section break carrying the ended
+        // geometry (the per-page sections slice — the way Word states a setup that
+        // changes mid-document); the document-global statement — the last section's
+        // — is the last page's.
+        var pages = pdf.GetPages().ToList();
+        var current = (pages[0].Width, pages[0].Height);
+        var elements = new List<WordElement>();
+
+        foreach (var page in pages)
+        {
+            var geometry = (page.Width, page.Height);
+            if (!SameGeometry(current, geometry))
+            {
+                elements.Add(new WordSection
+                {
+                    PageWidthPt = current.Width,
+                    PageHeightPt = current.Height,
+                });
+                current = geometry;
+            }
+
+            elements.AddRange(ReconstructPage(page));
+        }
+
+        target.Model.PageWidthPt = current.Width;
+        target.Model.PageHeightPt = current.Height;
+        target.Model.PageOrientation = current.Width > current.Height
             ? WordPageOrientation.Landscape
             : WordPageOrientation.Portrait;
-
-        var elements = new List<WordElement>();
-        foreach (var page in pdf.GetPages())
-            elements.AddRange(ReconstructPage(page));
 
         MarkHeadings(elements);
 
         foreach (var element in elements)
             target.Model.Add(element);
     }
+
+    /// <summary>
+    /// Two page geometries belong to one group when they are within half a point —
+    /// the baseline tolerance's precedent (§9): MediaBox values are exact in
+    /// practice, the tolerance is belt-and-braces against a fractional rescale.
+    /// </summary>
+    private static bool SameGeometry((double Width, double Height) a, (double Width, double Height) b)
+        => Math.Abs(a.Width - b.Width) <= 0.5 && Math.Abs(a.Height - b.Height) <= 0.5;
 
     /// <summary>
     /// Stamps a heading level on every paragraph standing above the document's body

@@ -133,6 +133,39 @@ public sealed class PdfToDocxTests : IDisposable
     }
 
     [Fact]
+    public void LoadPdf_carries_per_page_geometry_as_sections()
+    {
+        // The exporter gives each section its own page geometry (the same setup as
+        // SkiaPdfExporterTests' mixed-orientation test); the reconstruction reads
+        // it back: the size change ends the portrait group with a section break
+        // carrying that geometry, and the document-global statement — the last
+        // section's — is the landscape page's.
+        var doc = WordDocument.Create();
+        doc.AddParagraph("Portrait section.");
+        doc.AddSection();
+        doc.AddParagraph("Landscape section.");
+
+        var section = doc.Model.Elements.OfType<WordSection>().Single();
+        section.PageWidthPt = 612;
+        section.PageHeightPt = 792;
+        doc.Model.PageWidthPt = 792;
+        doc.Model.PageHeightPt = 612;
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(ExportPdf(doc)));
+
+        var elements = reconstructed.Elements.ToList();
+        Assert.Equal(3, elements.Count);
+        Assert.IsType<WordParagraph>(elements[0]);
+        var sectionBreak = Assert.IsType<WordSection>(elements[1]);
+        Assert.IsType<WordParagraph>(elements[2]);
+        Assert.Equal(612, sectionBreak.PageWidthPt);
+        Assert.Equal(792, sectionBreak.PageHeightPt);
+        Assert.Equal(792, reconstructed.Model.PageWidthPt);
+        Assert.Equal(612, reconstructed.Model.PageHeightPt);
+        Assert.Equal(WordPageOrientation.Landscape, reconstructed.Model.PageOrientation);
+    }
+
+    [Fact]
     public void LoadPdf_reads_every_page_of_a_multipage_document()
     {
         var doc = WordDocument.Create();

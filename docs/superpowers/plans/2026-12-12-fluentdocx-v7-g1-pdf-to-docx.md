@@ -101,9 +101,13 @@ Slice 1 reconstructs **text and images**. The algorithm, in the order it runs:
    directly-embedded JPEGs (`TryGetBytes` returns false for JPEG — verified fact from the
    wiki); placement from `Bounds` (points → the model's width/height); images join the flow
    at their Y position among the paragraphs.
-6. **Page geometry:** the first page's `Width`/`Height` state the document's page size
-   (portrait/landscape follows). Margins are **not** recoverable from geometry alone — a
-   reconstructed document keeps the model's default margins, recorded as a limitation.
+6. **Page geometry:** *(amended 2026-12-13, the per-page sections slice — task 9)* geometry
+   is carried **per page**: a page whose `Width`/`Height` differ from the group before it
+   (within half a point) ends that group with a `WordSection` break carrying the ended
+   geometry, and the document-global statement is the last page's. The first draft of this
+   item took the first page's size for the whole document. Margins are **not** recoverable
+   from geometry alone — a reconstructed document keeps the model's default margins,
+   recorded as a limitation.
 
 What the reconstruction cannot state is documented on `LoadPdf`, the same rule
 `ToHtml`/`ToMarkdown` follow: stated, not silently dropped.
@@ -264,12 +268,23 @@ surface is the file read, stated in the XML doc. Tests: a path round trip and th
 null-path throw. **Acceptance:** suite 1156 + 57 green, coverage 96.36%, boundary
 green. — **Met.**
 
+### Task 9 — Per-page sections — ✅ done 2026-12-13
+
+Geometry per page (§4 item 6, amended): a page whose size differs from the group before
+it — within half a point, the baseline tolerance's precedent — ends that group with a
+`WordSection` break carrying the ended geometry; the document-global statement is the
+last page's. A uniform document adds no break (the existing count assertions guard it).
+The test reuses the exporter's mixed-orientation setup (portrait section + landscape
+document-global): the reconstruction returns paragraph / break(612×792) / paragraph and
+the landscape document-global. **Acceptance:** suite 1157 + 57 green, coverage 96.36%,
+boundary green. — **Met.**
+
 ### Later slices — recorded, not scheduled
 
-Tables (rule detection), rotated text, per-page sections.
+Tables (rule detection), rotated text.
 (Bold/italic — landed, §4.4/§9.6. Hyperlinks — landed 2026-12-13, task 5. Lists —
 landed 2026-12-13, task 6. Headings — landed 2026-12-13, task 7. Async — landed
-2026-12-13, task 8.)
+2026-12-13, task 8. Per-page sections — landed 2026-12-13, task 9.)
 
 ## 9. Calibration results (task 1 — measured 2026-12-12, probe deleted after the run)
 

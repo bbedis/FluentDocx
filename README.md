@@ -75,7 +75,8 @@ bounding box. The engine is substitutable — assign `EngineOptions.PdfImporter`
 another library or one this project ships later, without the call site changing. Stated limits: paragraphs of the same size merge (a PDF has no
 paragraph marks), rotated text is skipped, tables arrive as plain text, bold and
 italic are read from the font details (underline is not — a PDF draws it as a path, not a flag),
-margins default, and page size and orientation come from the first page. What survives is the
+margins default, and page size and orientation carry per page — a size change ends the
+section before it with a break. What survives is the
 text, the sizes, the fonts, the bold/italic flags, the hyperlinks (link annotations recover onto
 their runs), the lists (bullet and numbered markers are detected), the headings (sizes above the
 body promote by a size heuristic) and the image placement.
