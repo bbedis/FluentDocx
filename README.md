@@ -75,7 +75,8 @@ another library or one this project ships later, without the call site changing.
 paragraph marks), rotated text is skipped, tables/lists/headings arrive as plain text, bold and
 italic are read from the font details (underline is not — a PDF draws it as a path, not a flag),
 margins default, and page size and orientation come from the first page. What survives is the
-text, the sizes, the fonts, the bold/italic flags and the image placement.
+text, the sizes, the fonts, the bold/italic flags, the hyperlinks (link annotations recover onto
+their runs) and the image placement.
 
 ### Headings & Paragraphs
 

@@ -1,3 +1,4 @@
+using System.Text;
 using FluentDocx.Model;
 using FluentDocx.Serialization;
 using SkiaSharp;
@@ -344,6 +345,124 @@ public sealed class PdfToDocxTests : IDisposable
 
         Assert.Equal(pdfBold, paragraph.Runs[0].Bold is true);
         Assert.Equal(pdfItalic, paragraph.Runs[0].Italic is true);
+    }
+
+    [Fact]
+    public void LoadPdf_recovers_a_hyperlink_onto_its_run()
+    {
+        // The Skia exporter writes no link annotations, so the hyperlinks slice is
+        // tested against a handcrafted PDF (probe 2026-12-13: PdfPig maps an
+        // annotation's letters to the page's own letter instances, so the URI lands
+        // on exactly the covered runs).
+        var bytes = BuildPdfWithLink("Hello world", "https://example.com/link", "70 714 160 728");
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(bytes));
+
+        var paragraph = Assert.Single(reconstructed.Elements.OfType<WordParagraph>());
+        Assert.Equal("Hello world", paragraph.FullText);
+        var run = Assert.Single(paragraph.Runs);
+        Assert.Equal("https://example.com/link", run.HyperlinkUrl);
+    }
+
+    [Fact]
+    public void LoadPdf_splits_runs_at_a_link_boundary()
+    {
+        // The rect stops before "world" (base-14 Helvetica widths are fixed, so the
+        // split is deterministic): the covered text keeps the URI, the rest does not.
+        var bytes = BuildPdfWithLink("Hello world", "https://example.com/link", "70 714 100 728");
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(bytes));
+
+        var paragraph = Assert.Single(reconstructed.Elements.OfType<WordParagraph>());
+        Assert.Equal("Hello world", paragraph.FullText);
+        var runs = paragraph.Runs.ToList();
+        Assert.True(runs.Count >= 2);
+        Assert.StartsWith("Hello", runs[0].Text);
+        Assert.Equal("https://example.com/link", runs[0].HyperlinkUrl);
+        Assert.EndsWith("world", runs[^1].Text);
+        Assert.Null(runs[^1].HyperlinkUrl);
+    }
+
+    [Fact]
+    public void LoadPdf_an_all_linked_paragraph_reads_back_as_a_word_hyperlink()
+    {
+        // The loader's existing shape (predating this slice): a paragraph whose entire
+        // content is links reads back as WordHyperlink elements — text + URL, the
+        // paragraph's own formatting not carried across the docx round trip. Recorded
+        // here, not changed here: the fidelity work is deferred (plan of 2026-12-12).
+        Directory.CreateDirectory(_tempDir);
+        var docxPath = Path.Combine(_tempDir, "all-linked.docx");
+        var bytes = BuildPdfWithLink("Hello world", "https://example.com/link", "70 714 160 728");
+
+        using (var pdfStream = new MemoryStream(bytes))
+        {
+            var reconstructed = WordDocument.LoadPdf(pdfStream);
+            reconstructed.SaveAs(docxPath);
+        }
+
+        using var reloaded = WordDocument.Load(docxPath);
+        var hyperlink = Assert.Single(reloaded.Elements.OfType<WordHyperlink>());
+        Assert.Equal("Hello world", hyperlink.Text);
+        Assert.Equal("https://example.com/link", hyperlink.Url);
+    }
+
+    [Fact]
+    public void LoadPdf_a_mixed_paragraph_keeps_its_link_on_the_run()
+    {
+        // Partial coverage — "Hello " linked, "world" plain: one paragraph whose
+        // runs keep their places, the linked run carrying the URL and the plain
+        // run carrying none. The serializer emits w:hyperlink around the linked
+        // run only, so the loader keeps the paragraph whole.
+        Directory.CreateDirectory(_tempDir);
+        var docxPath = Path.Combine(_tempDir, "mixed.docx");
+        var bytes = BuildPdfWithLink("Hello world", "https://example.com/link", "70 714 100 728");
+
+        using (var pdfStream = new MemoryStream(bytes))
+        {
+            var reconstructed = WordDocument.LoadPdf(pdfStream);
+            reconstructed.SaveAs(docxPath);
+        }
+
+        using var reloaded = WordDocument.Load(docxPath);
+        var paragraph = Assert.Single(reloaded.Elements.OfType<WordParagraph>());
+        Assert.Equal("Hello world", paragraph.FullText);
+        Assert.Equal("https://example.com/link", paragraph.Runs[0].HyperlinkUrl);
+        Assert.Null(paragraph.Runs[^1].HyperlinkUrl);
+    }
+
+    /// <summary>
+    /// A minimal PDF carrying one /Link annotation over plain Helvetica text — the
+    /// exporter writes no annotations, so the hyperlinks slice needs a handcrafted
+    /// source. The text is never escaped (test-only, plain ASCII).
+    /// </summary>
+    private static byte[] BuildPdfWithLink(string text, string uri, string rect)
+    {
+        var content = $"BT /F1 12 Tf 72 720 Td ({text}) Tj ET";
+        var objs = new[]
+        {
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R /Annots [6 0 R] >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            $"<< /Length {content.Length} >>\nstream\n{content}\nendstream",
+            $"<< /Type /Annot /Subtype /Link /Rect [{rect}] /Border [0 0 0] /A << /S /URI /URI ({uri}) >> >>",
+        };
+
+        var sb = new StringBuilder("%PDF-1.4\n");
+        var offsets = new List<int>();
+        for (var i = 0; i < objs.Length; i++)
+        {
+            offsets.Add(Encoding.UTF8.GetByteCount(sb.ToString()));
+            sb.Append(i + 1).Append(" 0 obj\n").Append(objs[i]).Append("\nendobj\n");
+        }
+
+        var xrefPos = Encoding.UTF8.GetByteCount(sb.ToString());
+        sb.Append("xref\n0 ").Append(objs.Length + 1).Append("\n0000000000 65535 f \n");
+        foreach (var off in offsets)
+            sb.Append(off.ToString("D10")).Append(" 00000 n \n");
+        sb.Append("trailer\n<< /Size ").Append(objs.Length + 1)
+            .Append(" /Root 1 0 R >>\nstartxref\n").Append(xrefPos).Append("\n%%EOF");
+        return Encoding.UTF8.GetBytes(sb.ToString());
     }
 
     /// <summary>A test double for the <see cref="IPdfImporter"/> seam — proves the engine is
