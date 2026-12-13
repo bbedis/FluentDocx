@@ -1,10 +1,11 @@
 # FluentDocx — Fidelity round trip & rich model
 
-**Date:** 2026-12-12 · **Branch:** `feature/g1-pdf-to-docx` · **Status:** Phase 1 + Phase 2 slices 1–2 built (2026-12-13); rest planned.
+**Date:** 2026-12-12 · **Branch:** `feature/g1-pdf-to-docx` · **Status:** Phase 1 + Phase 2 slices 1–2 + Phase 3 built (2026-12-13); Phase 2 rest planned.
 **Open — deferred to last (decision 2026-12-13):** the layout still drifts from the original in
 Word. Extensive attempts the morning of 2026-12-13 did not close it: the PDF export shows a small
 difference at page 12, the DOCX round trip a much larger one. Kept as the **last** thing to do —
-retry later, perhaps with a new idea. Phases 2 (rest) and 3 wait on that retry.
+retry later, perhaps with a new idea. Phase 2 (rest) waits on that retry. Phase 3 landed anyway
+(2026-12-13) — it is the authoring surface, not the drift.
 **Supersedes nothing; extends v7.** The v7 §G.1 PDF→DOCX slice is complete; this plan fixes a
 defect in the *DOCX* round trip that §G never covered.
 
@@ -153,14 +154,44 @@ never a dependency; it is only the oracle the *user* checks against.
 - **Fixes:** the body-level losses in the table above (re-styled refs, `szCs`, dropped run/para
   props).
 
-### Phase 3 — per-section geometry + `PageSetup` authoring API  *(editability)*
+### Phase 3 — per-section geometry + `PageSetup` authoring API  *(editability)* — **BUILT 2026-12-13**
 
-- **Model:** each section carries its own geometry — page size, orientation, margins, header/footer
-  distances — not just the document-level fields `DocumentModel` has today.
-- **Public API:** a `PageSetup` surface to author per-section layout: `Landscape()`/`Portrait()`,
-  margins, page size, chrome distances — the "page 3 vertical→horizontal" case, with no other page
-  moving. (Sections already round trip; there is no public API to author them yet.)
-- **Fixes:** editability without loss.
+- **Model:** each section already carried its own geometry (v7 Phase G task 11); the one side it
+  lacked was the orientation, so `WordSection.Orientation` (`w:pgSz/@w:orient`) joined it and
+  clones through. The document-global statement keeps `DocumentModel.PageOrientation`.
+- **Public API:** `PageSetup` — a fluent statement of the orientation, the page size, the four
+  margins and the two chrome distances, all in points, reached two ways:
+  `WordDocument.PageSetup(p => …)` states the document-global setup — the last section's, and the
+  fallback every other section answers to — and `WordDocument.AddSection(p => …)` states the setup
+  of the section the break **ends**, the way Word's own `w:sectPr` states the section above it. A
+  side the setup does not state is not written, so one section can differ without the rest moving:
+  the "page 3 vertical→horizontal" case is
+  `AddSection(p => p.Portrait()).AddParagraph(…).AddSection(p => p.Portrait()).AddParagraph(…).PageSetup(p => p.Landscape())`.
+- **An orientation turns the size.** Stating a landscape orientation over a portrait `w:pgSz`
+  writes a page that contradicts itself, which Word may redraw. So a stated orientation turns a
+  stated size to match — in the document-global statement (`PageSetup.ApplyTo`) and at write time
+  for a section that inherits its size from the document (`OpenXmlDocxSerializer`,
+  `SkiaPdfExporter.ResolveRange`). An **unstated** orientation never turns anything: the model's
+  defaults to portrait, and reading that default as a statement would turn every loaded landscape
+  page.
+- **Remainders (recorded, not papered over):**
+  - A **loaded** document's existing sections cannot be re-stated: `WordSection` is internal — its
+    chrome sides are `WordPageContent`, internal too — so `Elements` exposes the break but no way
+    to edit it. This is the authoring surface; editing a loaded section is not.
+  - The loader reads `w:pgSz` but **not** `w:pgSz/@w:orient`, so a round trip returns the
+    orientation as the size it wrote (792×612 reads back as landscape) and both orientation fields
+    come back at their defaults. The written page is right; the read-back statement is not.
+  - `WordDocument.Landscape()` / `Portrait()` are untouched and still do **not** turn a size a
+    loaded document states — on a loaded page they state an orientation the written size
+    contradicts. `PageSetup` is the surface that turns; folding the two together is a separate
+    change, not this slice.
+  - No per-side margin, no gutter, no `w:cols` / `w:docGrid`, no section type beyond `nextPage` —
+    none of them asked for.
+- **Fixes:** editability without loss — a section states only what differs.
+- **Verified by** `PageSetupTests` (20 tests): both statements read back through a load and
+  through the page the PDF engine begins; the turn in both directions and in both engines;
+  `w:orient` read from the written XML; unstated sides left alone; the validation. Suite
+  1182 + 57 green, line coverage 96.47%.
 
 ## 6. Verification
 

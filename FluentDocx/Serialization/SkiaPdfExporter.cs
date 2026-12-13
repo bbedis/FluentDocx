@@ -134,10 +134,25 @@ public sealed class SkiaPdfExporter : IPdfExporter
     private static SectionRange ResolveRange(
         DocumentModel model, WordSection? section, List<WordElement> elements)
     {
+        var width = section?.PageWidthPt ?? model.PageWidthPt;
+        var height = section?.PageHeightPt ?? model.PageHeightPt;
+        var orientation = section?.Orientation ?? model.PageOrientation;
+
+        // An orientation the section states outranks a size it inherited — the rule the
+        // DOCX serializer writes by, so the two engines never disagree about which way a
+        // page stands. An unstated side stays unstated for Resolve to default.
+        if (section?.Orientation is { } stated
+            && width is double statedWidthPt
+            && height is double statedHeightPt
+            && (statedWidthPt > statedHeightPt) != (stated == WordPageOrientation.Landscape))
+        {
+            (width, height) = (statedHeightPt, statedWidthPt);
+        }
+
         var geometry = PageGeometry.Resolve(
-            section?.PageWidthPt ?? model.PageWidthPt,
-            section?.PageHeightPt ?? model.PageHeightPt,
-            model.PageOrientation == WordPageOrientation.Landscape,
+            width,
+            height,
+            orientation == WordPageOrientation.Landscape,
             section?.MarginTopPt ?? model.MarginTopPt,
             section?.MarginBottomPt ?? model.MarginBottomPt,
             section?.MarginLeftPt ?? model.MarginLeftPt,

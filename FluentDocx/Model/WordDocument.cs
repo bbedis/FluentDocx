@@ -51,6 +51,34 @@ public sealed class WordDocument : IDisposable
         return this;
     }
 
+    /// <summary>
+    /// States the document-global page setup — the size, the margins, the orientation and
+    /// the chrome distances every section answers to when it states none of its own, and
+    /// the setup of the last section, which carries no break of its own.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A side the setup does not state is left as it was, so this refines a document
+    /// rather than replacing it: <c>PageSetup(p =&gt; p.Margins(72, 72, 72, 72))</c> moves
+    /// the margins and nothing else.
+    /// </para>
+    /// <para>
+    /// One section differing from the rest is authored through
+    /// <see cref="AddSection(Action{PageSetup})"/> — the section states only what differs.
+    /// </para>
+    /// </remarks>
+    /// <param name="configure">Configures the setup.</param>
+    /// <returns>This document, for chaining.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="configure"/> is <see langword="null"/>.</exception>
+    public WordDocument PageSetup(Action<PageSetup> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        var setup = new PageSetup();
+        configure(setup);
+        setup.ApplyTo(_model);
+        return this;
+    }
+
     #endregion
 
     #region Watermark
@@ -425,6 +453,38 @@ public sealed class WordDocument : IDisposable
     public WordDocument AddSection()
     {
         _model.Add(new WordSection());
+        return this;
+    }
+
+    /// <summary>
+    /// Starts a new section on a new page and states the setup of the section the break
+    /// <em>ends</em> — the content before it — the way Word's own <c>w:sectPr</c> states
+    /// the setup of the section above it.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The section states only the sides the setup states; every other side keeps
+    /// answering to the document-global statement, so the pages around it do not move.
+    /// The section after the last break carries no break of its own and is stated through
+    /// <see cref="PageSetup(Action{PageSetup})"/>.
+    /// </para>
+    /// <para>
+    /// A document whose third section is landscape therefore states the first two
+    /// sections' setup at their breaks and the third through <see cref="PageSetup(Action{PageSetup})"/>:
+    /// <c>AddSection(s =&gt; s.Portrait()).AddParagraph("…").AddSection(s =&gt; s.Portrait()).AddParagraph("…").PageSetup(p =&gt; p.Landscape())</c>.
+    /// </para>
+    /// </remarks>
+    /// <param name="configure">Configures the setup of the section this break ends.</param>
+    /// <returns>This document, for chaining.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="configure"/> is <see langword="null"/>.</exception>
+    public WordDocument AddSection(Action<PageSetup> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        var setup = new PageSetup();
+        configure(setup);
+        var section = new WordSection();
+        setup.ApplyTo(section);
+        _model.Add(section);
         return this;
     }
 

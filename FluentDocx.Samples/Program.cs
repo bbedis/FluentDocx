@@ -231,6 +231,13 @@ doc.AddParagraph("This page is landscape.");
 doc.Portrait();
 doc.AddParagraph("And back to portrait.");
 
+// The same per-section layout authored through the page-setup surface: the break
+// states the section it ends, and the pages around it keep the setup they had.
+doc.AddSection(s => s.Landscape().Margins(72, 72, 72, 72));
+doc.AddParagraph("A landscape section, stated by its own break.");
+doc.PageSetup(p => p.Portrait().HeaderDistance(36));
+doc.AddParagraph("Back to portrait, through the document-global setup.");
+
 // ---------------------------------------------------------------------------
 //  13. Watermark
 // ---------------------------------------------------------------------------
@@ -405,6 +412,9 @@ var loadedFromPathWithOptions = WordDocument.Load(firstPath, EngineOptions.Defau
 using (var bytes = new MemoryStream(await File.ReadAllBytesAsync(firstPath)))
 {
     var loadedFromStream = WordDocument.Load(bytes);
+
+    // Load reads the stream to its end, so the next one starts at the beginning.
+    bytes.Seek(0, SeekOrigin.Begin);
     var loadedFromStreamWithOptions = WordDocument.Load(bytes, EngineOptions.Default);
     Console.WriteLine($"Loaded: {loadedFromStream.Elements.Count} and {loadedFromStreamWithOptions.Elements.Count} elements.");
 }

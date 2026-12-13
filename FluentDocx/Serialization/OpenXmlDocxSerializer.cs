@@ -702,15 +702,31 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         // Page size — the section's stated geometry wins when it has one, side by
         // side, else the model's (v7 Phase G: a loaded document round-trips its
-        // w:pgSz/w:pgMar); otherwise the default: 8.5x11in, oriented by the model.
+        // w:pgSz/w:pgMar); otherwise the default: 8.5x11in, oriented by the section's
+        // own statement when it has one and by the model's when it has not.
         // A section that states both sizes is oriented by them — w > h is landscape,
         // the way Word reads it. w:pgSz follows the references and the section type
         // in CT_SectPr, so it is appended last — with w:pgMar after it.
         var width = section?.PageWidthPt ?? model.PageWidthPt;
         var height = section?.PageHeightPt ?? model.PageHeightPt;
-        var landscape = section is { PageWidthPt: double statedWidth, PageHeightPt: double statedHeight }
-            ? statedWidth > statedHeight
-            : model.PageOrientation == WordPageOrientation.Landscape;
+        var landscape = section?.Orientation is WordPageOrientation stated
+            ? stated == WordPageOrientation.Landscape
+            : section is { PageWidthPt: double statedWidth, PageHeightPt: double statedHeight }
+                ? statedWidth > statedHeight
+                : model.PageOrientation == WordPageOrientation.Landscape;
+
+        // An orientation the section states outranks a size it inherited: a page whose
+        // width and height contradict w:orient is a page Word may redraw, so a stated
+        // size turns to match. An unstated side stays unstated — the fallbacks below
+        // answer for it, already oriented by the same statement.
+        if (section?.Orientation is { } statedOrientation
+            && width is double statedWidthPt
+            && height is double statedHeightPt
+            && (statedWidthPt > statedHeightPt) != (statedOrientation == WordPageOrientation.Landscape))
+        {
+            (width, height) = (statedHeightPt, statedWidthPt);
+        }
+
         sectionProperties.AppendChild(new PageSize
         {
             Width = (uint)((width ?? (landscape ? 792 : 612)) * 20),
