@@ -138,7 +138,11 @@ Recorded, not papered over:
   operators) and column inference. A later slice; a reconstructed PDF table arrives as text.
 - **Headings** — a font-size → heading-level heuristic is a later slice; slice 1 keeps the
   size as run formatting, which is the honest statement of what was measured.
-- **Lists** — bullet/number glyph detection is a later slice.
+- **Lists** — ✅ built 2026-12-13 (task 6): bullet/number glyph detection — a line whose
+  leading glyphs are a bullet ("•▪·●○") or a numbered marker (`^\d{1,3}[.)]` with no digit
+  after it, so "3.14" stays a paragraph) becomes a `WordListItem`, marker stripped, never
+  merged with its neighbours. Markers outside the set (private-use Dingbats codes) and the
+  item's indent/hanging geometry are not recovered — recorded, not papered over.
 - **Hyperlinks** — ✅ built 2026-12-13 (task 5): link annotations recover onto their runs.
   The API is `Page.GetHyperlinks()` — the `GetLinks` name this plan first recorded does not
   exist in 0.1.16 (Context7 + a throwaway probe of the pinned package corrected it).
@@ -222,11 +226,25 @@ work is deferred (2026-12-13 decision), so the test asserts the shape it has.
 **Acceptance:** suite 1148 + 57 green, coverage 96.29% (importer file 96.31%), boundary green.
 — **Met.**
 
+### Task 6 — Lists — ✅ done 2026-12-13
+
+Glyph detection in the line grouping: a line whose leading glyphs are a bullet
+(`•▪·●○`, the exporter's own markers plus the common bullets) or a numbered marker
+(`^\d{1,3}[.)](?!\d)` — the no-digit-after lookahead keeps "3.14 is pi" a paragraph)
+closes any open paragraph and becomes a `WordListItem` with the marker stripped across
+the line's runs (the marker may be a run of its own or the head of the text run). An item
+never merges with its neighbours — the marker is the only list evidence a PDF carries.
+The exporter draws lists as glyphs, so unlike hyperlinks the tests use the exporter's own
+PDFs: bullets, numbers, flow order against paragraphs, and the decimal false-positive
+guard. The item's indent/hanging geometry and out-of-set markers (private-use Dingbats)
+are not recovered — recorded in §6. **Acceptance:** suite 1152 + 57 green, coverage 96.34%
+(importer file 96.53%), boundary green. — **Met.**
+
 ### Later slices — recorded, not scheduled
 
-Tables (rule detection), headings (size heuristic), lists (glyph detection), rotated text,
-async `LoadPdf`, per-page sections. (Bold/italic — landed, §4.4/§9.6. Hyperlinks — landed
-2026-12-13, task 5.)
+Tables (rule detection), headings (size heuristic), rotated text, async `LoadPdf`,
+per-page sections. (Bold/italic — landed, §4.4/§9.6. Hyperlinks — landed 2026-12-13,
+task 5. Lists — landed 2026-12-13, task 6.)
 
 ## 9. Calibration results (task 1 — measured 2026-12-12, probe deleted after the run)
 

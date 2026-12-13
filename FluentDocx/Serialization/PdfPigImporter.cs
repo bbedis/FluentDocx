@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using FluentDocx.Model;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Content;
@@ -34,6 +35,22 @@ internal sealed class PdfPigImporter : IPdfImporter
     /// pitch (≥ 12 pt) apart; 0.5 pt sits between the two with room.
     /// </summary>
     private const double BaselineTolerancePt = 0.5;
+
+    /// <summary>
+    /// The bullet glyphs the reconstruction recognises as list markers (v7 §G.1, lists
+    /// slice). The exporter writes "•" and "▪"; the set covers the bullet characters a
+    /// real PDF commonly carries. A marker outside the set — a private-use Dingbats
+    /// code, for instance — is not detected: recorded, not papered over.
+    /// </summary>
+    private static readonly char[] BulletGlyphs = ['•', '▪', '·', '●', '○'];
+
+    /// <summary>
+    /// A numbered marker: one to three digits, a period or parenthesis, and no digit
+    /// after it (so "3.14 is pi" stays a paragraph), plus any spaces the marker
+    /// carries before the text. A PDF's tab to the indent is positioning, not a glyph,
+    /// so the space class is belt-and-braces.
+    /// </summary>
+    private static readonly Regex NumberMarker = new(@"^\d{1,3}[.)](?!\d)[ \t]*");
 
     /// <inheritdoc />
     public void Import(WordDocument target, Stream source)
@@ -72,13 +89,8 @@ internal sealed class PdfPigImporter : IPdfImporter
     {
         var items = new List<(double TopPt, WordElement Element)>();
 
-        foreach (var (runs, topPt) in GroupIntoParagraphs(page, LinkMapOf(page)))
-        {
-            var paragraph = new WordParagraph();
-            foreach (var run in runs)
-                paragraph.AddRun(run);
-            items.Add((topPt, paragraph));
-        }
+        foreach (var (element, topPt) in GroupIntoElements(page, LinkMapOf(page)))
+            items.Add((topPt, element));
 
         foreach (var image in page.GetImages())
         {
@@ -144,16 +156,31 @@ internal sealed class PdfPigImporter : IPdfImporter
     }
 
     /// <summary>
-    /// Groups a page's letters into paragraphs: lines top to bottom, a new paragraph at
-    /// every effective-size change (§9.4 — the only boundary the probe could evidence).
-    /// Each paragraph stands at its first line's baseline Y — the flow position the
-    /// page's images are interleaved against.
+    /// Groups a page's letters into flow elements: lines top to bottom, a new paragraph
+    /// at every effective-size change (§9.4 — the only boundary the probe could
+    /// evidence), and a list item at every line whose first glyphs are a bullet or a
+    /// numbered marker (the lists slice — the marker is the only list evidence a PDF
+    /// carries, and an item never merges with its neighbours). Each element stands at
+    /// its first line's baseline Y — the flow position the page's images are
+    /// interleaved against.
     /// </summary>
-    private static List<(List<WordRun> Runs, double TopPt)> GroupIntoParagraphs(Page page, Dictionary<Letter, string> links)
+    private static List<(WordElement Element, double TopPt)> GroupIntoElements(Page page, Dictionary<Letter, string> links)
     {
-        var paragraphs = new List<(List<WordRun> Runs, double TopPt)>();
+        var elements = new List<(WordElement Element, double TopPt)>();
         List<WordRun>? current = null;
         double? paragraphSize = null;
+        double currentTop = 0;
+
+        void Flush()
+        {
+            if (current is null)
+                return;
+            var paragraph = new WordParagraph();
+            foreach (var run in current)
+                paragraph.AddRun(run);
+            elements.Add((paragraph, currentTop));
+            current = null;
+        }
 
         foreach (var line in GroupIntoLines(page))
         {
@@ -161,11 +188,25 @@ internal sealed class PdfPigImporter : IPdfImporter
             if (runs.Count == 0)
                 continue;
 
+            if (DetectMarker(runs) is { } marker)
+            {
+                Flush();
+                StripMarker(runs, marker.Length);
+                if (runs.Count == 0)
+                    continue;
+                var item = new WordListItem(
+                    string.Concat(runs.Select(run => run.Text)), marker.IsNumbered);
+                item.SetRuns(runs);
+                elements.Add((item, line[0].Location.Y));
+                continue;
+            }
+
             var size = line[0].PointSize;
             if (current is null || !Nullable.Equals(size, paragraphSize))
             {
+                Flush();
                 current = new List<WordRun>();
-                paragraphs.Add((current, line[0].Location.Y));
+                currentTop = line[0].Location.Y;
                 paragraphSize = size;
             }
 
@@ -185,10 +226,47 @@ internal sealed class PdfPigImporter : IPdfImporter
                 };
             }
 
-            current.AddRange(runs);
+            current!.AddRange(runs);
         }
 
-        return paragraphs;
+        Flush();
+        return elements;
+    }
+
+    /// <summary>
+    /// Reads a line's leading glyphs as a list marker: a bullet from the glyph set, or
+    /// a numbered marker. Returns whether the item is numbered and how many characters
+    /// the marker (with its trailing spaces) spans; <see langword="null"/> when the
+    /// line is not a list line.
+    /// </summary>
+    private static (bool IsNumbered, int Length)? DetectMarker(List<WordRun> runs)
+    {
+        var text = string.Concat(runs.Select(run => run.Text));
+        if (text.Length > 0 && BulletGlyphs.Contains(text[0]))
+        {
+            var length = text.Length > 1 && (text[1] == ' ' || text[1] == '\t') ? 2 : 1;
+            return (false, length);
+        }
+
+        var match = NumberMarker.Match(text);
+        return match.Success ? (true, match.Length) : null;
+    }
+
+    /// <summary>
+    /// Removes the marker's leading characters from the line's runs, dropping any run
+    /// the removal empties — the marker may be a run of its own (a face of its own) or
+    /// the head of the text run.
+    /// </summary>
+    private static void StripMarker(List<WordRun> runs, int count)
+    {
+        var remaining = count;
+        for (var i = 0; i < runs.Count && remaining > 0; i++)
+        {
+            var take = Math.Min(remaining, runs[i].Text.Length);
+            runs[i].Text = runs[i].Text[take..];
+            remaining -= take;
+        }
+        runs.RemoveAll(run => run.Text.Length == 0);
     }
 
     /// <summary>
