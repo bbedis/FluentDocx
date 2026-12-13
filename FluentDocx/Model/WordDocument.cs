@@ -817,6 +817,37 @@ public sealed class WordDocument : IDisposable
     /// </remarks>
     public string ToMarkdown() => MarkdownConverter.Convert(_model);
 
+    /// <summary>
+    /// Draws the document as images (v7 §G.2), one per page. No file is written; the PNG
+    /// bytes come back in document order. Works on a built document and on one loaded from
+    /// disk alike.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The images are the PDF engine's own pages, rasterised: the same layout composes
+    /// them, the same renderer draws them, so a page and its PDF cannot disagree about
+    /// where the text goes. A document that mixes orientations gets images of the
+    /// different sizes, and the watermark, headers, footers and page numbering are drawn
+    /// as they are on the page.
+    /// </para>
+    /// <para>
+    /// <b>Limitation:</b> one pixel per point — a page is drawn at the size the model
+    /// states in points, so an A4 page becomes a 595×842 PNG. That is a preview, not a
+    /// print raster; a caller that wants more resolution scales the PNG or renders a
+    /// document whose points are larger. No format or resolution parameter is offered
+    /// until a caller asks for one.
+    /// </para>
+    /// </remarks>
+    /// <returns>
+    /// One PNG per page, in document order. An empty document composes into one page and
+    /// comes back with one image.
+    /// </returns>
+    /// <exception cref="InvalidOperationException">
+    /// Skia refused to create a surface for a page — the platform ran out of memory or the
+    /// size is not drawable.
+    /// </exception>
+    public IReadOnlyList<byte[]> ToImages() => SkiaImageExporter.ToImages(this);
+
     #endregion
 
     #region Template

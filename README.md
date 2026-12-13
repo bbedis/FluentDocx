@@ -479,6 +479,25 @@ in the target format render as inline markers, the same way the PDF path renders
 them. What each format cannot state (alignment, colour, page breaks in Markdown;
 the watermark in HTML) is dropped by statement, documented on `ToHtml`/`ToMarkdown`.
 
+### Conversion — DOCX to image
+
+`ToImages()` draws the document as PNGs, one per page (v7 §G.2). These are the PDF
+engine's own pages rasterised — the same layout composes them and the same renderer
+draws them — so a page and its PDF cannot disagree about where the text goes. A
+document that mixes orientations gets images of the different sizes, and the
+watermark, headers, footers and page numbering are drawn as they are on the page.
+
+```csharp
+var pages = document.ToImages();
+for (int i = 0; i < pages.Count; i++)
+    File.WriteAllBytes($"page-{i + 1}.png", pages[i]);
+```
+
+One pixel per point: a page is drawn at the size the model states in points, so an
+A4 page becomes a 595×842 PNG. That is a preview, not a print raster — a caller that
+wants more resolution scales the PNG, or renders a document whose points are larger.
+No format or resolution parameter is offered until a caller asks for one.
+
 ## Engine configuration
 
 The strategies — the `.docx` serializer, the `.pdf` exporter, the loader and the redactor — are
@@ -587,7 +606,7 @@ Aspose.Words.
 - **v7 G.1**: PDF → DOCX — `LoadPdf` on `feature/g1-pdf-to-docx`: text, sizes, fonts, images,
   bold/italic (slice 1), then hyperlinks, lists, headings and async `LoadPdfAsync` (2026-12-13);
   the remaining slice (tables) is recorded in the plan, not scheduled.
-- **v7 G.2**: DOCX → image public surface (pending — the renderer can already do it).
+- **v7 G.2**: DOCX → image — `ToImages()`, the PDF engine's pages rasterised (complete, 2026-12-13).
 - **Quality**: benchmarks, integration hardening (pending).
 
 ### Known limitations

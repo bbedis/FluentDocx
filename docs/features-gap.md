@@ -78,13 +78,13 @@ Grep for `out of scope|deferred|non-goal|won't|unsupported|limitation|excluded|f
 |---|---|---|
 | 3.3 Digital signatures | Crypto library (PKCS#7) | **In scope.** `System.Security.Cryptography.Pkcs` 11.0.0 — MIT, Microsoft first-party. `SignedCms` signs and verifies CMS/PKCS#7 |
 | 4.3 PDF → DOCX | PDF content-stream parser | **In scope.** `PdfPig` 0.1.16 — Apache-2.0. Extracts text, per-glyph geometry and images |
-| 4.4 DOCX → Image | Rasterization engine | **In scope, last priority.** `SkiaSharp` 4.159.0 — MIT |
+| 4.4 DOCX → Image | Rasterization engine | **Built 2026-12-13 (§G.2).** `SkiaSharp` 4.159.0 — MIT; `WordDocument.ToImages()` |
 
 The obstacle was `CLAUDE.md`'s "Allowed deps only: `DocumentFormat.OpenXml` + `QuestPDF`. Nothing else." **That rule has been amended** (2026-12-06) to permit each package above, tied to the feature that requires it. "No paid NuGet package, no external system binary" is unchanged and was never what blocked these three.
 
 Two consequences worth recording now rather than discovering later:
 
-- **`SkiaSharp` makes output platform-specific.** It ships native assets (`SkiaSharp.NativeAssets.macOS`, `.Win32`, `.Linux`, …) inside NuGet packages. Aspose.Words makes the same trade-off, but a consumer who only writes `.docx` should not have to download a rasterizer — which is why `FluentDocx.Conversion` is proposed as a sibling assembly rather than an addition to the core.
+- **`SkiaSharp` makes output platform-specific.** It ships native assets (`SkiaSharp.NativeAssets.macOS`, `.Win32`, `.Linux`, …) inside NuGet packages. Aspose.Words makes the same trade-off, but a consumer who only writes `.docx` should not have to download a rasterizer — which is why `FluentDocx.Conversion` is proposed as a sibling assembly rather than an addition to the core. *(Resolved 2026-12-12: no sibling assembly was created — `SkiaSharp` was already in the core by Phase G task 5 and `PdfPig` landed there with zero transitive dependencies, so the weight argument stopped separating the two. Conversion lives in core; the public seam is `IPdfImporter`.)*
 - **`PdfPig` extracts geometry, not layout semantics.** PDF → DOCX will be a *reconstruction* from text positions, not a faithful round-trip. Aspose publishes no fidelity statement for its own conversion path (§6), so the gap size is unknown on either side.
 
 ### 3.2 "Each feature is a separate project" conflicts with the repo
