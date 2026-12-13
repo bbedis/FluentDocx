@@ -178,25 +178,29 @@ never a dependency; it is only the oracle the *user* checks against.
   `SkiaPdfExporter.ResolveRange`). An **unstated** orientation never turns anything: the model's
   defaults to portrait, and reading that default as a statement would turn every loaded landscape
   page.
+- **The two gaps this slice first recorded closed the same day.** The loader reads
+  `w:pgSz/@w:orient` into both orientation fields (`ReadOrientation` — the statement over the
+  implication), so a round trip no longer returns the orientation only as the size it wrote; and
+  `WordDocument.Landscape()` / `Portrait()` route through `PageSetup`, so they turn a size a
+  loaded document states instead of stating an orientation the written size contradicts — on a
+  loaded landscape page `Portrait()` used to do nothing at all.
 - **Remainders (recorded, not papered over):**
   - The sections are still not **exposed**: `WordSection` is internal — its chrome sides are
     `WordPageContent`, internal too — so a section is reachable only by index, never as an object
-    a caller can hold. (The index overload landed the same day, closing the "a loaded section
-    cannot be re-stated" remainder this plan first recorded.)
-  - The loader reads `w:pgSz` but **not** `w:pgSz/@w:orient`, so a round trip returns the
-    orientation as the size it wrote (792×612 reads back as landscape) and both orientation fields
-    come back at their defaults. The written page is right; the read-back statement is not.
-  - `WordDocument.Landscape()` / `Portrait()` are untouched and still do **not** turn a size a
-    loaded document states — on a loaded page they state an orientation the written size
-    contradicts. `PageSetup` is the surface that turns; folding the two together is a separate
-    change, not this slice.
+    a caller can hold.
+  - A page whose `w:orient` and its `w:pgSz` disagree is read by the attribute and handed back
+    that way on a re-save — the source's own page, not a rewritten one. Turning it at write time
+    would need the writer to tell a stated orientation from the model's default one, which it
+    cannot: the default is portrait, and reading it as a statement would turn every loaded
+    landscape page. The turn lives where the statement is known — at authoring time.
   - No per-side margin, no gutter, no `w:cols` / `w:docGrid`, no section type beyond `nextPage` —
     none of them asked for.
 - **Fixes:** editability without loss — a section states only what differs.
 - **Verified by** `PageSetupTests` (28 tests): both statements read back through a load and
   through the page the PDF engine begins; the turn in both directions and in both engines;
   `w:orient` read from the written XML; a **loaded** document's section re-stated by index with
-  the pages around it unmoved; unstated sides left alone; the validation. Suite 1190 + 57 green,
+  the pages around it unmoved; `Landscape()` / `Portrait()` turning a stated size and the loader
+  reading the attribute back; unstated sides left alone; the validation. Suite 1194 + 57 green,
   line coverage 96.48%.
 
 ## 6. Verification

@@ -415,4 +415,74 @@ public sealed class PageSetupTests : IDisposable
     public void PageSetup_by_index_rejects_a_null_configure()
         => Assert.Throws<ArgumentNullException>(
             () => WordDocument.Create().PageSetup(0, null!));
+
+    [Fact]
+    public void Landscape_turns_a_size_the_document_already_states()
+    {
+        var doc = WordDocument.Create();
+        doc.Model.PageWidthPt = 595;
+        doc.Model.PageHeightPt = 842;
+
+        doc.Landscape();
+
+        Assert.Equal(842, doc.Model.PageWidthPt);
+        Assert.Equal(595, doc.Model.PageHeightPt);
+        Assert.Equal(WordPageOrientation.Landscape, doc.Model.PageOrientation);
+    }
+
+    [Fact]
+    public void Portrait_turns_a_size_the_document_already_states()
+    {
+        var doc = WordDocument.Create();
+        doc.Model.PageWidthPt = 792;
+        doc.Model.PageHeightPt = 612;
+
+        doc.Portrait();
+
+        Assert.Equal(612, doc.Model.PageWidthPt);
+        Assert.Equal(792, doc.Model.PageHeightPt);
+        Assert.Equal(WordPageOrientation.Portrait, doc.Model.PageOrientation);
+    }
+
+    [Fact]
+    public void The_loader_reads_the_orient_attribute()
+    {
+        var doc = WordDocument.Create();
+        doc.AddParagraph("One.");
+        doc.AddSection();
+        doc.AddParagraph("Two.");
+        doc.Landscape();
+
+        var path = Tmp();
+        doc.SaveAs(path);
+
+        using var loaded = WordDocument.Load(path);
+
+        Assert.Equal(WordPageOrientation.Landscape, loaded.Model.PageOrientation);
+        Assert.Equal(
+            WordPageOrientation.Landscape,
+            loaded.Model.Elements.OfType<WordSection>().Single().Orientation);
+    }
+
+    [Fact]
+    public void A_stated_orient_is_read_even_when_the_size_disagrees()
+    {
+        // Hand-set: a page whose width and height say portrait and whose w:orient says
+        // landscape. The loader reads the statement, not the implication — and a re-save
+        // hands the source's own page back rather than rewriting it.
+        var doc = WordDocument.Create();
+        doc.AddParagraph("One.");
+        doc.Model.PageWidthPt = 612;
+        doc.Model.PageHeightPt = 792;
+        doc.Model.PageOrientation = WordPageOrientation.Landscape;
+
+        var path = Tmp();
+        doc.SaveAs(path);
+
+        using var loaded = WordDocument.Load(path);
+
+        Assert.Equal(WordPageOrientation.Landscape, loaded.Model.PageOrientation);
+        Assert.Equal(612, loaded.Model.PageWidthPt);
+        Assert.Equal(792, loaded.Model.PageHeightPt);
+    }
 }

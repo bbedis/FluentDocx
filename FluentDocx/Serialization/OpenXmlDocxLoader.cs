@@ -1137,6 +1137,7 @@ internal sealed class StyleInheritance
         {
             section.PageWidthPt = ReadMarginPoints(pgSz.Width?.ToString());
             section.PageHeightPt = ReadMarginPoints(pgSz.Height?.ToString());
+            section.Orientation = ReadOrientation(pgSz.Orient?.Value);
         }
 
         var pgMar = sectPr.GetFirstChild<PageMargin>();
@@ -2339,6 +2340,19 @@ internal sealed class StyleInheritance
         => int.TryParse(twips, out var value) ? value / 20.0 : null;
 
     /// <summary>
+    /// Reads <c>w:pgSz/@w:orient</c> into the model's orientation, or <see langword="null"/>
+    /// when the page states none. Word states an orientation twice — the attribute and the
+    /// width and height it agrees with — and a document whose two disagree is read by the
+    /// attribute: the statement, not the implication.
+    /// </summary>
+    private static WordPageOrientation? ReadOrientation(PageOrientationValues? orient)
+        => orient == PageOrientationValues.Landscape
+            ? WordPageOrientation.Landscape
+            : orient == PageOrientationValues.Portrait
+                ? WordPageOrientation.Portrait
+                : null;
+
+    /// <summary>
     /// Reads a cell's own <c>w:tcMar</c> into points, or <see langword="null"/> when the
     /// cell states no padding of its own. Scoped to the cell, so a nested table's margins
     /// cannot leak into the cell that holds it.
@@ -2403,6 +2417,7 @@ internal sealed class StyleInheritance
         {
             model.PageWidthPt = ReadMarginPoints(pgSz.Width?.ToString());
             model.PageHeightPt = ReadMarginPoints(pgSz.Height?.ToString());
+            model.PageOrientation = ReadOrientation(pgSz.Orient?.Value) ?? model.PageOrientation;
         }
 
         var pgMar = sectPr.GetFirstChild<PageMargin>();
