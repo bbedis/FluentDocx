@@ -495,6 +495,44 @@ public sealed class PdfToDocxTests : IDisposable
         Assert.Equal("3.14 is pi, not a list item.", paragraph.FullText);
     }
 
+    [Fact]
+    public void LoadPdf_promotes_larger_paragraphs_to_headings()
+    {
+        // The headings heuristic: the body size is the most frequent one (12 ×2),
+        // the larger sizes rank downward — 18 → level 1, 14 → level 2. The size
+        // stays as run formatting; the level is stamped on top (a PDF carries no
+        // style information, the size is the only evidence). Neighbouring paragraphs
+        // alternate sizes so the §9.4 same-size merge does not collapse the document.
+        var doc = WordDocument.Create();
+        doc.AddParagraph(r => r.FontSize(18).Text("Title."));
+        doc.AddParagraph(r => r.FontSize(12).Text("Body one."));
+        doc.AddParagraph(r => r.FontSize(14).Text("Section."));
+        doc.AddParagraph(r => r.FontSize(12).Text("Body two."));
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(ExportPdf(doc)));
+
+        var paragraphs = reconstructed.Elements.OfType<WordParagraph>().ToList();
+        Assert.Equal(4, paragraphs.Count);
+        Assert.Equal(1, paragraphs[0].HeadingLevel);
+        Assert.Null(paragraphs[1].HeadingLevel);
+        Assert.Equal(2, paragraphs[2].HeadingLevel);
+        Assert.Null(paragraphs[3].HeadingLevel);
+    }
+
+    [Fact]
+    public void LoadPdf_promotes_nothing_when_one_size_dominates()
+    {
+        // One size throughout: it is the body by definition, nothing stands above
+        // it, nothing is a heading — the conservative case of the heuristic.
+        var doc = WordDocument.Create();
+        doc.AddParagraph(r => r.FontSize(18).Text("The only size in the document."));
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(ExportPdf(doc)));
+
+        var paragraph = Assert.Single(reconstructed.Elements.OfType<WordParagraph>());
+        Assert.Null(paragraph.HeadingLevel);
+    }
+
     /// <summary>
     /// A minimal PDF carrying one /Link annotation over plain Helvetica text — the
     /// exporter writes no annotations, so the hyperlinks slice needs a handcrafted

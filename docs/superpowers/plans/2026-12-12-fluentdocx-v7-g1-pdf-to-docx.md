@@ -136,8 +136,12 @@ Recorded, not papered over:
 
 - **Tables** — reconstruction needs rule-line detection (long thin `GlyphRectangle`s / drawing
   operators) and column inference. A later slice; a reconstructed PDF table arrives as text.
-- **Headings** — a font-size → heading-level heuristic is a later slice; slice 1 keeps the
-  size as run formatting, which is the honest statement of what was measured.
+- **Headings** — ✅ built 2026-12-13 (task 7): a font-size → heading-level heuristic. The
+  body size is the document's most frequent effective size (a tie takes the smaller, so
+  fewer paragraphs are promoted); sizes above it rank downward into levels 1–9. The size
+  stays as run formatting and the level is stamped on top. It is a heuristic — a PDF
+  carries no style information, the size is the only evidence, and a one-off larger line
+  (an emphasised sentence) is promoted with the real headings; recorded, not papered over.
 - **Lists** — ✅ built 2026-12-13 (task 6): bullet/number glyph detection — a line whose
   leading glyphs are a bullet ("•▪·●○") or a numbered marker (`^\d{1,3}[.)]` with no digit
   after it, so "3.14" stays a paragraph) becomes a `WordListItem`, marker stripped, never
@@ -240,11 +244,22 @@ guard. The item's indent/hanging geometry and out-of-set markers (private-use Di
 are not recovered — recorded in §6. **Acceptance:** suite 1152 + 57 green, coverage 96.34%
 (importer file 96.53%), boundary green. — **Met.**
 
+### Task 7 — Headings — ✅ done 2026-12-13
+
+The size heuristic above, in `MarkHeadings`: a whole-document pass after the pages
+reconstruct (the body size is a document-wide fact, not a page one), stamping
+`WordParagraph.HeadingLevel` — the serializer derives the `w:pStyle` from it, so no
+style registration is needed. List items are never headings. Tests: a document whose
+sizes alternate (18/12/14/12 — neighbouring same-size paragraphs would merge under
+§9.4, so the test alternates) promotes 18→1 and 14→2 and leaves the 12s plain; a
+one-size document promotes nothing. **Acceptance:** suite 1154 + 57 green, coverage
+96.35%, boundary green. — **Met.**
+
 ### Later slices — recorded, not scheduled
 
-Tables (rule detection), headings (size heuristic), rotated text, async `LoadPdf`,
-per-page sections. (Bold/italic — landed, §4.4/§9.6. Hyperlinks — landed 2026-12-13,
-task 5. Lists — landed 2026-12-13, task 6.)
+Tables (rule detection), rotated text, async `LoadPdf`, per-page sections.
+(Bold/italic — landed, §4.4/§9.6. Hyperlinks — landed 2026-12-13, task 5. Lists —
+landed 2026-12-13, task 6. Headings — landed 2026-12-13, task 7.)
 
 ## 9. Calibration results (task 1 — measured 2026-12-12, probe deleted after the run)
 

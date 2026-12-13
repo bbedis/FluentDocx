@@ -72,10 +72,57 @@ internal sealed class PdfPigImporter : IPdfImporter
             ? WordPageOrientation.Landscape
             : WordPageOrientation.Portrait;
 
+        var elements = new List<WordElement>();
         foreach (var page in pdf.GetPages())
+            elements.AddRange(ReconstructPage(page));
+
+        MarkHeadings(elements);
+
+        foreach (var element in elements)
+            target.Model.Add(element);
+    }
+
+    /// <summary>
+    /// Stamps a heading level on every paragraph standing above the document's body
+    /// size — the most frequent effective size, body text being the majority in real
+    /// documents (a tie takes the smaller size, so fewer paragraphs are promoted). The
+    /// larger sizes rank downward into levels 1–9 (v7 §G.1, headings slice — a
+    /// heuristic: a PDF carries no style information, the size is the only evidence,
+    /// and a one-off larger line is promoted with them; recorded in the plan's §6).
+    /// List items are never headings.
+    /// </summary>
+    private static void MarkHeadings(List<WordElement> elements)
+    {
+        var sizeCounts = new Dictionary<double, int>();
+        foreach (var paragraph in elements.OfType<WordParagraph>())
         {
-            foreach (var element in ReconstructPage(page))
-                target.Model.Add(element);
+            if (paragraph.Runs.Count > 0 && paragraph.Runs[0].FontSize is double size)
+                sizeCounts[size] = sizeCounts.GetValueOrDefault(size) + 1;
+        }
+
+        if (sizeCounts.Count == 0)
+            return;
+
+        var bodySize = sizeCounts
+            .OrderByDescending(entry => entry.Value)
+            .ThenBy(entry => entry.Key)
+            .First()
+            .Key;
+
+        var headingSizes = sizeCounts.Keys
+            .Where(size => size > bodySize)
+            .OrderByDescending(size => size)
+            .Take(9)
+            .ToList();
+
+        foreach (var paragraph in elements.OfType<WordParagraph>())
+        {
+            if (paragraph.Runs.Count > 0 && paragraph.Runs[0].FontSize is double size)
+            {
+                var level = headingSizes.FindIndex(candidate => candidate == size);
+                if (level >= 0)
+                    paragraph.HeadingLevel = level + 1;
+            }
         }
     }
 

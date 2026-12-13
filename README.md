@@ -72,11 +72,12 @@ implementation (no `PdfPig` type appears in a public signature) and rebuilds the
 lines grouped by baseline, paragraphs split at font-size changes, and images placed at their
 bounding box. The engine is substitutable — assign `EngineOptions.PdfImporter` to swap it for
 another library or one this project ships later, without the call site changing. Stated limits: paragraphs of the same size merge (a PDF has no
-paragraph marks), rotated text is skipped, tables and headings arrive as plain text, bold and
+paragraph marks), rotated text is skipped, tables arrive as plain text, bold and
 italic are read from the font details (underline is not — a PDF draws it as a path, not a flag),
 margins default, and page size and orientation come from the first page. What survives is the
 text, the sizes, the fonts, the bold/italic flags, the hyperlinks (link annotations recover onto
-their runs), the lists (bullet and numbered markers are detected) and the image placement.
+their runs), the lists (bullet and numbered markers are detected), the headings (sizes above the
+body promote by a size heuristic) and the image placement.
 
 ### Headings & Paragraphs
 
