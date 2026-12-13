@@ -72,7 +72,7 @@ internal sealed class PdfPigImporter : IPdfImporter
     {
         var items = new List<(double TopPt, WordElement Element)>();
 
-        foreach (var (runs, topPt) in GroupIntoParagraphs(page))
+        foreach (var (runs, topPt) in GroupIntoParagraphs(page, LinkMapOf(page)))
         {
             var paragraph = new WordParagraph();
             foreach (var run in runs)
@@ -88,6 +88,27 @@ internal sealed class PdfPigImporter : IPdfImporter
         }
 
         return [.. items.OrderByDescending(item => item.TopPt).Select(item => item.Element)];
+    }
+
+    /// <summary>
+    /// Maps each letter of the page to the URI of the link annotation covering it
+    /// (v7 §G.1, hyperlinks slice). PdfPig resolves <c>Hyperlink.Letters</c> to the
+    /// page's own letter instances (§9 probe, 2026-12-13), so the map is keyed by
+    /// reference — a letter two links cover keeps the first (an overlapping link
+    /// pair is pathological; recorded, not papered over). A link stating no URI
+    /// (an internal destination) is skipped: the model carries a URL or nothing.
+    /// </summary>
+    private static Dictionary<Letter, string> LinkMapOf(Page page)
+    {
+        var map = new Dictionary<Letter, string>(ReferenceEqualityComparer.Instance);
+        foreach (var link in page.GetHyperlinks())
+        {
+            if (link.Uri is not string uri)
+                continue;
+            foreach (var letter in link.Letters)
+                map.TryAdd(letter, uri);
+        }
+        return map;
     }
 
     /// <summary>
@@ -128,7 +149,7 @@ internal sealed class PdfPigImporter : IPdfImporter
     /// Each paragraph stands at its first line's baseline Y — the flow position the
     /// page's images are interleaved against.
     /// </summary>
-    private static List<(List<WordRun> Runs, double TopPt)> GroupIntoParagraphs(Page page)
+    private static List<(List<WordRun> Runs, double TopPt)> GroupIntoParagraphs(Page page, Dictionary<Letter, string> links)
     {
         var paragraphs = new List<(List<WordRun> Runs, double TopPt)>();
         List<WordRun>? current = null;
@@ -136,7 +157,7 @@ internal sealed class PdfPigImporter : IPdfImporter
 
         foreach (var line in GroupIntoLines(page))
         {
-            var runs = RunsOfLine(line);
+            var runs = RunsOfLine(line, links);
             if (runs.Count == 0)
                 continue;
 
@@ -160,6 +181,7 @@ internal sealed class PdfPigImporter : IPdfImporter
                     FontName = runs[0].FontName,
                     Bold = runs[0].Bold,
                     Italic = runs[0].Italic,
+                    HyperlinkUrl = runs[0].HyperlinkUrl,
                 };
             }
 
@@ -201,19 +223,21 @@ internal sealed class PdfPigImporter : IPdfImporter
     }
 
     /// <summary>
-    /// Splits one line into runs wherever the size, the subset-stripped family or the
-    /// bold/italic state changes; each run carries its text, point size, family and the
-    /// bold/italic flags read from <c>FontDetails</c> (§4.4, §9.6). The family name is
-    /// kept as the PDF names it — a style suffix may remain — and the flags are the
-    /// authoritative style; underline is not a font flag and is not read here.
+    /// Splits one line into runs wherever the size, the subset-stripped family, the
+    /// bold/italic state or the covering link changes; each run carries its text, point
+    /// size, family, the bold/italic flags read from <c>FontDetails</c> (§4.4, §9.6) and
+    /// the URI of the link annotation covering it, if any (the hyperlinks slice). The
+    /// family name is kept as the PDF names it — a style suffix may remain — and the
+    /// flags are the authoritative style; underline is not a font flag and is not read here.
     /// </summary>
-    private static List<WordRun> RunsOfLine(List<Letter> line)
+    private static List<WordRun> RunsOfLine(List<Letter> line, Dictionary<Letter, string> links)
     {
         var runs = new List<WordRun>();
         double? runSize = null;
         string? runFont = null;
         bool runBold = false;
         bool runItalic = false;
+        string? runLink = null;
 
         foreach (var letter in line)
         {
@@ -222,12 +246,14 @@ internal sealed class PdfPigImporter : IPdfImporter
             var details = letter.FontDetails;
             var bold = details?.IsBold ?? false;
             var italic = details?.IsItalic ?? false;
+            var link = links.TryGetValue(letter, out var uri) ? uri : null;
 
             if (runs.Count > 0 &&
                 Nullable.Equals(size, runSize) &&
                 string.Equals(font, runFont, StringComparison.Ordinal) &&
                 bold == runBold &&
-                italic == runItalic)
+                italic == runItalic &&
+                link == runLink)
             {
                 runs[^1].Text += letter.Value;
             }
@@ -238,11 +264,14 @@ internal sealed class PdfPigImporter : IPdfImporter
                     run.Bold = true;
                 if (italic)
                     run.Italic = true;
+                if (link is not null)
+                    run.HyperlinkUrl = link;
                 runs.Add(run);
                 runSize = size;
                 runFont = font;
                 runBold = bold;
                 runItalic = italic;
+                runLink = link;
             }
         }
 

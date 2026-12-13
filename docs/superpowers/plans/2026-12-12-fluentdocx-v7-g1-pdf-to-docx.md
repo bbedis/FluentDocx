@@ -139,7 +139,9 @@ Recorded, not papered over:
 - **Headings** — a font-size → heading-level heuristic is a later slice; slice 1 keeps the
   size as run formatting, which is the honest statement of what was measured.
 - **Lists** — bullet/number glyph detection is a later slice.
-- **Hyperlinks** — link annotations (`Page.GetLinks`) are a later slice.
+- **Hyperlinks** — ✅ built 2026-12-13 (task 5): link annotations recover onto their runs.
+  The API is `Page.GetHyperlinks()` — the `GetLinks` name this plan first recorded does not
+  exist in 0.1.16 (Context7 + a throwaway probe of the pinned package corrected it).
 - **Underline** — a PDF draws it as a path operation, not a font flag; a later slice. (Bold and italic *are* read — `FontDetails`, §4.4/§9.6.)
 - **Rotated text** — recorded and skipped (§4.2).
 - **Multi-column layouts, footnotes, comments** — not reconstructed; a PDF carries no markup
@@ -205,10 +207,26 @@ stated); README — Load-a-PDF section with the reconstruction limits, Dependenc
 five, PdfPig in core), Status, roadmap (G.1 slice 1 complete, G.2 pending). **Acceptance:**
 docs match the code; `dotnet list package` shows the shipped set. — **Met.**
 
+### Task 5 — Hyperlinks — ✅ done 2026-12-13
+
+`Page.GetHyperlinks()` (0.1.16 — see the §6 correction above) → a reference-keyed letter→URI
+map (`Hyperlink.Letters` are the page's own `Letter` instances — probe-measured 2026-12-13),
+threaded through the line grouping; `RunsOfLine` splits runs at link boundaries and stamps
+`WordRun.HyperlinkUrl`, which the serializer already writes as a `w:hyperlink` around the run.
+First-wins for overlapping links; a link stating no URI (an internal destination) is skipped.
+The Skia exporter writes no annotations, so the tests use a handcrafted PDF
+(`BuildPdfWithLink`): full-line recovery, boundary split, and the docx round trip. One
+behaviour recorded, not changed: an all-linked paragraph reads back as `WordHyperlink` (the
+loader's existing shape — text + URL, the paragraph's formatting not carried); the fidelity
+work is deferred (2026-12-13 decision), so the test asserts the shape it has.
+**Acceptance:** suite 1148 + 57 green, coverage 96.29% (importer file 96.31%), boundary green.
+— **Met.**
+
 ### Later slices — recorded, not scheduled
 
-Tables (rule detection), headings (size heuristic), lists (glyph detection), hyperlinks
-(`GetLinks`), rotated text, async `LoadPdf`, per-page sections. (Bold/italic — landed, §4.4/§9.6.)
+Tables (rule detection), headings (size heuristic), lists (glyph detection), rotated text,
+async `LoadPdf`, per-page sections. (Bold/italic — landed, §4.4/§9.6. Hyperlinks — landed
+2026-12-13, task 5.)
 
 ## 9. Calibration results (task 1 — measured 2026-12-12, probe deleted after the run)
 
