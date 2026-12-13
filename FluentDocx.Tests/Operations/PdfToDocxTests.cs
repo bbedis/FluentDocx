@@ -691,6 +691,131 @@ public sealed class PdfToDocxTests : IDisposable
         return Encoding.UTF8.GetBytes(sb.ToString());
     }
 
+    [Fact]
+    public void LoadPdf_recovers_a_bordered_table_as_a_word_table()
+    {
+        // The tables slice: the exporter draws the table's rules as stroked paths
+        // (probe 2026-12-13 — a 3×3 grid is twenty thin rectangles), and the
+        // reconstruction reads the grid back. The paragraph beside the table must
+        // survive, and the table's letters must not also appear in the flow — the
+        // grid consumes them. One paragraph only: a second same-size paragraph on
+        // the other side would merge with this one (§9.4 — the table is not in the
+        // letter stream the paragraph grouping sees).
+        var doc = WordDocument.Create();
+        doc.AddParagraph("Before.");
+        doc.AddTable(t => t
+            .AddRow("Name", "Role", "City")
+            .AddRow("Bacem", "Developer", "Tunis")
+            .AddRow("Alice", "Designer", "Paris")
+            .Borders(WordBorder.Single));
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(ExportPdf(doc)));
+
+        var elements = reconstructed.Elements.ToList();
+        Assert.Equal(2, elements.Count);
+        Assert.IsType<WordParagraph>(elements[0]);
+        Assert.Equal("Before.", ((WordParagraph)elements[0]).FullText);
+
+        var table = Assert.IsType<WordTable>(elements[1]);
+        Assert.Equal(3, table.Rows.Count);
+        Assert.All(table.Rows, row => Assert.Equal(3, row.Cells.Count));
+        Assert.Equal("Name", CellText(table.Rows[0].Cells[0]));
+        Assert.Equal("Role", CellText(table.Rows[0].Cells[1]));
+        Assert.Equal("City", CellText(table.Rows[0].Cells[2]));
+        Assert.Equal("Bacem", CellText(table.Rows[1].Cells[0]));
+        Assert.Equal("Developer", CellText(table.Rows[1].Cells[1]));
+        Assert.Equal("Tunis", CellText(table.Rows[1].Cells[2]));
+        Assert.Equal("Alice", CellText(table.Rows[2].Cells[0]));
+        Assert.Equal("Designer", CellText(table.Rows[2].Cells[1]));
+        Assert.Equal("Paris", CellText(table.Rows[2].Cells[2]));
+
+        // The rules were drawn, so the table states single borders on every side;
+        // the column widths come from the boundary levels — three, one per column.
+        // The exact widths are font-dependent (the family resolves from the system)
+        // and are not asserted.
+        Assert.Equal(6, table.BorderSides.Count);
+        Assert.Equal(3, table.ColumnWidthValues.Count);
+    }
+
+    [Fact]
+    public void LoadPdf_keeps_a_fully_bordered_paragraph_a_paragraph()
+    {
+        // Four lines — two horizontal, two vertical — are a 2×2 grid, below the
+        // slice's two-rows-and-two-columns floor: a bordered paragraph is a
+        // paragraph, not a table. The false-positive guard, recorded in §6.
+        var doc = WordDocument.Create();
+        doc.AddParagraph(p =>
+        {
+            p.Text = "A callout.";
+            p.Borders(WordBorderSide.Top, WordBorder.Single);
+            p.Borders(WordBorderSide.Left, WordBorder.Single);
+            p.Borders(WordBorderSide.Bottom, WordBorder.Single);
+            p.Borders(WordBorderSide.Right, WordBorder.Single);
+        });
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(ExportPdf(doc)));
+
+        Assert.Empty(reconstructed.Elements.OfType<WordTable>());
+        var paragraph = Assert.Single(reconstructed.Elements.OfType<WordParagraph>());
+        Assert.Equal("A callout.", paragraph.FullText);
+    }
+
+    [Fact]
+    public void LoadPdf_keeps_a_single_row_table_as_text()
+    {
+        // The floor again from the other side: a one-row table states two row
+        // boundaries, below the two-rows floor — it stays text, recorded in §6.
+        var doc = WordDocument.Create();
+        doc.AddTable(t => t
+            .AddRow("Name", "Role", "City")
+            .Borders(WordBorder.Single));
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(ExportPdf(doc)));
+
+        Assert.Empty(reconstructed.Elements.OfType<WordTable>());
+        var text = string.Concat(
+            reconstructed.Elements.OfType<WordParagraph>().Select(p => p.FullText));
+        Assert.Contains("Name", text);
+        Assert.Contains("Role", text);
+        Assert.Contains("City", text);
+    }
+
+    [Fact]
+    public void LoadPdf_carries_cell_run_formatting()
+    {
+        // A cell's letters keep the run formatting they carry — the bold cell
+        // reads back bold, the plain cell does not (FontDetails, §4.4/§9.6).
+        var doc = WordDocument.Create();
+        doc.AddTable(t => t
+            .AddRow(r => r
+                .AddCell(c =>
+                {
+                    c.Text = "Bold cell";
+                    c.Bold = true;
+                })
+                .AddCell("Plain"))
+            .AddRow("Second", "Row")
+            .Borders(WordBorder.Single));
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(ExportPdf(doc)));
+
+        var table = Assert.Single(reconstructed.Elements.OfType<WordTable>());
+        Assert.Equal(2, table.Rows.Count);
+
+        var bold = Assert.Single(
+            table.Rows[0].Cells[0].Elements.OfType<WordParagraph>()).Runs;
+        Assert.Equal("Bold cell", string.Concat(bold.Select(run => run.Text)));
+        Assert.All(bold, run => Assert.Equal(true, run.Bold));
+
+        var plain = Assert.Single(
+            table.Rows[0].Cells[1].Elements.OfType<WordParagraph>()).Runs;
+        Assert.All(plain, run => Assert.Null(run.Bold));
+    }
+
+    /// <summary>The text of a reconstructed cell — its elements' runs, concatenated.</summary>
+    private static string CellText(WordCell cell) =>
+        string.Concat(cell.Elements.OfType<WordParagraph>().SelectMany(p => p.Runs).Select(r => r.Text));
+
     /// <summary>A test double for the <see cref="IPdfImporter"/> seam — proves the engine is
     /// substitutable without touching PdfPig.</summary>
     private sealed class MarkerImporter : IPdfImporter
