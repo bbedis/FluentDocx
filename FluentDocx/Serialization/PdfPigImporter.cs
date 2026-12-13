@@ -52,6 +52,36 @@ internal sealed class PdfPigImporter : IPdfImporter
     /// </summary>
     private static readonly Regex NumberMarker = new(@"^\d{1,3}[.)](?!\d)[ \t]*");
 
+    /// <summary>
+    /// The most thickness a rule may carry in its thin dimension (the tables slice).
+    /// The exporter's strokes measure zero; a real PDF's border stroke is a couple of
+    /// points at most — 2.5 pt sits above every style the model can state and below
+    /// any plausible cell fill or content rectangle.
+    /// </summary>
+    private const double RuleThicknessPt = 2.5;
+
+    /// <summary>
+    /// The shortest a rule may be in its long dimension. Shorter lines are dashes and
+    /// decoration, not rules; the grid check below is the real filter, this is the
+    /// first line of it.
+    /// </summary>
+    private const double MinRuleLengthPt = 5.0;
+
+    /// <summary>
+    /// Rule positions within this distance of one another are the same boundary
+    /// level — segments of one line share an exact position from one layout pass,
+    /// the tolerance is belt-and-braces against a fractional rescale (the baseline
+    /// tolerance's precedent, doubled).
+    /// </summary>
+    private const double LevelTolerancePt = 1.0;
+
+    /// <summary>
+    /// Rules whose rectangles come within this distance of a group's bounds belong
+    /// to the same table. Tables on one page are separated by text (a line pitch at
+    /// least), so one point never bridges two of them.
+    /// </summary>
+    private const double RegionEpsilonPt = 1.0;
+
     /// <inheritdoc />
     public void Import(WordDocument target, Stream source)
     {
@@ -154,17 +184,33 @@ internal sealed class PdfPigImporter : IPdfImporter
     }
 
     /// <summary>
-    /// Reconstructs one page into flow order: paragraphs and images interleaved by
-    /// their vertical position, top of page first. An image's <c>BoundingBox.Top</c> is the
-    /// visual top — the §9 probe's glyph boxes put Top above the baseline — and a
-    /// paragraph stands at its first line's baseline, so the two sort into one flow.
+    /// Reconstructs one page into flow order: paragraphs, tables and images
+    /// interleaved by their vertical position, top of page first. An image's
+    /// <c>BoundingBox.Top</c> is the visual top — the §9 probe's glyph boxes put Top
+    /// above the baseline — a paragraph stands at its first line's baseline and a
+    /// table at its top rule's Y, so the three sort into one flow. A table consumes
+    /// the letters inside its grid; the flow never emits them twice.
     /// </summary>
     private static List<WordElement> ReconstructPage(Page page)
     {
+        var letters = page.Letters.ToList();
+        var links = LinkMapOf(page);
+        var tables = DetectTables(page, letters, links);
+
+        var consumed = new HashSet<Letter>(ReferenceEqualityComparer.Instance);
+        foreach (var table in tables)
+        {
+            foreach (var letter in table.Letters)
+                consumed.Add(letter);
+        }
+
         var items = new List<(double TopPt, WordElement Element)>();
 
-        foreach (var (element, topPt) in GroupIntoElements(page, LinkMapOf(page)))
+        foreach (var (element, topPt) in GroupIntoElements(letters, links, consumed))
             items.Add((topPt, element));
+
+        foreach (var table in tables)
+            items.Add((table.TopPt, table.Table));
 
         foreach (var image in page.GetImages())
         {
@@ -234,11 +280,13 @@ internal sealed class PdfPigImporter : IPdfImporter
     /// at every effective-size change (§9.4 — the only boundary the probe could
     /// evidence), and a list item at every line whose first glyphs are a bullet or a
     /// numbered marker (the lists slice — the marker is the only list evidence a PDF
-    /// carries, and an item never merges with its neighbours). Each element stands at
-    /// its first line's baseline Y — the flow position the page's images are
-    /// interleaved against.
+    /// carries, and an item never merges with its neighbours). Letters a table
+    /// consumed are not the flow's — the tables slice excludes them up front. Each
+    /// element stands at its first line's baseline Y — the flow position the page's
+    /// images and tables are interleaved against.
     /// </summary>
-    private static List<(WordElement Element, double TopPt)> GroupIntoElements(Page page, Dictionary<Letter, string> links)
+    private static List<(WordElement Element, double TopPt)> GroupIntoElements(
+        IReadOnlyList<Letter> letters, Dictionary<Letter, string> links, ISet<Letter> consumed)
     {
         var elements = new List<(WordElement Element, double TopPt)>();
         List<WordRun>? current = null;
@@ -256,7 +304,7 @@ internal sealed class PdfPigImporter : IPdfImporter
             current = null;
         }
 
-        foreach (var line in GroupIntoLines(page))
+        foreach (var line in GroupIntoLines(letters, consumed))
         {
             var runs = RunsOfLine(line, links);
             if (runs.Count == 0)
@@ -293,14 +341,7 @@ internal sealed class PdfPigImporter : IPdfImporter
             if (current.Count > 0 &&
                 !current[^1].Text.EndsWith(' ') && !runs[0].Text.StartsWith(' '))
             {
-                runs[0] = new WordRun(" " + runs[0].Text)
-                {
-                    FontSize = runs[0].FontSize,
-                    FontName = runs[0].FontName,
-                    Bold = runs[0].Bold,
-                    Italic = runs[0].Italic,
-                    HyperlinkUrl = runs[0].HyperlinkUrl,
-                };
+                runs[0] = WithRestoredSpace(runs[0]);
             }
 
             current!.AddRange(runs);
@@ -309,6 +350,19 @@ internal sealed class PdfPigImporter : IPdfImporter
         Flush();
         return elements;
     }
+
+    /// <summary>
+    /// Restores the space a wrapped line loses at its break, unless one side of the
+    /// join already carries it — the paragraph join and the cell join share it.
+    /// </summary>
+    private static WordRun WithRestoredSpace(WordRun run) => new(" " + run.Text)
+    {
+        FontSize = run.FontSize,
+        FontName = run.FontName,
+        Bold = run.Bold,
+        Italic = run.Italic,
+        HyperlinkUrl = run.HyperlinkUrl,
+    };
 
     /// <summary>
     /// Reads a line's leading glyphs as a list marker: a bullet from the glyph set, or
@@ -359,21 +413,21 @@ internal sealed class PdfPigImporter : IPdfImporter
     /// — the probe saw the two coincide for horizontal text, but PDFs draw text
     /// in any order.
     /// </summary>
-    private static List<List<Letter>> GroupIntoLines(Page page)
+    private static List<List<Letter>> GroupIntoLines(IReadOnlyList<Letter> letters, ISet<Letter> consumed)
     {
-        var letters = page.Letters.ToList();
+        var active = letters.Where(letter => !consumed.Contains(letter)).ToList();
 
-        var horizontal = letters
+        var horizontal = active
             .Where(letter => letter.TextOrientation == TextOrientation.Horizontal)
             .OrderByDescending(letter => letter.Location.Y)
             .ThenBy(letter => letter.Location.X);
 
-        var rotate90 = letters
+        var rotate90 = active
             .Where(letter => letter.TextOrientation == TextOrientation.Rotate90)
             .OrderByDescending(letter => letter.Location.X)
             .ThenByDescending(letter => letter.Location.Y);
 
-        var rotate270 = letters
+        var rotate270 = active
             .Where(letter => letter.TextOrientation == TextOrientation.Rotate270)
             .OrderByDescending(letter => letter.Location.X)
             .ThenBy(letter => letter.Location.Y);
@@ -484,4 +538,284 @@ internal sealed class PdfPigImporter : IPdfImporter
             ? fontName[7..]
             : fontName;
     }
+
+    /// <summary>
+    /// Detects the tables on a page (the tables slice — the last §G.1 slice). The
+    /// evidence is the drawn rules: <c>Page.Paths</c> exposes every painted path,
+    /// and a rule is a thin long rectangle — a stroked or filled line, never a clip.
+    /// The rules group into tables by proximity, each group's horizontal and
+    /// vertical positions cluster into boundary levels, and a group is a table only
+    /// when it states at least two row and two column boundaries (a bordered
+    /// paragraph's four lines — two of each — stay a paragraph; recorded in the
+    /// plan's §6). The letters whose positions fall inside the grid are consumed —
+    /// the flow must not emit them twice — and each cell keeps the run formatting
+    /// its letters carry. A table that spans pages is two tables (the reconstruction
+    /// is per page); borderless tables carry no rules and stay text; an underline
+    /// inside a cell is a rule and may split the row — all recorded.
+    /// </summary>
+    private static List<TableRegion> DetectTables(
+        Page page, IReadOnlyList<Letter> letters, Dictionary<Letter, string> links)
+    {
+        var rules = RulesOf(page);
+        if (rules.Count < 6)
+            return [];
+
+        var regions = new List<TableRegion>();
+        foreach (var group in GroupRules(rules))
+        {
+            var rows = LevelsOf(group.Where(rule => rule.IsHorizontal).Select(rule => rule.Pos), topDown: true);
+            var columns = LevelsOf(group.Where(rule => !rule.IsHorizontal).Select(rule => rule.Pos), topDown: false);
+            if (rows.Count < 3 || columns.Count < 3)
+                continue;
+
+            var cells = new Dictionary<(int Row, int Column), List<Letter>>();
+            var consumed = new HashSet<Letter>(ReferenceEqualityComparer.Instance);
+            foreach (var letter in letters)
+            {
+                if (letter.TextOrientation != TextOrientation.Horizontal)
+                    continue;
+
+                var row = BandIndex(rows, letter.Location.Y, topDown: true);
+                var column = BandIndex(columns, letter.Location.X, topDown: false);
+                if (row < 0 || column < 0)
+                    continue;
+
+                if (!cells.TryGetValue((row, column), out var cellLetters))
+                {
+                    cellLetters = [];
+                    cells[(row, column)] = cellLetters;
+                }
+                cellLetters.Add(letter);
+                consumed.Add(letter);
+            }
+
+            if (cells.Count == 0)
+                continue;
+
+            regions.Add(new TableRegion(rows[0], BuildTable(rows, columns, cells, links), consumed));
+        }
+
+        return regions;
+    }
+
+    /// <summary>
+    /// Reads the page's painted paths as rules: a path that is not a clip, whose
+    /// subpath's bounding rectangle is thin in one dimension and long in the other.
+    /// A horizontal rule's <see cref="Rule.Pos"/> is its Y and its Start/End the X
+    /// extent; a vertical rule's Pos is its X and its Start/End the Y extent, bottom
+    /// to top. Duplicate rectangles (shared edges drawn twice) survive as duplicates —
+    /// the record's value equality lets the grouping dedupe them.
+    /// </summary>
+    private static List<Rule> RulesOf(Page page)
+    {
+        var rules = new List<Rule>();
+        foreach (var path in page.Paths)
+        {
+            if (path.IsClipping)
+                continue;
+
+            for (var i = 0; i < path.Count; i++)
+            {
+                if (path[i].GetBoundingRectangle() is not { } rectangle)
+                    continue;
+
+                if (rectangle.Height <= RuleThicknessPt && rectangle.Width >= MinRuleLengthPt)
+                    rules.Add(new Rule(true, (rectangle.Top + rectangle.Bottom) / 2, rectangle.Left, rectangle.Right));
+                else if (rectangle.Width <= RuleThicknessPt && rectangle.Height >= MinRuleLengthPt)
+                    rules.Add(new Rule(false, (rectangle.Left + rectangle.Right) / 2, rectangle.Bottom, rectangle.Top));
+            }
+        }
+
+        return rules;
+    }
+
+    /// <summary>
+    /// Groups the page's rules into tables by proximity: a rule joins a group while
+    /// its rectangle comes within <see cref="RegionEpsilonPt"/> of the group's
+    /// bounds, and the group's bounds grow to absorb it until none grows. Rules of
+    /// one table touch — a vertical rule's end is a horizontal rule's Y — while two
+    /// tables on a page are separated by at least a line of text, so the closure
+    /// never bridges them.
+    /// </summary>
+    private static List<List<Rule>> GroupRules(List<Rule> rules)
+    {
+        var groups = new List<List<Rule>>();
+        var placed = new HashSet<Rule>();
+
+        foreach (var rule in rules)
+        {
+            if (!placed.Add(rule))
+                continue;
+
+            var group = new List<Rule> { rule };
+            var grew = true;
+            while (grew)
+            {
+                grew = false;
+                var bounds = BoundsOf(group);
+                foreach (var other in rules)
+                {
+                    if (placed.Contains(other) || !Touches(bounds, other))
+                        continue;
+                    group.Add(other);
+                    placed.Add(other);
+                    grew = true;
+                }
+            }
+
+            groups.Add(group);
+        }
+
+        return groups;
+    }
+
+    /// <summary>The bounding box of a group's rules, in page coordinates.</summary>
+    private static (double MinX, double MinY, double MaxX, double MaxY) BoundsOf(List<Rule> rules)
+    {
+        var minX = double.MaxValue;
+        var minY = double.MaxValue;
+        var maxX = double.MinValue;
+        var maxY = double.MinValue;
+
+        foreach (var rule in rules)
+        {
+            var (x0, y0, x1, y1) = RectangleOf(rule);
+            minX = Math.Min(minX, x0);
+            maxX = Math.Max(maxX, x1);
+            minY = Math.Min(minY, y0);
+            maxY = Math.Max(maxY, y1);
+        }
+
+        return (minX, minY, maxX, maxY);
+    }
+
+    /// <summary>Whether a rule's rectangle comes within the epsilon of a group's bounds.</summary>
+    private static bool Touches((double MinX, double MinY, double MaxX, double MaxY) bounds, Rule rule)
+    {
+        var (x0, y0, x1, y1) = RectangleOf(rule);
+        return x0 <= bounds.MaxX + RegionEpsilonPt && x1 >= bounds.MinX - RegionEpsilonPt
+            && y0 <= bounds.MaxY + RegionEpsilonPt && y1 >= bounds.MinY - RegionEpsilonPt;
+    }
+
+    /// <summary>A rule's rectangle: a horizontal rule is flat in Y, a vertical rule in X.</summary>
+    private static (double X0, double Y0, double X1, double Y1) RectangleOf(Rule rule)
+        => rule.IsHorizontal
+            ? (rule.Start, rule.Pos, rule.End, rule.Pos)
+            : (rule.Pos, rule.Start, rule.Pos, rule.End);
+
+    /// <summary>
+    /// Clusters rule positions into boundary levels: sorted (top-down for rows,
+    /// left-first for columns), consecutive positions within the tolerance are one
+    /// level — the segments of one line share a position from one layout pass.
+    /// </summary>
+    private static List<double> LevelsOf(IEnumerable<double> positions, bool topDown)
+    {
+        var sorted = topDown
+            ? positions.OrderByDescending(position => position)
+            : positions.OrderBy(position => position);
+
+        var levels = new List<double>();
+        foreach (var position in sorted)
+        {
+            if (levels.Count == 0 || Math.Abs(position - levels[^1]) > LevelTolerancePt)
+                levels.Add(position);
+        }
+
+        return levels;
+    }
+
+    /// <summary>
+    /// The band a value falls in, or -1 when it falls outside the levels. Row levels
+    /// run top first: a letter's baseline is at or below the band's top rule and
+    /// above its bottom. Column levels run left first: a letter's X is at or right
+    /// of the band's left rule and left of its right.
+    /// </summary>
+    private static int BandIndex(List<double> levels, double value, bool topDown)
+    {
+        for (var i = 0; i + 1 < levels.Count; i++)
+        {
+            if (topDown
+                    ? value <= levels[i] && value > levels[i + 1]
+                    : value >= levels[i] && value < levels[i + 1])
+                return i;
+        }
+
+        return -1;
+    }
+
+    /// <summary>
+    /// Builds the model table: single borders on every side (the rules were drawn,
+    /// so the table states them), the column widths from the boundary levels, and
+    /// one row per band pair. A cell with no letters stays an empty cell.
+    /// </summary>
+    private static WordTable BuildTable(
+        List<double> rows, List<double> columns,
+        Dictionary<(int Row, int Column), List<Letter>> cells, Dictionary<Letter, string> links)
+    {
+        var table = new WordTable();
+        table.Borders(WordBorder.Single);
+
+        var widths = new double[columns.Count - 1];
+        for (var i = 0; i < widths.Length; i++)
+            widths[i] = columns[i + 1] - columns[i];
+        table.ColumnWidths(widths);
+
+        for (var row = 0; row + 1 < rows.Count; row++)
+        {
+            var rowCells = new List<WordCell>();
+            for (var column = 0; column < widths.Length; column++)
+            {
+                var cell = new WordCell(string.Empty);
+                if (cells.TryGetValue((row, column), out var letters))
+                    cell.Elements.Add(CellOf(letters, links));
+                rowCells.Add(cell);
+            }
+
+            table.AddRow(new WordRow(rowCells));
+        }
+
+        return table;
+    }
+
+    /// <summary>
+    /// Reads one cell's letters into a paragraph: banded into lines on the baseline
+    /// Y (a wrapped cell keeps its line breaks as run joins), each line split into
+    /// runs wherever the size, family, bold/italic state or covering link changes —
+    /// the same reading the flow gives a paragraph, restricted to the cell.
+    /// </summary>
+    private static WordParagraph CellOf(List<Letter> letters, Dictionary<Letter, string> links)
+    {
+        var paragraph = new WordParagraph();
+        var ordered = letters
+            .OrderByDescending(letter => letter.Location.Y)
+            .ThenBy(letter => letter.Location.X);
+
+        foreach (var line in BandIntoLines(ordered, letter => letter.Location.Y))
+        {
+            var runs = RunsOfLine(line, links);
+            if (paragraph.Runs.Count > 0 && runs.Count > 0 &&
+                !paragraph.Runs[^1].Text.EndsWith(' ') && !runs[0].Text.StartsWith(' '))
+            {
+                runs[0] = WithRestoredSpace(runs[0]);
+            }
+
+            foreach (var run in runs)
+                paragraph.AddRun(run);
+        }
+
+        return paragraph;
+    }
+
+    /// <summary>
+    /// One drawn rule: a thin long rectangle from the page's paths. A horizontal
+    /// rule's <see cref="Pos"/> is its Y and its Start/End its X extent; a vertical
+    /// rule's Pos is its X and its Start/End its Y extent, bottom to top.
+    /// </summary>
+    private sealed record Rule(bool IsHorizontal, double Pos, double Start, double End);
+
+    /// <summary>
+    /// A detected table: its flow position (the top rule's Y), the model table, and
+    /// the letters it consumed — the flow never emits them twice.
+    /// </summary>
+    private sealed record TableRegion(double TopPt, WordTable Table, HashSet<Letter> Letters);
 }

@@ -140,8 +140,21 @@ WordDocument doc = WordDocument.LoadPdf(stream);
 
 Recorded, not papered over:
 
-- **Tables** — reconstruction needs rule-line detection (long thin `GlyphRectangle`s / drawing
-  operators) and column inference. A later slice; a reconstructed PDF table arrives as text.
+- **Tables** — ✅ built 2026-12-13 (task 11): rule detection. `Page.Paths` (public in 0.1.16 —
+  probe-measured) exposes every painted path; a rule is a thin long rectangle (≤ 2.5 pt in its
+  thin dimension, ≥ 5 pt in its long one), clips excluded. Rules group into tables by bounding-box
+  proximity (1 pt epsilon — two tables on a page are a line of text apart, so the closure never
+  bridges them), their positions cluster into boundary levels (1 pt tolerance), and a group is a
+  table only at two row and two column boundaries or more — a fully-bordered paragraph's four
+  lines (two of each) stay a paragraph. Letters inside the grid are consumed by the table (the
+  flow never emits them twice); each cell keeps its runs' size/family/bold/italic/link reading.
+  The table states single borders on every side and column widths from the boundary levels.
+  Recorded remainders: a **borderless table** carries no rules and stays text (column inference
+  was the alternative and was not built — a heuristic on aligned text misfires on two-column
+  layouts and CVs); a **one-row table** (two row boundaries) stays text; a **table spanning
+  pages** is two tables (the reconstruction is per page); an **underline inside a cell** is a
+  rule and may split the row; **images inside cells** stay in the flow; **rotated text inside a
+  cell** stays in the flow.
 - **Headings** — ✅ built 2026-12-13 (task 7): a font-size → heading-level heuristic. The
   body size is the document's most frequent effective size (a tie takes the smaller, so
   fewer paragraphs are promoted); sizes above it rank downward into levels 1–9. The size
@@ -185,13 +198,13 @@ Recorded, not papered over:
 
 ## 8. Task breakdown
 
-### Task 1 — Calibrate the metrics (probe)
+### Task 1 — Calibrate the metrics (probe) — ✅ done 2026-12-12 (§9)
 
 Measure, against the exporter's own output: the `Letter.FontSize` → points relationship; the
 baseline-Y tolerance that groups one line; the paragraph-gap threshold; the line-pitch
 signature of `SpacingAfter`. Record the answers in §9. **No shipped code.** Probe deleted.
 
-### Task 2 — The converter and the surface
+### Task 2 — The converter and the surface — ✅ done 2026-12-12 (slice 1)
 
 `Operations/PdfToDocxConverter` (internal — later refined to the `IPdfImporter` seam + internal `PdfPigImporter`, §5) + `WordDocument.LoadPdf(path)` / `LoadPdf(stream)`.
 Lines → paragraphs → runs per §4 with the calibrated constants. Page size from the first page.
@@ -298,13 +311,34 @@ test handcrafts one line per orientation at three sizes (the exporter never writ
 rotated text): the three recover in flow order with their sizes, the diagonal is absent.
 **Acceptance:** suite 1158 + 57 green, coverage 96.37%, boundary green. — **Met.**
 
+### Task 11 — Tables — ✅ done 2026-12-13
+
+Rule detection through `Page.Paths` (the plan's first assumption — that the drawing
+operators were unreachable — was wrong: `Paths` and `Operations` are public in 0.1.16,
+probe-measured 2026-12-13). The probe exported a bordered 3×3 table and read the page
+back: twenty stroked rules — eight horizontal at four Y levels, twelve vertical at four
+X levels, shared edges drawn twice — plus one page-sized filled background the thinness
+check excludes. The importer groups rules by bounding-box proximity, clusters their
+positions into boundary levels, requires a two-row-two-column grid or better (a
+bordered paragraph's four lines stay a paragraph), assigns the letters inside the grid
+to cells — banded on the baseline Y, split into runs exactly as the flow splits a line —
+and emits the table at its top rule's Y in the flow. The table states single borders
+and the column widths from the levels. The tests: a 3×3 bordered table recovers with
+its nine cells, the paragraph beside it survives and the grid's letters never reappear
+in the flow; a fully-bordered paragraph stays a paragraph; a one-row table stays text;
+a bold cell reads back bold and its neighbour does not. Column inference — the
+alternative that would also catch borderless tables — was measured (the probe saw exact
+column-start alignment across rows) and not built: it misfires on two-column layouts and
+CV-style documents, and the ruled table is the evidence-backed case. **Acceptance:**
+suite 1162 + 57 green, coverage 96.41%, boundary green. — **Met.**
+
 ### Later slices — recorded, not scheduled
 
-Tables (rule detection) — the last one.
-(Bold/italic — landed, §4.4/§9.6. Hyperlinks — landed 2026-12-13, task 5. Lists —
-landed 2026-12-13, task 6. Headings — landed 2026-12-13, task 7. Async — landed
-2026-12-13, task 8. Per-page sections — landed 2026-12-13, task 9. Rotated text —
-landed 2026-12-13, task 10.)
+None — every §G.1 slice has landed. (Bold/italic — landed, §4.4/§9.6. Hyperlinks —
+landed 2026-12-13, task 5. Lists — landed 2026-12-13, task 6. Headings — landed
+2026-12-13, task 7. Async — landed 2026-12-13, task 8. Per-page sections — landed
+2026-12-13, task 9. Rotated text — landed 2026-12-13, task 10. Tables — landed
+2026-12-13, task 11.)
 
 ## 9. Calibration results (task 1 — measured 2026-12-12, probe deleted after the run)
 
