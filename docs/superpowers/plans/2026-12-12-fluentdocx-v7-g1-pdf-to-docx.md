@@ -85,7 +85,9 @@ Slice 1 reconstructs **text and images**. The algorithm, in the order it runs:
 2. **Lines:** take `page.Letters`; group by baseline Y within a tolerance (a fraction of the
    median glyph height — the tolerance is calibrated in task 1, not guessed); order each line
    by X. A rotated letter (`TextDirection` not the common rotation) is recorded and skipped —
-   slice 1 does not reconstruct rotated text.
+   slice 1 does not reconstruct rotated text. *(Amended 2026-12-13, the rotated-text slice —
+   task 10: `Rotate90`/`Rotate270` letters recover as text, banded on their constant X;
+   `Rotate180` and diagonal `Other` stay skipped, recorded in §6.)*
 3. **Paragraphs:** a new paragraph starts where the effective font size changes (§9.4 — the
    only boundary the probe could evidence; a gap threshold cannot be calibrated from a
    default document because same-size paragraphs and wrapped lines are geometrically
@@ -155,7 +157,12 @@ Recorded, not papered over:
   The API is `Page.GetHyperlinks()` — the `GetLinks` name this plan first recorded does not
   exist in 0.1.16 (Context7 + a throwaway probe of the pinned package corrected it).
 - **Underline** — a PDF draws it as a path operation, not a font flag; a later slice. (Bold and italic *are* read — `FontDetails`, §4.4/§9.6.)
-- **Rotated text** — recorded and skipped (§4.2).
+- **Rotated text** — ✅ built 2026-12-13 (task 10), with a recorded remainder: `Rotate90`
+  and `Rotate270` letters recover as text (banded on their constant X, reading order along
+  Y — PdfPig's labels face the text, not the matrix angle, probe-measured); the rotation
+  itself is not representable in the model and is not written. `Rotate180` (upside-down)
+  and `Other` (diagonal — usually chrome, a watermark; recovering it into the flow would
+  contaminate the document) stay skipped, recorded.
 - **Multi-column layouts, footnotes, comments** — not reconstructed; a PDF carries no markup
   for them beyond geometry.
 - **Margins** — not recoverable (§4.6).
@@ -279,12 +286,25 @@ document-global): the reconstruction returns paragraph / break(612×792) / parag
 the landscape document-global. **Acceptance:** suite 1157 + 57 green, coverage 96.36%,
 boundary green. — **Met.**
 
+### Task 10 — Rotated text — ✅ done 2026-12-13
+
+`GroupIntoLines` bands three orientation-sorted streams instead of one: horizontal on
+baseline Y (unchanged), `Rotate90` and `Rotate270` on their constant X — reading order
+along Y (top-to-bottom for 90, bottom-to-top for 270; the probe of 2026-12-13 measured
+the labels face the text, not the angle: `0 -1 1 0` is `Rotate90`). Lines then sort into
+flow order by their highest letter's Y, so a rotated line interleaves with horizontal
+text and images at its place. `Rotate180` and diagonal `Other` stay skipped (§6). The
+test handcrafts one line per orientation at three sizes (the exporter never writes
+rotated text): the three recover in flow order with their sizes, the diagonal is absent.
+**Acceptance:** suite 1158 + 57 green, coverage 96.37%, boundary green. — **Met.**
+
 ### Later slices — recorded, not scheduled
 
-Tables (rule detection), rotated text.
+Tables (rule detection) — the last one.
 (Bold/italic — landed, §4.4/§9.6. Hyperlinks — landed 2026-12-13, task 5. Lists —
 landed 2026-12-13, task 6. Headings — landed 2026-12-13, task 7. Async — landed
-2026-12-13, task 8. Per-page sections — landed 2026-12-13, task 9.)
+2026-12-13, task 8. Per-page sections — landed 2026-12-13, task 9. Rotated text —
+landed 2026-12-13, task 10.)
 
 ## 9. Calibration results (task 1 — measured 2026-12-12, probe deleted after the run)
 
