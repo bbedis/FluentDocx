@@ -188,7 +188,9 @@ public sealed class WordDocument : IDisposable
     /// read from the font details (underline is not — a PDF draws it as a path, not a flag).
     /// Hyperlinks recover from link annotations onto their runs, lists from bullet/number
     /// glyph detection, and headings from a size-above-body heuristic. The page size and
-    /// orientation are carried from the PDF's first page. Fidelity
+    /// orientation are carried per page — a page whose size differs from the group before
+    /// it ends that group with a section break carrying the ended geometry, and the
+    /// document-global statement is the last page's. Fidelity
     /// is reported, not promised. The reader is the <see cref="EngineOptions.PdfImporter"/>
     /// strategy — the default is the internal PdfPig reconstruction; substitute your own by
     /// assigning that seam.
