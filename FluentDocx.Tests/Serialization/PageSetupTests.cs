@@ -303,4 +303,116 @@ public sealed class PageSetupTests : IDisposable
         Assert.Throws<ArgumentOutOfRangeException>(() => new PageSetup().HeaderDistance(-1));
         Assert.Throws<ArgumentOutOfRangeException>(() => new PageSetup().FooterDistance(-1));
     }
+
+    [Fact]
+    public void PageSetup_by_index_states_the_section_it_names()
+    {
+        var doc = WordDocument.Create();
+        doc.AddParagraph("One.");
+        doc.AddSection();
+        doc.AddParagraph("Two.");
+        doc.AddSection();
+        doc.AddParagraph("Three.");
+
+        var returned = doc.PageSetup(1, p => p.Landscape().Margins(50, 60, 70, 80));
+
+        Assert.Same(doc, returned);
+        var sections = doc.Model.Elements.OfType<WordSection>().ToList();
+        Assert.Equal(WordPageOrientation.Landscape, sections[1].Orientation);
+        Assert.Equal(50, sections[1].MarginTopPt);
+        Assert.Equal(80, sections[1].MarginRightPt);
+        Assert.Null(sections[0].Orientation);
+        Assert.Equal(WordPageOrientation.Portrait, doc.Model.PageOrientation);
+    }
+
+    [Fact]
+    public void The_last_section_index_states_the_document_global_setup()
+    {
+        // One break, two sections: index 1 is the last, and it carries no break — it is
+        // the document-global statement, the same ground PageSetup(p => …) states.
+        var doc = WordDocument.Create();
+        doc.AddParagraph("One.");
+        doc.AddSection();
+        doc.AddParagraph("Two.");
+
+        doc.PageSetup(1, p => p.Landscape());
+
+        Assert.Equal(WordPageOrientation.Landscape, doc.Model.PageOrientation);
+    }
+
+    [Fact]
+    public void A_loaded_sections_setup_can_be_re_stated()
+    {
+        var doc = WordDocument.Create();
+        doc.AddParagraph("One.");
+        doc.AddSection();
+        doc.AddParagraph("Two.");
+        doc.AddSection();
+        doc.AddParagraph("Three.");
+
+        var path = Tmp();
+        doc.SaveAs(path);
+
+        using var loaded = WordDocument.Load(path);
+        loaded.PageSetup(1, p => p.Landscape());
+
+        var second = Tmp();
+        loaded.SaveAs(second);
+
+        using var reopened = WordDocument.Load(second);
+        var sections = reopened.Model.Elements.OfType<WordSection>().ToList();
+
+        Assert.Equal(2, sections.Count);
+        Assert.True(
+            sections[0].PageWidthPt < sections[0].PageHeightPt,
+            "the section before the one that was restated moved with it.");
+        Assert.True(sections[1].PageWidthPt > sections[1].PageHeightPt, "the restated section is not landscape.");
+        Assert.True(
+            reopened.Model.PageWidthPt < reopened.Model.PageHeightPt,
+            "the last section moved with the one that was restated.");
+    }
+
+    [Fact]
+    public void A_re_stated_section_renders_landscape_and_the_rest_do_not()
+    {
+        var doc = WordDocument.Create();
+        doc.AddParagraph("One.");
+        doc.AddSection();
+        doc.AddParagraph("Two.");
+        doc.AddSection();
+        doc.AddParagraph("Three.");
+
+        doc.PageSetup(1, p => p.Landscape());
+
+        using var pdf = PdfDocument.Open(new MemoryStream(ExportPdf(doc)));
+
+        Assert.Equal(3, pdf.NumberOfPages);
+        Assert.True(pdf.GetPage(1).Width < pdf.GetPage(1).Height, "page 1 is not portrait.");
+        Assert.True(pdf.GetPage(2).Width > pdf.GetPage(2).Height, "page 2 is not landscape.");
+        Assert.True(pdf.GetPage(3).Width < pdf.GetPage(3).Height, "page 3 is not portrait.");
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(99)]
+    public void A_section_index_past_the_last_is_rejected(int sectionIndex)
+    {
+        // One break, two sections — 0 and 1. Both are stated; 2 is past the last.
+        var doc = WordDocument.Create();
+        doc.AddParagraph("One.");
+        doc.AddSection();
+
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => doc.PageSetup(sectionIndex, _ => { }));
+    }
+
+    [Fact]
+    public void A_negative_section_index_is_rejected()
+        => Assert.Throws<ArgumentOutOfRangeException>(
+            () => WordDocument.Create().PageSetup(-1, _ => { }));
+
+    [Fact]
+    public void PageSetup_by_index_rejects_a_null_configure()
+        => Assert.Throws<ArgumentNullException>(
+            () => WordDocument.Create().PageSetup(0, null!));
 }

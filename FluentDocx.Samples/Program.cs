@@ -238,6 +238,11 @@ doc.AddParagraph("A landscape section, stated by its own break.");
 doc.PageSetup(p => p.Portrait().HeaderDistance(36));
 doc.AddParagraph("Back to portrait, through the document-global setup.");
 
+// A section of a document that already exists is stated by its index — zero-based,
+// the last index being the document-global statement.
+doc.PageSetup(1, s => s.Portrait());
+doc.AddParagraph("Section 1, restated through its index.");
+
 // ---------------------------------------------------------------------------
 //  13. Watermark
 // ---------------------------------------------------------------------------
