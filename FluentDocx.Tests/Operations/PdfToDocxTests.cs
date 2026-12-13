@@ -430,6 +430,71 @@ public sealed class PdfToDocxTests : IDisposable
         Assert.Null(paragraph.Runs[^1].HyperlinkUrl);
     }
 
+    [Fact]
+    public void LoadPdf_recovers_bullet_items()
+    {
+        // The exporter draws each bullet's "•" marker as glyphs ahead of the text;
+        // the reconstruction reads the marker back as a list item and strips it.
+        var doc = WordDocument.Create();
+        doc.AddBullet("First item.");
+        doc.AddBullet("Second item.");
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(ExportPdf(doc)));
+
+        var items = reconstructed.Elements.OfType<WordListItem>().ToList();
+        Assert.Equal(2, items.Count);
+        Assert.Equal("First item.", items[0].FullText);
+        Assert.Equal("Second item.", items[1].FullText);
+        Assert.All(items, item => Assert.False(item.IsNumbered));
+    }
+
+    [Fact]
+    public void LoadPdf_recovers_numbered_items()
+    {
+        var doc = WordDocument.Create();
+        doc.AddNumber("Step one.");
+        doc.AddNumber("Step two.");
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(ExportPdf(doc)));
+
+        var items = reconstructed.Elements.OfType<WordListItem>().ToList();
+        Assert.Equal(2, items.Count);
+        Assert.All(items, item => Assert.True(item.IsNumbered));
+        Assert.Equal("Step one.", items[0].FullText);
+        Assert.Equal("Step two.", items[1].FullText);
+    }
+
+    [Fact]
+    public void LoadPdf_keeps_list_items_in_flow_with_paragraphs()
+    {
+        var doc = WordDocument.Create();
+        doc.AddParagraph(r => r.FontSize(14).Text("Heading."));
+        doc.AddBullet("Item under the heading.");
+        doc.AddParagraph(r => r.FontSize(12).Text("Closing paragraph."));
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(ExportPdf(doc)));
+
+        var elements = reconstructed.Elements.ToList();
+        Assert.Equal(3, elements.Count);
+        Assert.IsType<WordParagraph>(elements[0]);
+        Assert.IsType<WordListItem>(elements[1]);
+        Assert.IsType<WordParagraph>(elements[2]);
+    }
+
+    [Fact]
+    public void LoadPdf_does_not_read_a_decimal_as_a_list_marker()
+    {
+        // Digits, a period, then a digit: a number, not a numbered marker.
+        var doc = WordDocument.Create();
+        doc.AddParagraph(r => r.FontSize(12).Text("3.14 is pi, not a list item."));
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(ExportPdf(doc)));
+
+        Assert.Empty(reconstructed.Elements.OfType<WordListItem>());
+        var paragraph = Assert.Single(reconstructed.Elements.OfType<WordParagraph>());
+        Assert.Equal("3.14 is pi, not a list item.", paragraph.FullText);
+    }
+
     /// <summary>
     /// A minimal PDF carrying one /Link annotation over plain Helvetica text — the
     /// exporter writes no annotations, so the hyperlinks slice needs a handcrafted
