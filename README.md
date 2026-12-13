@@ -127,6 +127,42 @@ carries (v7 §D4.1). Body-level links use `AddHyperlink` below; a run that state
 (`r.Hyperlink(url)`) serializes as a `w:hyperlink` around the run, with the OPC hyperlink
 relationship type and a deterministic id (v7 §D4.5).
 
+Paragraph layout is stated on the paragraph: tab stops, the line-spacing rule and where
+the text sits relative to the line.
+
+```csharp
+// A tab stop is a position in points and how text aligns against it. A literal
+// '\t' in run text advances to the next one; the leader fills the gap.
+document.AddParagraph(p =>
+{
+    p.TabStops.Add(new WordTabStop(288, WordTabAlignment.Right, WordTabLeader.Dot));
+    p.Text = "Chapter one\t288";
+});
+
+// The rule changes the unit of LineSpacing: a multiple of single spacing under
+// Multiple, a height in points under Exactly and AtLeast.
+document.AddParagraph(p =>
+{
+    p.LineSpacing = 1.5;
+    p.LineSpacingRule = WordLineSpacingRule.Multiple;
+    p.Text = "One and a half spaced.";
+});
+document.AddParagraph(p =>
+{
+    p.LineSpacing = 14;
+    p.LineSpacingRule = WordLineSpacingRule.Exactly;
+    p.Text = "Exactly fourteen points tall.";
+});
+
+// Where the text sits relative to the line. The run builder's Superscript() and
+// Subscript() say the same thing per run; this says it for the paragraph.
+document.AddParagraph(p =>
+{
+    p.Text = "A superscript paragraph.";
+    p.VerticalText = WordVerticalTextAlignment.Superscript;
+});
+```
+
 ### Tables
 
 ```csharp
