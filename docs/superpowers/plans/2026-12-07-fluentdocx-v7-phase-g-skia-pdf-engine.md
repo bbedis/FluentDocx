@@ -110,8 +110,12 @@ Each paragraph's run sequence is wrapped left-to-right:
 3. Size is applied per draw (`SKFont.Size`), not baked into the typeface.
 
 The PDF backend embeds the subsets it draws — the Aspose "EmbedFontsMode.Subset" behaviour,
-for free. Bundling a font (§G.4 of the v7 plan) remains deferred and orthogonal: when a font is
-bundled it is registered with the font manager and everything above is unchanged.
+for free. ~~Bundling a font (§G.4 of the v7 plan) remains deferred and orthogonal: when a font is
+bundled it is registered with the font manager and everything above is unchanged.~~ **Built
+2026-12-13, and the "registered with the font manager" half was wrong:** SkiaSharp 4.159 exposes
+no registration API, so `BundledFonts` is consulted *ahead* of `SKFontManager.Default.MatchFamily`
+instead. Everything else above is unchanged — the resolver still caches per spec, still records a
+substitution, and the PDF backend still embeds the subset it draws.
 
 ### 2.5 What reuses what
 
@@ -175,7 +179,8 @@ smoke test — here the smoke test grows teeth):
   which the image path shares, and `SkiaImageExporter` draws the composed pages onto an
   `SKSurface` — no new dependency, no new seam. One pixel per point; resolution and format are
   not parameters, recorded as a limitation on the method.
-- Font bundling (§G.4) — still deferred, unchanged.
+- ~~Font bundling (§G.4)~~ — **built 2026-12-13**: the package ships Inter, resolved ahead of
+  the system's families; `SkiaPdfExporter.Substitutions` reports what a render swapped.
 - ~~Page setup as a *public authoring* API on `WordDocument`~~ — **built 2026-12-13** as the
   fidelity plan's Phase 3: `PageSetup(p => …)`, `AddSection(p => …)` and
   `PageSetup(index, p => …)`.
