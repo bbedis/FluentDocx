@@ -20,6 +20,14 @@ internal sealed class WordSection : WordElement
     // Null on every side means "the section did not say": the renderer falls back to the
     // document-global statement, and the model's own nulls to the engine's defaults.
 
+    /// <summary>
+    /// The section's orientation (<c>w:pgSz/@w:orient</c>), or null — the section stated
+    /// no orientation of its own, so the document-global one answers. Stated, it outranks
+    /// a size the section inherited: the writers turn the size to match rather than emit
+    /// a page whose width and height contradict the orientation.
+    /// </summary>
+    public WordPageOrientation? Orientation { get; set; }
+
     /// <summary>The section's page width in points (<c>w:pgSz/@w</c>), or null.</summary>
     public double? PageWidthPt { get; set; }
 
@@ -67,6 +75,7 @@ internal sealed class WordSection : WordElement
     /// <returns>The copy.</returns>
     internal WordSection Clone() => new()
     {
+        Orientation = Orientation,
         PageWidthPt = PageWidthPt,
         PageHeightPt = PageHeightPt,
         MarginTopPt = MarginTopPt,
