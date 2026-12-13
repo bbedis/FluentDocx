@@ -42,6 +42,16 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- v7 §G.4: the families this package ships, so a document renders the same
+         wherever it runs — a machine without the family installed still draws it,
+         because the face comes out of the assembly, not out of the font manager.
+         Inter is SIL Open Font License 1.1, which permits redistribution; the
+         license and its copyright notice ship beside the fonts. -->
+    <EmbeddedResource Include="Fonts\*.ttf" />
+    <Content Include="Fonts\LICENSE.txt" Pack="true" PackagePath="Fonts\" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Test assembly exercises internal ApplyTo / element ctors (clean-boundary check).
          The SDK's GenerateAssemblyInfo target reads InternalsVisibleTo ITEMS, not properties.
          Granted to FluentDocx.Tests and ONLY to FluentDocx.Tests: FluentDocx.Samples must

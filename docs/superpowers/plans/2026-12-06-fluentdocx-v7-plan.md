@@ -1130,6 +1130,40 @@ QuestPDF is a different layout engine from Microsoft Word's. Word-grade page fid
 
 **Verified:** a CV rendered with a bundled font produces a `.pdf` whose embedded font subset is that font, and a theme naming an unbundled font raises rather than silently substituting.
 
+**Built 2026-12-13 — Inter, and the raise became a report.** Two of the four items above
+survived contact with the code, and two did not:
+
+- **The premise was already gone.** ".pdf output can only render fonts QuestPDF bundles —
+  Lato" stopped being true when QuestPDF was removed on 2026-12-09. Skia resolves fonts
+  from the system, so a theme naming Garamond renders Garamond wherever Garamond is
+  installed. What bundling still buys is *determinism*: the shipped face answers before
+  the machine's, so the same document renders the same on a machine that has the family
+  and one that has never heard of it.
+- **Bundled: Inter.** Four static TTFs (Regular / Bold / Italic / BoldItalic) under
+  `FluentDocx/Fonts/`, embedded as resources, with the SIL OFL 1.1 text and its copyright
+  notice beside them. The license ships because the OFL requires it, not as a courtesy.
+- **Registration does not exist.** SkiaSharp 4.159's `SKFontManager` has no
+  `RegisterAssembly` or `RegisterTypeface`, so a bundled face cannot be added to the
+  default manager's family list and `MatchFamily` will never name it. `BundledFonts`
+  is consulted *ahead* of the manager instead, and the family is read off the face rather
+  than from the file name — which is also why a font that names itself differently than
+  its file still answers. Each resolver builds its own `SKTypeface` from bytes rooted for
+  the process, so the resolver's existing dispose path still owns every face it hands out.
+- **Re-pointing the themes was not done.** `CvTheme.Create` already defaults to Inter and
+  one built-in theme names it, so bundling changes something for a caller; moving Navy off
+  Garamond or Charcoal off Merriweather is a visual decision about someone else's design,
+  not a consequence of this slice.
+- **The raise became a report.** "Make a theme naming an unbundled font raise" was flagged
+  in this plan as the part that breaks — it fails every custom theme that names a font the
+  package does not ship, which is every one today. It now records instead: a family that
+  is not shipped is substituted exactly as before, and `SkiaPdfExporter.Substitutions`
+  reports what a render had to swap. Non-breaking, and the caller can act on it.
+
+**Verified:** a document naming Inter resolves it with an empty substitution list; a
+document naming a family no machine has still substitutes and is reported; a face handed
+out by one resolver is still usable by the next, because the bytes behind it outlive the
+resolver. 1211 + 57 tests green, line coverage 96.5%.
+
 ---
 
 ## Phase H — Quality

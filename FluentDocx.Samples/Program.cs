@@ -678,6 +678,20 @@ for (int i = 0; i < images.Count; i++)
 Console.WriteLine($"Images: {images.Count} page(s) drawn as PNG — written to disk.");
 
 // ---------------------------------------------------------------------------
+//  28. Bundled fonts — the family this package ships, and what got swapped (v7 §G.4)
+// ---------------------------------------------------------------------------
+// The exporter is held so its substitutions can be read: EngineOptions.Pdf is a
+// factory, and an instance let go has nothing to ask.
+var fontExporter = new SkiaPdfExporter();
+using var fontDoc = WordDocument.Create(EngineOptions.Default with { Pdf = () => fontExporter });
+fontDoc.AddParagraph(r => r.FontName("Inter").Text("A family the package ships."));
+fontDoc.AddParagraph(r => r.FontName("NonexistentFont12345").Text("A family no machine has."));
+fontDoc.SavePdf(Out("fonts.pdf"));
+Console.WriteLine(
+    $"Fonts: substituted {fontExporter.Substitutions.Count} — " +
+    $"{string.Join(", ", fontExporter.Substitutions)}.");
+
+// ---------------------------------------------------------------------------
 //  Done. `using` disposes every document above.
 // ---------------------------------------------------------------------------
 bare.Dispose();

@@ -498,6 +498,32 @@ A4 page becomes a 595×842 PNG. That is a preview, not a print raster — a call
 wants more resolution scales the PNG, or renders a document whose points are larger.
 No format or resolution parameter is offered until a caller asks for one.
 
+### Fonts (v7 §G.4)
+
+The package ships **Inter** — Regular, Bold, Italic and BoldItalic — so a document that
+names it renders the same on a machine that has the family and one that has never heard
+of it. Inter is SIL Open Font License 1.1, which permits redistribution; its license and
+copyright notice ship beside the fonts. Microsoft's own faces are not redistributable and
+are never bundled.
+
+A family the package does not ship is still substituted, exactly as before — and the
+substitution is now something you can ask about:
+
+```csharp
+var pdf = new SkiaPdfExporter();
+var options = EngineOptions.Default with { Pdf = () => pdf };
+
+using var doc = WordDocument.Create(options);
+doc.AddParagraph(r => r.FontName("Inter").Text("A family the package ships."));
+doc.SavePdf("out.pdf");
+
+pdf.Substitutions;   // empty — Inter was there
+```
+
+Reading it means owning the exporter: `EngineOptions.Pdf` is a factory, so an instance
+let go has nothing to ask. `Substitutions` is per instance and per export — a second
+export replaces what the first recorded.
+
 ## Engine configuration
 
 The strategies — the `.docx` serializer, the `.pdf` exporter, the loader and the redactor — are
@@ -607,6 +633,8 @@ Aspose.Words.
   bold/italic (slice 1), then hyperlinks, lists, headings and async `LoadPdfAsync` (2026-12-13);
   the remaining slice (tables) is recorded in the plan, not scheduled.
 - **v7 G.2**: DOCX → image — `ToImages()`, the PDF engine's pages rasterised (complete, 2026-12-13).
+- **v7 G.4**: Bundling a font — the package ships Inter, and `SkiaPdfExporter.Substitutions`
+  reports what a render had to swap (complete, 2026-12-13).
 - **Quality**: benchmarks, integration hardening (pending).
 
 ### Known limitations
@@ -620,6 +648,7 @@ Aspose.Words.
 - Run-level `WordRunBuilder.Hyperlink(...)` serializes (a `w:hyperlink` around the run, OPC hyperlink relationship, deterministic id) and body-level `AddHyperlink` round-trips (v7 §D4.5).
 - The body-level `AddHyperlink` relationship type is `http://www.w3.org/1999/xlink`, not the OPC hyperlink type; the round-trip is unaffected, but whether Word renders the link as clickable is a fidelity question still open (v7 §D4.5). The run-level path uses the OPC type.
 - Signatures are **detached** CMS/PKCS#7 messages over the package bytes (§E); OOXML-embedded (XAdES-style) signatures are out of scope.
+- **One family is bundled** — Inter, in four static weights (v7 §G.4). A document naming any other family renders it only where the machine has it, and the substitution is reported by `SkiaPdfExporter.Substitutions` rather than raised. The built-in CvStudio themes still name Garamond, Merriweather and Lato; re-pointing them at the shipped family is a visual decision, not a consequence of bundling.
 
 ## Develop
 

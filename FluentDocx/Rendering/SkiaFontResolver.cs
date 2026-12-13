@@ -103,6 +103,13 @@ internal sealed class SkiaFontResolver : IDisposable
             SKFontStyleWidth.Normal,
             key.Italic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright);
 
+        // The families this package ships, before the machine's: a bundled face is the
+        // document's font wherever the render runs, so the system answers only for a
+        // family the package does not carry (v7 §G.4).
+        var bundled = BundledFonts.Match(key.FamilyName, key.Bold, key.Italic);
+        if (bundled is not null)
+            return bundled;
+
         // The family itself, and only when it answers with the face actually asked
         // for: a family that is installed but missing the emphasis answers with its
         // closest face instead of null, so accepting any answer is how a document's

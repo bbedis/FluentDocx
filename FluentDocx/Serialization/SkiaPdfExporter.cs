@@ -32,6 +32,25 @@ namespace FluentDocx.Serialization;
 /// </example>
 public sealed class SkiaPdfExporter : IPdfExporter
 {
+    /// <summary>
+    /// The families the last <see cref="Export"/> asked for, could not find, and Skia
+    /// substituted instead (v7 §G.4). Empty when every family the document named was
+    /// there — the families this package ships included.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Reading it means owning the exporter. <see cref="EngineOptions.Pdf"/> is a
+    /// factory, so a caller who writes <c>EngineOptions.Default.Pdf()</c> and lets the
+    /// answer go has no instance to ask; hold one and hand the same instance to every
+    /// document instead.
+    /// </para>
+    /// <para>
+    /// It is per instance and per export, not per document: a second export replaces
+    /// what the first recorded.
+    /// </para>
+    /// </remarks>
+    public IReadOnlyCollection<string> Substitutions { get; private set; } = [];
+
     /// <inheritdoc />
     /// <exception cref="ArgumentNullException">
     /// <paramref name="doc"/> or <paramref name="target"/> is null.
@@ -65,6 +84,10 @@ public sealed class SkiaPdfExporter : IPdfExporter
             renderer.RenderPage(canvas, page);
             pdf.EndPage();
         }
+
+        // Read before the resolver goes out of scope: the snapshot is the answer to
+        // "what did this export have to swap", and it belongs to this export alone.
+        Substitutions = resolver.Substitutions;
     }
 
     /// <summary>
