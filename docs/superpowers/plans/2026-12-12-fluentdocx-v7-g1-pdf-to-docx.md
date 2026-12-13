@@ -255,11 +255,21 @@ sizes alternate (18/12/14/12 — neighbouring same-size paragraphs would merge u
 one-size document promotes nothing. **Acceptance:** suite 1154 + 57 green, coverage
 96.35%, boundary green. — **Met.**
 
+### Task 8 — Async `LoadPdf` — ✅ done 2026-12-13
+
+`WordDocument.LoadPdfAsync(path, ct, options)` mirrors `LoadAsync`: reads the file
+bytes asynchronously, then delegates to the synchronous `LoadPdf(Stream, EngineOptions)`
+— the reader itself has no async API (PdfPig parses synchronously), so the async
+surface is the file read, stated in the XML doc. Tests: a path round trip and the
+null-path throw. **Acceptance:** suite 1156 + 57 green, coverage 96.36%, boundary
+green. — **Met.**
+
 ### Later slices — recorded, not scheduled
 
-Tables (rule detection), rotated text, async `LoadPdf`, per-page sections.
+Tables (rule detection), rotated text, per-page sections.
 (Bold/italic — landed, §4.4/§9.6. Hyperlinks — landed 2026-12-13, task 5. Lists —
-landed 2026-12-13, task 6. Headings — landed 2026-12-13, task 7.)
+landed 2026-12-13, task 6. Headings — landed 2026-12-13, task 7. Async — landed
+2026-12-13, task 8.)
 
 ## 9. Calibration results (task 1 — measured 2026-12-12, probe deleted after the run)
 

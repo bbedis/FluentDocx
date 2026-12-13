@@ -65,6 +65,7 @@ Load reads an existing `.docx` file into the in-memory model, enabling template 
 ```csharp
 var document = WordDocument.LoadPdf("scan.pdf");
 var document = WordDocument.LoadPdf(pdfStream);
+var document = await WordDocument.LoadPdfAsync("scan.pdf");
 ```
 
 PDF → DOCX is a **reconstruction**, not a round-trip: the `IPdfImporter` seam reads per-glyph geometry with `PdfPig` behind an internal
@@ -561,9 +562,10 @@ Aspose.Words.
 - **v7 G**: Skia PDF layout engine + Word-fidelity fixes (complete in bounded scope, 2026-12-12;
   the font-metrics residue against Word is open by decision — a per-face line-metrics table
   effort that needs a plan of its own).
-- **v7 G.1**: PDF → DOCX — `LoadPdf`, slice 1 (text, sizes, fonts, images, bold/italic) built on
-  `feature/g1-pdf-to-docx`; later slices (tables, headings, lists, hyperlinks)
-  are recorded in the plan, not scheduled.
+- **v7 G.1**: PDF → DOCX — `LoadPdf` on `feature/g1-pdf-to-docx`: text, sizes, fonts, images,
+  bold/italic (slice 1), then hyperlinks, lists, headings and async `LoadPdfAsync` (2026-12-13);
+  the remaining slices (tables, rotated text, per-page sections) are recorded in the plan,
+  not scheduled.
 - **v7 G.2**: DOCX → image public surface (pending — the renderer can already do it).
 - **Quality**: benchmarks, integration hardening (pending).
 

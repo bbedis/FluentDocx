@@ -182,11 +182,13 @@ public sealed class WordDocument : IDisposable
     /// reconstruction from text positions, not a faithful round-trip: a PDF carries geometry,
     /// not layout semantics, so what the reconstruction cannot state is recorded here rather
     /// than papered over — consecutive paragraphs at one font size merge into a single
-    /// paragraph (the two are geometrically identical); rotated text is skipped; page margins
+    /// paragraph (the two are geometrically identical); rotated text is skipped; tables
+    /// arrive as text; page margins
     /// keep the document defaults (they are not observable in the geometry); bold and italic are
-    /// read from the font details (underline is not — a PDF draws it as a path, not a flag);
-    /// tables, lists and headings arrive as text at their measured
-    /// sizes. The page size and orientation are carried from the PDF's first page. Fidelity
+    /// read from the font details (underline is not — a PDF draws it as a path, not a flag).
+    /// Hyperlinks recover from link annotations onto their runs, lists from bullet/number
+    /// glyph detection, and headings from a size-above-body heuristic. The page size and
+    /// orientation are carried from the PDF's first page. Fidelity
     /// is reported, not promised. The reader is the <see cref="EngineOptions.PdfImporter"/>
     /// strategy — the default is the internal PdfPig reconstruction; substitute your own by
     /// assigning that seam.
@@ -221,6 +223,24 @@ public sealed class WordDocument : IDisposable
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(options);
         return LoadPdfInternal(options.PdfImporter(), source, options);
+    }
+
+    /// <summary>
+    /// Reconstructs a document from a PDF file asynchronously (v7 §G.1). Reads the file
+    /// bytes then delegates to <see cref="LoadPdf(Stream, EngineOptions)"/> — the
+    /// reconstruction itself is synchronous (the reader has no async API); the async
+    /// surface is the file read. The limitations are the ones
+    /// <see cref="LoadPdf(string, EngineOptions)"/> records.
+    /// </summary>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="path"/> is <see langword="null"/>.
+    /// </exception>
+    public static async Task<WordDocument> LoadPdfAsync(
+        string path, CancellationToken ct = default, EngineOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        var bytes = await File.ReadAllBytesAsync(path, ct);
+        return LoadPdf(new MemoryStream(bytes), options ?? EngineOptions.Default);
     }
 
     private static WordDocument LoadPdfInternal(IPdfImporter importer, Stream source, EngineOptions options)
