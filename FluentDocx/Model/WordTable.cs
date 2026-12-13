@@ -85,6 +85,14 @@ public sealed class WordTable : WordElement
     /// </summary>
     public bool? Autofit { get; set; }
 
+    /// <summary>
+    /// How far the table is pushed off the left margin, in points, emitted as
+    /// <c>w:tblInd</c>. <see langword="null"/> means the table did not say and sits on
+    /// the margin; a loaded document that indented its table says so here, and losing
+    /// it slides the table — and every line under it — back onto the margin.
+    /// </summary>
+    public double? Indentation { get; set; }
+
     public WordTable()
     {
         _rows = new List<WordRow>();

@@ -122,6 +122,14 @@ public sealed class WordCell
     public double? Width { get; set; }
 
     /// <summary>
+    /// The cell's own padding, emitted as <c>w:tcMar</c> — the per-cell counterpart of
+    /// the table-level <see cref="WordTable.CellMargins"/>. A cell that states none keeps
+    /// <see langword="null"/> and inherits the table's; a cell that narrows or widens its
+    /// own padding says so here, and the text inside reflows to whatever is left.
+    /// </summary>
+    public WordCellMargins? CellMargins { get; set; }
+
+    /// <summary>
     /// Number of rows this cell spans (default 1) — the vertical counterpart of
     /// <see cref="ColSpan"/>, emitted as <c>w:vMerge</c>.
     /// </summary>

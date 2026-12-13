@@ -105,13 +105,17 @@ public class TableFormattingTailTests
     [Fact]
     public void TblPr_ChildrenAreInCT_TblPrOrder()
     {
-        // CT_TblPr is a sequence: tblStyle, jc, tblBorders, tblLayout, tblCellMar.
+        // CT_TblPr is a sequence: tblStyle, jc, tblInd, tblBorders, tblLayout, tblCellMar.
+        // The border is named so the sequence is exercised — a table that names no side
+        // writes no w:tblBorders at all, and inherits them from the table style.
         var doc = WordDocument.Create();
         doc.Style("Boxed", s => s.Bold = true);
         doc.AddTable(t =>
         {
             t.StyleName = "Boxed";
             t.Alignment = WordTableAlignment.Right;
+            t.Indentation = 5;
+            t.Borders(WordBorder.Single);
             t.Autofit = false;
             t.CellMargins = new WordCellMargins { Top = 6 };
             t.AddRow("a");
@@ -121,8 +125,20 @@ public class TableFormattingTailTests
         var tblPr = d.MainDocumentPart!.Document!.Body!
             .Descendants<TableProperties>().First();
 
-        Assert.Equal(["tblStyle", "jc", "tblBorders", "tblLayout", "tblCellMar"],
+        Assert.Equal(["tblStyle", "jc", "tblInd", "tblBorders", "tblLayout", "tblCellMar"],
             tblPr.ChildElements.Select(e => e.LocalName));
+    }
+
+    [Fact]
+    public void TableStatingNoBorders_EmitsNoTblBorders()
+    {
+        // A table that names no side says nothing about its borders: writing an all-nil
+        // block would answer for the table style and erase the lines it draws.
+        var doc = WordDocument.Create();
+        doc.AddTable(t => t.AddRow("a"));
+
+        using var d = WordprocessingDocument.Open(new MemoryStream(Render(doc)), false);
+        Assert.Empty(d.MainDocumentPart!.Document!.Body!.Descendants<TableBorders>());
     }
 
     [Fact]

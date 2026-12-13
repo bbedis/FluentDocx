@@ -414,7 +414,11 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         public void Visit(WordListItem listItem, IRenderTarget? _)
         {
-            var para = BuildListItemParagraph(listItem);
+            // Under a pure round trip the item keeps the source document's own shape:
+            // the numbering part already states the indent, so writing a synthesized
+            // ListParagraph style and a synthesized indent on top changes how Word
+            // resolves the paragraph and shifts every page below it.
+            var para = BuildListItemParagraph(listItem, _preservedNumbering);
 
             // Under a pure round trip the item points at the source document's own
             // numId, which the preserved numbering.xml defines. Otherwise the rebuilt
@@ -902,13 +906,29 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         // a break's mark line stands at. CT_PPr places rPr after jc.
         var markName = p.MarkFontName;
         var markSize = p.MarkFontSizePt;
-        if (markName is not null || markSize is not null)
+        var markSizeCs = p.MarkFontSizeCs;
+        var markLanguage = p.MarkLanguage;
+        if (markName is not null || markSize is not null || markSizeCs is not null || markLanguage is not null)
         {
             var mark = new ParagraphMarkRunProperties();
             if (markName is not null)
-                mark.AppendChild(new RunFonts { Ascii = markName });
+            {
+                // All four script slots, not just w:ascii. The paragraph mark is the
+                // pilcrow — a high-ANSI character — so with only the ascii slot set the
+                // mark falls back to the document default face on every blank line and
+                // every break's mark line, which is a different line height and
+                // repaginates the document. Runs already write all four.
+                mark.AppendChild(RunPropertyMapper.BuildRunFonts(markName));
+            }
             if (markSize is not null)
                 mark.AppendChild(new FontSize { Val = ((int)Math.Round(markSize.Value * 2)).ToString() });
+            // CT_RPr order inside the mark: w:szCs follows w:sz, and w:lang follows
+            // the script flags — the complex-script size and proofing language a
+            // loaded paragraph's mark stated, written back so they survive.
+            if (markSizeCs is not null)
+                mark.AppendChild(new FontSizeComplexScript { Val = ((int)Math.Round(markSizeCs.Value * 2)).ToString() });
+            if (!string.IsNullOrEmpty(markLanguage))
+                mark.AppendChild(new Languages { Val = markLanguage });
             pPr.AppendChild(mark);
         }
     }
@@ -978,7 +998,20 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             if (i < source.Length && source[i] is not ('\t' or '\n'))
                 continue;
 
-            run.AppendChild(new Text(source.Substring(start, i - start)) { Space = SpaceProcessingModeValues.Preserve });
+            var segment = source.Substring(start, i - start);
+
+            // xml:space="preserve" only where the segment carries edge whitespace. Marking
+            // every w:t is not neutral: a segment the source left un-preserved had its
+            // leading and trailing spaces stripped by Word, and preserving them here puts
+            // a space on the page the source never showed — on a line that then wraps
+            // somewhere else, and every line below it moves with it.
+            run.AppendChild(new Text(segment)
+            {
+                Space = segment.Length > 0 &&
+                        (char.IsWhiteSpace(segment[0]) || char.IsWhiteSpace(segment[^1]))
+                    ? SpaceProcessingModeValues.Preserve
+                    : null,
+            });
             if (i < source.Length)
             {
                 OpenXmlElement separator = source[i] == '\t' ? new TabChar() : new Break();
@@ -1139,7 +1172,7 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         if (cell.ColSpan <= 1 && cell.RowSpan <= 1 && borders is null
             && cell.ShadeColor is null && !cell.VerticalAlignment.HasValue
-            && cell.Width is null)
+            && cell.Width is null && cell.CellMargins is null)
             return null;
 
         var properties = new TableCellProperties();
@@ -1162,6 +1195,12 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         if (cell.ShadeColor is WordColor shade)
             properties.AppendChild(new Shading { Val = ShadingPatternValues.Clear, Fill = shade.Hex });
+
+        // The cell's own padding. CT_TcPr places w:tcMar after w:shd and before w:vAlign.
+        // A cell that states none keeps the table's w:tblCellMar, so writing one here only
+        // where the cell said something is what keeps the two apart.
+        if (BuildCellMarginsForCell(cell.CellMargins) is { } cellMar)
+            properties.AppendChild(cellMar);
 
         if (cell.VerticalAlignment.HasValue)
             properties.AppendChild(new TableCellVerticalAlignment
@@ -1228,29 +1267,37 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             tableGrid.AppendChild(new GridColumn { Width = ((int)Math.Round(finalWidths[i])).ToString() });
 
         // --- Borders ---
-        // The four edges are always emitted: an omitted side inherits from the table
-        // style, so a caller who named three sides would get a line on the fourth.
-        // The inside lines are emitted only where the caller named them, because "no
-        // inside line" and "an inside line the table style supplies" are different
-        // answers and only the caller knows which one it meant.
-        var tblBorders = new TableBorders
+        // Emitted only where the caller named at least one side. A table that names
+        // none says nothing about its borders and inherits them from the table style —
+        // writing an all-nil block on top of that is an answer the caller never gave,
+        // and it erases the borders the style would have drawn. Once a side is named
+        // the other three are emitted too, because an omitted side inherits from the
+        // table style and a caller who named three would otherwise get a line on the
+        // fourth. The inside lines are emitted only where the caller named them,
+        // because "no inside line" and "an inside line the table style supplies" are
+        // different answers and only the caller knows which one it meant.
+        TableBorders? tblBorders = null;
+        if (table.BorderSides.Count > 0)
         {
-            TopBorder = ToSideBorder<TopBorder>(table, WordBorderSide.Top),
-            LeftBorder = ToSideBorder<LeftBorder>(table, WordBorderSide.Left),
-            BottomBorder = ToSideBorder<BottomBorder>(table, WordBorderSide.Bottom),
-            RightBorder = ToSideBorder<RightBorder>(table, WordBorderSide.Right),
-        };
+            tblBorders = new TableBorders
+            {
+                TopBorder = ToSideBorder<TopBorder>(table, WordBorderSide.Top),
+                LeftBorder = ToSideBorder<LeftBorder>(table, WordBorderSide.Left),
+                BottomBorder = ToSideBorder<BottomBorder>(table, WordBorderSide.Bottom),
+                RightBorder = ToSideBorder<RightBorder>(table, WordBorderSide.Right),
+            };
 
-        if (table.BorderSides.ContainsKey(WordBorderSide.InsideHorizontal))
-        {
-            tblBorders.InsideHorizontalBorder =
-                ToSideBorder<InsideHorizontalBorder>(table, WordBorderSide.InsideHorizontal);
-        }
+            if (table.BorderSides.ContainsKey(WordBorderSide.InsideHorizontal))
+            {
+                tblBorders.InsideHorizontalBorder =
+                    ToSideBorder<InsideHorizontalBorder>(table, WordBorderSide.InsideHorizontal);
+            }
 
-        if (table.BorderSides.ContainsKey(WordBorderSide.InsideVertical))
-        {
-            tblBorders.InsideVerticalBorder =
-                ToSideBorder<InsideVerticalBorder>(table, WordBorderSide.InsideVertical);
+            if (table.BorderSides.ContainsKey(WordBorderSide.InsideVertical))
+            {
+                tblBorders.InsideVerticalBorder =
+                    ToSideBorder<InsideVerticalBorder>(table, WordBorderSide.InsideVertical);
+            }
         }
 
         // --- Column widths (points → twips) if specified, else reuse tableGrid ---
@@ -1274,7 +1321,19 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             tblProps.AppendChild(new TableStyle { Val = table.StyleName });
         if (table.Alignment is WordTableAlignment alignment)
             tblProps.AppendChild(new TableJustification { Val = ToTableAlignment(alignment) });
-        tblProps.AppendChild(tblBorders);
+
+        // The table's push off the left margin. CT_TblPr places w:tblInd after w:jc and
+        // before w:tblBorders; without it a table the source indented comes back on the
+        // margin and every line under it reflows.
+        if (table.Indentation is double indent)
+            tblProps.AppendChild(new TableIndentation
+            {
+                Type = TableWidthUnitValues.Dxa,
+                Width = (int)Math.Round(indent * 20),
+            });
+
+        if (tblBorders is not null)
+            tblProps.AppendChild(tblBorders);
         if (table.Autofit is bool autofit)
             tblProps.AppendChild(new TableLayout { Type = autofit ? TableLayoutValues.Autofit : TableLayoutValues.Fixed });
         if (BuildCellMargins(table.CellMargins) is { } cellMar)
@@ -1406,6 +1465,35 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             cellMar.BottomMargin = new BottomMargin { Width = Twips(bottom), Type = TableWidthUnitValues.Dxa };
         if (margins.Right is double right)
             cellMar.TableCellRightMargin = new TableCellRightMargin { Width = (short)Math.Round(right * 20), Type = TableWidthValues.Dxa };
+
+        return cellMar;
+    }
+
+    /// <summary>
+    /// The cell's own <c>w:tcMar</c>, or <see langword="null"/> when the cell states no
+    /// padding. A separate builder from <see cref="BuildCellMargins"/> because the two
+    /// elements are different SDK types — <c>w:tblCellMar</c> is
+    /// <c>TableCellMarginDefault</c> with <c>TableCellLeftMargin</c>/<c>TableCellRightMargin</c>
+    /// children, while <c>w:tcMar</c> is <c>TableCellMargin</c> with plain
+    /// <c>LeftMargin</c>/<c>RightMargin</c> — and writing the table's type inside a cell's
+    /// properties is a document the schema rejects.
+    /// </summary>
+    private static TableCellMargin? BuildCellMarginsForCell(WordCellMargins? margins)
+    {
+        if (margins is null
+            || (margins.Top is null && margins.Bottom is null
+                && margins.Left is null && margins.Right is null))
+            return null;
+
+        var cellMar = new TableCellMargin();
+        if (margins.Top is double top)
+            cellMar.TopMargin = new TopMargin { Width = Twips(top), Type = TableWidthUnitValues.Dxa };
+        if (margins.Left is double left)
+            cellMar.LeftMargin = new LeftMargin { Width = Twips(left), Type = TableWidthUnitValues.Dxa };
+        if (margins.Bottom is double bottom)
+            cellMar.BottomMargin = new BottomMargin { Width = Twips(bottom), Type = TableWidthUnitValues.Dxa };
+        if (margins.Right is double right)
+            cellMar.RightMargin = new RightMargin { Width = Twips(right), Type = TableWidthUnitValues.Dxa };
 
         return cellMar;
     }
@@ -1557,30 +1645,57 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         return new Paragraph(xml);
     }
 
-    private static Paragraph BuildListItemParagraph(WordListItem item)
+    private static Paragraph BuildListItemParagraph(WordListItem item, bool preserveSourceShape = false)
     {
         var pPr = new DocumentFormat.OpenXml.Wordprocessing.ParagraphProperties();
 
-        // The List Paragraph style carries contextualSpacing, so consecutive
-        // bullets collapse the gap between them — and, being style-scoped, the
-        // collapse stops at the section header, keeping the gap python-docx's
-        // List Bullet gives. A direct contextualSpacing would collapse that
-        // gap too and the sections would run together. The SDK 3.5 binding
-        // exposes no pStyle class, so the element arrives as XML first — CT_PPr
-        // puts it ahead of everything else anyway.
-        pPr.InnerXml = "<w:pStyle xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"" +
-                       " w:val=\"ListParagraph\"/>";
+        // The synthesized style and indent are for documents built here (python-docx
+        // parity). A loaded document under a pure round trip already carries its
+        // numbering — which states the indent — and its source paragraphs stated no
+        // style, so adding either here makes Word resolve the paragraph differently
+        // and repaginate the whole document. Those keep the source's shape instead.
+        if (!preserveSourceShape)
+        {
+            // The List Paragraph style carries contextualSpacing, so consecutive
+            // bullets collapse the gap between them — and, being style-scoped, the
+            // collapse stops at the section header, keeping the gap python-docx's
+            // List Bullet gives. A direct contextualSpacing would collapse that
+            // gap too and the sections would run together. The SDK 3.5 binding
+            // exposes no pStyle class, so the element arrives as XML first — CT_PPr
+            // puts it ahead of everything else anyway.
+            pPr.InnerXml = "<w:pStyle xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"" +
+                           " w:val=\"ListParagraph\"/>";
 
-        // The list's indent, expressed in the model's unit (points) and built by
-        // the same helper the paragraph path uses. A hanging indent (not a
-        // first-line one): the bullet sits at the line start (360 left, 360
-        // hanging puts it at 0) and the numbering's tab stop lands the text at
-        // 360 — Word's own List Bullet geometry. A list that states its own
-        // indent overrides both numbers; null keeps the fixed 18/18.
-        var left = item.LeftIndent ?? 18;
-        var hanging = item.HangingIndent ?? 18;
-        if (BuildIndentation(left, null, null, hanging) is { } indentation)
-            pPr.AppendChild(indentation);
+            // The list's indent, expressed in the model's unit (points) and built by
+            // the same helper the paragraph path uses. A hanging indent (not a
+            // first-line one): the bullet sits at the line start (360 left, 360
+            // hanging puts it at 0) and the numbering's tab stop lands the text at
+            // 360 — Word's own List Bullet geometry. A list that states its own
+            // indent overrides both numbers; null keeps the fixed 18/18.
+            var left = item.LeftIndent ?? 18;
+            var hanging = item.HangingIndent ?? 18;
+            if (BuildIndentation(left, null, null, hanging) is { } indentation)
+                pPr.AppendChild(indentation);
+        }
+
+        // The item's own paragraph mark, written the way the paragraph path writes one:
+        // all four script slots, because the mark is the pilcrow — a high-ANSI character —
+        // and a mark that states only the ascii face falls back to the document's default
+        // on the line the mark stands at.
+        if (item.MarkFontName is not null || item.MarkFontSizePt is not null
+            || item.MarkFontSizeCs is not null || !string.IsNullOrEmpty(item.MarkLanguage))
+        {
+            var mark = new ParagraphMarkRunProperties();
+            if (item.MarkFontName is not null)
+                mark.AppendChild(RunPropertyMapper.BuildRunFonts(item.MarkFontName));
+            if (item.MarkFontSizePt is double markSize)
+                mark.AppendChild(new FontSize { Val = RunPropertyMapper.FontSizeHalfPoints(markSize) });
+            if (item.MarkFontSizeCs is double markSizeCs)
+                mark.AppendChild(new FontSizeComplexScript { Val = RunPropertyMapper.FontSizeHalfPoints(markSizeCs) });
+            if (!string.IsNullOrEmpty(item.MarkLanguage))
+                mark.AppendChild(new Languages { Val = item.MarkLanguage });
+            pPr.AppendChild(mark);
+        }
 
         var para = new Paragraph();
         para.PrependChild(pPr);

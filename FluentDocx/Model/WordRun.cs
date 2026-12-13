@@ -19,6 +19,21 @@ internal sealed class WordRun
     /// <summary>Whether this span is italic. <see langword="null"/> means the run did not say.</summary>
     public bool? Italic { get; set; }
     public double? FontSize { get; set; }
+
+    /// <summary>
+    /// The complex-script size in points (<c>w:szCs</c>), the size Word gives the
+    /// run's complex-script text — read at load and written back, so a document
+    /// that states one keeps it. <see langword="null"/> means the run did not say.
+    /// </summary>
+    public double? FontSizeCs { get; set; }
+
+    /// <summary>
+    /// The proofing language the run states (<c>w:lang</c>, e.g. <c>en-US</c>), read
+    /// at load and written back. <see langword="null"/> means the run did not say;
+    /// the document's default language then applies.
+    /// </summary>
+    public string? Language { get; set; }
+
     public string? FontName { get; set; }
     public WordColor? Color { get; set; }
 
@@ -109,6 +124,7 @@ internal sealed class WordRun
     /// </summary>
     internal bool HasFormatting =>
         Bold.HasValue || Italic.HasValue || FontSize.HasValue ||
+        FontSizeCs.HasValue || Language is not null ||
         FontName is not null || Color is not null || HyperlinkUrl is not null ||
         Underline.HasValue || Strike.HasValue || VerticalText.HasValue ||
         Highlight.HasValue || CharacterSpacing.HasValue || UnderlineStyle.HasValue ||
@@ -127,6 +143,8 @@ internal sealed class WordRun
         if (source.Bold.HasValue)           Bold = source.Bold;
         if (source.Italic.HasValue)         Italic = source.Italic;
         if (source.FontSize.HasValue)       FontSize = source.FontSize;
+        if (source.FontSizeCs.HasValue)     FontSizeCs = source.FontSizeCs;
+        if (source.Language is not null)    Language = source.Language;
         if (source.FontName is not null)    FontName = source.FontName;
         if (source.Color is not null)       Color = source.Color;
         if (source.HyperlinkUrl is not null) HyperlinkUrl = source.HyperlinkUrl;
@@ -160,6 +178,8 @@ internal sealed class WordRun
             Bold = Bold,
             Italic = Italic,
             FontSize = FontSize,
+            FontSizeCs = FontSizeCs,
+            Language = Language,
             FontName = FontName,
             Color = Color,
             HyperlinkUrl = HyperlinkUrl,
