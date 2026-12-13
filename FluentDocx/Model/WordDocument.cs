@@ -79,6 +79,62 @@ public sealed class WordDocument : IDisposable
         return this;
     }
 
+    /// <summary>
+    /// States the page setup of one section of a document that already exists — including
+    /// a section a document was <em>loaded</em> with, which the other overload cannot
+    /// reach: it states the document as a whole, while a loaded section's own statement is
+    /// what its pages answer to.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Sections are numbered in document order from zero. Section 0 is the content before
+    /// the first break, and a document with <c>n</c> breaks has <c>n + 1</c> sections: the
+    /// last of them, index <c>n</c>, carries no break and is stated through the
+    /// document-global statement, so <c>PageSetup(n, …)</c> and <c>PageSetup(…)</c> say
+    /// the same thing.
+    /// </para>
+    /// <para>
+    /// The section states only the sides the setup states — the pages around it keep the
+    /// setup they had. "The third section landscape, the rest portrait" is therefore
+    /// <c>PageSetup(2, p =&gt; p.Landscape())</c>, on a document whose first two sections
+    /// already state portrait.
+    /// </para>
+    /// </remarks>
+    /// <param name="sectionIndex">The zero-based index of the section to state.</param>
+    /// <param name="configure">Configures the setup.</param>
+    /// <returns>This document, for chaining.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="configure"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="sectionIndex"/> is negative, or past the last section.
+    /// </exception>
+    public WordDocument PageSetup(int sectionIndex, Action<PageSetup> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        if (sectionIndex < 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(sectionIndex), sectionIndex, "Sections are numbered from zero.");
+        }
+
+        var breaks = _model.Elements.OfType<WordSection>().ToList();
+        if (sectionIndex > breaks.Count)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(sectionIndex), sectionIndex,
+                $"The document has {breaks.Count + 1} sections, numbered 0 through {breaks.Count}.");
+        }
+
+        var setup = new PageSetup();
+        configure(setup);
+
+        if (sectionIndex < breaks.Count)
+            setup.ApplyTo(breaks[sectionIndex]);
+        else
+            setup.ApplyTo(_model);
+
+        return this;
+    }
+
     #endregion
 
     #region Watermark

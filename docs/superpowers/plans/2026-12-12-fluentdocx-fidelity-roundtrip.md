@@ -167,6 +167,10 @@ never a dependency; it is only the oracle the *user* checks against.
   side the setup does not state is not written, so one section can differ without the rest moving:
   the "page 3 vertical→horizontal" case is
   `AddSection(p => p.Portrait()).AddParagraph(…).AddSection(p => p.Portrait()).AddParagraph(…).PageSetup(p => p.Landscape())`.
+  A section of a document that **already exists** — including one a document was loaded with — is
+  stated by its index: `PageSetup(2, p => p.Landscape())`. Zero-based, the last index (the break
+  count) being the document-global statement; the index walks the element list to the nth break, so
+  `WordSection` stays internal and its internal chrome sides stay unexposed.
 - **An orientation turns the size.** Stating a landscape orientation over a portrait `w:pgSz`
   writes a page that contradicts itself, which Word may redraw. So a stated orientation turns a
   stated size to match — in the document-global statement (`PageSetup.ApplyTo`) and at write time
@@ -175,9 +179,10 @@ never a dependency; it is only the oracle the *user* checks against.
   defaults to portrait, and reading that default as a statement would turn every loaded landscape
   page.
 - **Remainders (recorded, not papered over):**
-  - A **loaded** document's existing sections cannot be re-stated: `WordSection` is internal — its
-    chrome sides are `WordPageContent`, internal too — so `Elements` exposes the break but no way
-    to edit it. This is the authoring surface; editing a loaded section is not.
+  - The sections are still not **exposed**: `WordSection` is internal — its chrome sides are
+    `WordPageContent`, internal too — so a section is reachable only by index, never as an object
+    a caller can hold. (The index overload landed the same day, closing the "a loaded section
+    cannot be re-stated" remainder this plan first recorded.)
   - The loader reads `w:pgSz` but **not** `w:pgSz/@w:orient`, so a round trip returns the
     orientation as the size it wrote (792×612 reads back as landscape) and both orientation fields
     come back at their defaults. The written page is right; the read-back statement is not.
@@ -188,10 +193,11 @@ never a dependency; it is only the oracle the *user* checks against.
   - No per-side margin, no gutter, no `w:cols` / `w:docGrid`, no section type beyond `nextPage` —
     none of them asked for.
 - **Fixes:** editability without loss — a section states only what differs.
-- **Verified by** `PageSetupTests` (20 tests): both statements read back through a load and
+- **Verified by** `PageSetupTests` (28 tests): both statements read back through a load and
   through the page the PDF engine begins; the turn in both directions and in both engines;
-  `w:orient` read from the written XML; unstated sides left alone; the validation. Suite
-  1182 + 57 green, line coverage 96.47%.
+  `w:orient` read from the written XML; a **loaded** document's section re-stated by index with
+  the pages around it unmoved; unstated sides left alone; the validation. Suite 1190 + 57 green,
+  line coverage 96.48%.
 
 ## 6. Verification
 

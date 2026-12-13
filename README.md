@@ -183,6 +183,9 @@ document.AddSection(s => s.Landscape().Margins(72, 72, 72, 72));
 
 // The document-global setup — the last section's, and the fallback the others answer to
 document.PageSetup(p => p.Portrait().HeaderDistance(36));
+
+// One section of a document that already exists — a loaded one included
+document.PageSetup(1, s => s.Landscape());
 ```
 
 `PageSetup` states the orientation (`Landscape()` / `Portrait()`), the page size
@@ -190,6 +193,10 @@ document.PageSetup(p => p.Portrait().HeaderDistance(36));
 the two chrome distances (`HeaderDistance(pt)` / `FooterDistance(pt)`), all in points. A side
 it does not state is not written, so one section can differ without the rest moving; an
 orientation stated turns a page size that contradicts it.
+
+The indexed overload numbers sections in document order from zero: a document with `n` breaks
+has `n + 1` sections, and the last index — `n` — is the document-global statement, so
+`PageSetup(n, …)` and `PageSetup(…)` say the same thing.
 
 ### Images
 
@@ -585,7 +592,7 @@ Aspose.Words.
 
 ### Known limitations
 
-- Header/footer is document-global, and **per-section chrome round-trips through `Load`** — a loaded `WordSection` carries its own geometry, chrome distances and header/footer content, and the serializer and PDF renderer honour them (v7 Phase G task 11). Per-section and document-global geometry are **authorable** through `PageSetup` (fidelity Phase 3, 2026-12-13). What is not yet authorable is a section a document was *loaded* with — `WordSection` is internal, so `Elements` exposes the break but no way to edit it. First-page/even-page variants are absent.
+- Header/footer is document-global, and **per-section chrome round-trips through `Load`** — a loaded `WordSection` carries its own geometry, chrome distances and header/footer content, and the serializer and PDF renderer honour them (v7 Phase G task 11). Per-section and document-global geometry are **authorable** through `PageSetup` (fidelity Phase 3, 2026-12-13) — including a section a document was *loaded* with, by index: `PageSetup(1, s => s.Landscape())`. The sections themselves are still not exposed as objects (`WordSection` is internal, and its chrome sides are internal too), so a section is addressed by index, never held. First-page/even-page variants are absent.
 - **One alignment** per header/footer block (no mixed left/right on the same line); a header's paragraphs flatten into that single alignment.
 - Header/footer content supports only plain text + PAGE/NUMPAGES fields (no bold / italic / font size inside them).
 - Lists are single-level only (nested lists deferred).
