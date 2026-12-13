@@ -942,6 +942,11 @@ internal sealed class StyleInheritance
         // keeps its URL the way a paragraph's does.
         item.SetRuns(BuildRuns(paragraph, mainPart));
 
+        // The style the paragraph referenced. A list Word writes through a style states
+        // its numbering, its spacing and its indent in that style, so the reference has
+        // to travel with the item or all three go unapplied on the way back out.
+        item.StyleName = paragraph.ParagraphProperties?.ParagraphStyleId?.Val;
+
         // The indent Word gives a list item comes from the numbering level, not from the
         // paragraph: the marker hangs at left-hanging and the wrapped text sits at left.
         // Without it the engine's convention (18 pt) wraps every line wider than the

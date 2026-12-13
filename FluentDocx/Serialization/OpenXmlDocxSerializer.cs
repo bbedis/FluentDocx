@@ -1665,29 +1665,38 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
     {
         var pPr = new DocumentFormat.OpenXml.Wordprocessing.ParagraphProperties();
 
-        // The synthesized style and indent are for documents built here (python-docx
-        // parity). A loaded document under a pure round trip already carries its
-        // numbering — which states the indent — and its source paragraphs stated no
-        // style, so adding either here makes Word resolve the paragraph differently
-        // and repaginate the whole document. Those keep the source's shape instead.
+        // The style this paragraph states. A loaded item carries the source's own
+        // reference and it is written back whatever the numbering branch says: a list
+        // Word writes *through a style* states its numbering, its spacing and its indent
+        // in that style rather than on the paragraph, so a reference that is dropped
+        // leaves all three unapplied and the document reflows in Word.
+        //
+        // A document built here states none, and takes the synthesized name — which a
+        // pure round trip must not add. Those source paragraphs stated no style, and
+        // adding one makes Word resolve the paragraph differently and repaginate the
+        // whole document. The List Paragraph style carries contextualSpacing, so
+        // consecutive bullets collapse the gap between them and, being style-scoped,
+        // the collapse stops at the section header — the gap python-docx's List Bullet
+        // gives. A direct contextualSpacing would collapse that gap too and the
+        // sections would run together.
+        var styleId = !string.IsNullOrEmpty(item.StyleName)
+            ? item.StyleName
+            : preserveSourceShape
+                ? null
+                : "ListParagraph";
+
+        if (styleId is not null)
+            pPr.AppendChild(new ParagraphStyleId { Val = styleId });
+
+        // The indent is for a document built here (python-docx parity), expressed in the
+        // model's unit (points) and built by the same helper the paragraph path uses. A
+        // hanging indent (not a first-line one): the bullet sits at the line start (360
+        // left, 360 hanging puts it at 0) and the numbering's tab stop lands the text at
+        // 360 — Word's own List Bullet geometry. A list that states its own indent
+        // overrides both numbers; null keeps the fixed 18/18. A pure round trip keeps
+        // the source's shape instead, its numbering already stating the indent.
         if (!preserveSourceShape)
         {
-            // The List Paragraph style carries contextualSpacing, so consecutive
-            // bullets collapse the gap between them — and, being style-scoped, the
-            // collapse stops at the section header, keeping the gap python-docx's
-            // List Bullet gives. A direct contextualSpacing would collapse that
-            // gap too and the sections would run together. The SDK 3.5 binding
-            // exposes no pStyle class, so the element arrives as XML first — CT_PPr
-            // puts it ahead of everything else anyway.
-            pPr.InnerXml = "<w:pStyle xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"" +
-                           " w:val=\"ListParagraph\"/>";
-
-            // The list's indent, expressed in the model's unit (points) and built by
-            // the same helper the paragraph path uses. A hanging indent (not a
-            // first-line one): the bullet sits at the line start (360 left, 360
-            // hanging puts it at 0) and the numbering's tab stop lands the text at
-            // 360 — Word's own List Bullet geometry. A list that states its own
-            // indent overrides both numbers; null keeps the fixed 18/18.
             var left = item.LeftIndent ?? 18;
             var hanging = item.HangingIndent ?? 18;
             if (BuildIndentation(left, null, null, hanging) is { } indentation)

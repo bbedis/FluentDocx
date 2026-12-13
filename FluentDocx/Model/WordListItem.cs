@@ -15,6 +15,7 @@ public sealed class WordListItem : WordElement
         var copy = new WordListItem(Text, IsNumbered)
         {
             IndentLevel = IndentLevel,
+            StyleName = StyleName,
             NumId = NumId,
             MarkerGlyph = MarkerGlyph,
             MarkerFontName = MarkerFontName,
@@ -117,6 +118,19 @@ public sealed class WordListItem : WordElement
     /// A loaded document's deeper levels travel with their indent and their glyph.
     /// </summary>
     public int IndentLevel { get; set; }
+
+    /// <summary>
+    /// The style the source paragraph referenced in <c>w:pStyle</c>, read at load. Null
+    /// for an item the user adds, and for a document that states its list without one.
+    /// </summary>
+    /// <remarks>
+    /// A list Word writes <em>through a style</em> states its numbering, its spacing and
+    /// its indent in that style rather than on the paragraph. Dropping the reference left
+    /// all three unapplied on the way back out, so the document reflowed in Word even
+    /// though its numbering part survived — the style was the one thing the round trip
+    /// lost on every list paragraph.
+    /// </remarks>
+    public string? StyleName { get; set; }
 
     /// <summary>
     /// The source document's <c>w:numId</c> for this item, read at load. Set only when

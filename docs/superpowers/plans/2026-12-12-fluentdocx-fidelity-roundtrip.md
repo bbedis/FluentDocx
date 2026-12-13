@@ -145,8 +145,29 @@ never a dependency; it is only the oracle the *user* checks against.
   style-level `szCs`/`lang` (styles.xml is preserved verbatim anyway).
 - **Paragraph properties:** the full `w:pPr` (spacing, indentation, tabs, borders, shading,
   `keepNext`/`keepLines`, …).
-- **Style references:** preserve the source's `w:pStyle` / `w:rStyle` / `w:tblStyle` ids instead of
-  re-deriving them (a list stays `Paragraphedeliste`, not `ListParagraph`).
+- **Style references** *(slice 3 — BUILT 2026-12-13, the layout-drift retry's first slice)* — found by a
+  structural diff of a real CV's round trip rather than by another guess. `WordListItem` carried no
+  `StyleName`, so a list Word writes **through a style** came back with no `w:pStyle` at all: the
+  numbering, the spacing and the indent that style stated went unapplied, and the document reflowed in
+  Word although its `numbering.xml` came back verbatim. `WordListItem.StyleName` is public, read at
+  load (`ExtractListParagraph`) and written back whatever the numbering branch says; the synthesised
+  `ListParagraph` still appears only for a document built here, which is what the old comment was
+  protecting — its premise ("its source paragraphs stated no style") was true of that document and
+  false in general. `WordParagraph.StyleName` and `WordTable.StyleName` already travelled; this closed
+  the list case. Verified by `ListItemStyleTests` (4): the read, the write, the no-style pure round
+  trip writing nothing, and a user-added item still taking the synthesised name. Suite 1215 + 57
+  green, line coverage 96.51%.
+  - **The same diff cleared the run layer.** On the CV the plan's §1 table was written against, run
+    formatting survives almost intact — 699→696 runs carrying `w:color`, 284→283 carrying `w:b`,
+    700→697 carrying `w:rFonts`. The large counts an element census reports for `color` (1134→696) and
+    `u` (94→63) are **paragraph-mark** `w:rPr`, not runs; reading them as run loss would have chased
+    the wrong layer. What the run layer really lacks is `w:bCs` (×111) and `w:iCs` (×7) — complex-script
+    bold and italic, unimplemented in both directions — and the mark's own colour/underline.
+  - **The table layer is the next slice**, all confirmed by the same diff: `w:tblW` (×7, the table's own
+    width — never read, never written; the serializer writes per-cell `w:tcW` only), cell `w:shd`
+    (6 of 7 lost), `w:tcBorders/*/w:space` (×33), `w:tblLook` (×7), and `w:br/@type` (×2).
+  - **Not a loss:** `w:rsid*`, `w:proofErr`, `w:lastRenderedPageBreak` — Word's own editing cache and
+    proofing marks, correctly absent from a document we wrote.
 - **`docDefaults`:** extend `DocumentDefaults` to carry `lang`, `kern`, `ligatures`, `rFonts` so a
   created-or-loaded document states what the source stated.
 - **Opaque body fragments:** any body element the typed model does not represent is preserved as
