@@ -37,19 +37,20 @@ public sealed class WordDocument : IDisposable
 
     #region Page orientation
 
-    /// <summary>Switches the page layout to landscape.</summary>
-    public WordDocument Landscape()
-    {
-        _model.PageOrientation = WordPageOrientation.Landscape;
-        return this;
-    }
+    /// <summary>
+    /// Switches the page layout to landscape. A size the document already states turns to
+    /// match — a loaded page states its size, and an orientation the written size
+    /// contradicts is a page Word may redraw.
+    /// </summary>
+    /// <returns>This document, for chaining.</returns>
+    public WordDocument Landscape() => PageSetup(p => p.Landscape());
 
-    /// <summary>Switches the page layout to portrait (default).</summary>
-    public WordDocument Portrait()
-    {
-        _model.PageOrientation = WordPageOrientation.Portrait;
-        return this;
-    }
+    /// <summary>
+    /// Switches the page layout to portrait (default). A size the document already states
+    /// turns to match, as <see cref="Landscape"/> turns one.
+    /// </summary>
+    /// <returns>This document, for chaining.</returns>
+    public WordDocument Portrait() => PageSetup(p => p.Portrait());
 
     /// <summary>
     /// States the document-global page setup — the size, the margins, the orientation and
