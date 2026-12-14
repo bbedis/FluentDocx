@@ -73,7 +73,7 @@ internal sealed class PdfPigImporter : IPdfImporter
     /// real PDF commonly carries. A marker outside the set — a private-use Dingbats
     /// code, for instance — is not detected: recorded, not papered over.
     /// </summary>
-    private static readonly char[] BulletGlyphs = ['•', '▪', '·', '●', '○'];
+    private static readonly char[] BulletGlyphs = ['•', '▪', '·', '●', '○', 'o'];
 
     /// <summary>
     /// A numbered marker: one to three digits, a period or parenthesis, and no digit
