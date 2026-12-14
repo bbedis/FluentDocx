@@ -1181,6 +1181,9 @@ internal sealed class StyleInheritance
         section.TabStopDistancePt =
             ReadMarginPoints(sectPr.GetFirstChild<Columns>()?.Space?.ToString());
 
+        section.DocGridLinePitchPt =
+            ReadMarginPoints(sectPr.GetFirstChild<DocGrid>()?.LinePitch?.ToString());
+
         section.HeaderContent = ReadPageContent(mainPart, sectPr.GetFirstChild<HeaderReference>()?.Id);
         section.FooterContent = ReadPageContent(mainPart, sectPr.GetFirstChild<FooterReference>()?.Id);
 
@@ -2528,6 +2531,9 @@ internal sealed class StyleInheritance
         // The document-global default tab stop, read the same way — the final sectPr's.
         model.TabStopDistancePt =
             ReadMarginPoints(sectPr.GetFirstChild<Columns>()?.Space?.ToString());
+
+        model.DocGridLinePitchPt =
+            ReadMarginPoints(sectPr.GetFirstChild<DocGrid>()?.LinePitch?.ToString());
     }
 
     #endregion

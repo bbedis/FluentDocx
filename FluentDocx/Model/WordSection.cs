@@ -69,6 +69,12 @@ internal sealed class WordSection : WordElement
     /// </remarks>
     public double? TabStopDistancePt { get; set; }
 
+    /// <summary>
+    /// The section's document grid line pitch in points (<c>w:docGrid/@w:linePitch</c>),
+    /// or null — the section stated none, so the document-global one answers.
+    /// </summary>
+    public double? DocGridLinePitchPt { get; set; }
+
     /// <summary>The section's own header content, or null when it states none.</summary>
     public WordPageContent? HeaderContent { get; set; }
 
@@ -98,6 +104,7 @@ internal sealed class WordSection : WordElement
         HeaderDistancePt = HeaderDistancePt,
         FooterDistancePt = FooterDistancePt,
         TabStopDistancePt = TabStopDistancePt,
+        DocGridLinePitchPt = DocGridLinePitchPt,
         HeaderContent = HeaderContent,
         FooterContent = FooterContent,
     };
