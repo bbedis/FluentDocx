@@ -817,7 +817,8 @@ public sealed class PdfToDocxTests : IDisposable
     {
         // A blank line is a whole pitch of nothing, so the gap says the paragraph
         // ended where the size change could not: the CV's body is one size all the
-        // way down and its paragraphs are told apart by the space between them.
+        // way down and its paragraphs are told apart by the space between them. The
+        // blank line comes back as the empty paragraph that put the height there.
         var doc = WordDocument.Create();
         doc.AddParagraph(r => r.FontSize(12).Text("Alpha"));
         doc.AddParagraph(r => r.FontSize(12).Text(""));
@@ -828,10 +829,26 @@ public sealed class PdfToDocxTests : IDisposable
         using var reconstructed = WordDocument.LoadPdf(new MemoryStream(ExportPdf(doc)));
 
         var paragraphs = reconstructed.Elements.OfType<WordParagraph>().ToList();
-        Assert.Equal(2, paragraphs.Count);
+        Assert.Equal(3, paragraphs.Count);
         Assert.Equal("Alpha", paragraphs[0].FullText);
-        Assert.Contains("Beta", paragraphs[1].FullText);
-        Assert.Contains("Delta", paragraphs[1].FullText);
+        Assert.Equal(string.Empty, paragraphs[1].FullText);
+        Assert.Contains("Beta", paragraphs[2].FullText);
+        Assert.Contains("Delta", paragraphs[2].FullText);
+    }
+
+    [Fact]
+    public void LoadPdf_reads_the_column_the_page_draws_its_lines_from()
+    {
+        // No glyph starts left of the column, so the leftmost one is the margin. It
+        // is worth stating: an unstated margin is this engine's own, and a column of
+        // a different width re-wraps every paragraph into a different number of lines.
+        var doc = WordDocument.Create();
+        doc.PageSetup(p => p.Margins(72, 72, 50, 72));
+        doc.AddParagraph("Where the text starts.");
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(ExportPdf(doc)));
+
+        Assert.Equal(50, reconstructed.Model.MarginLeftPt!.Value, precision: 0);
     }
 
     [Fact]
