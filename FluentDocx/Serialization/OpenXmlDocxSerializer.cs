@@ -932,31 +932,34 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
 
         // The paragraph mark's own properties → w:pPr/w:rPr: the face a blank line or
         // a break's mark line stands at. CT_PPr places rPr after jc.
-        var markName = p.MarkFontName;
-        var markSize = p.MarkFontSizePt;
-        var markSizeCs = p.MarkFontSizeCs;
-        var markLanguage = p.MarkLanguage;
-        if (markName is not null || markSize is not null || markSizeCs is not null || markLanguage is not null)
+        // All four script slots, not just w:ascii. The paragraph mark is the pilcrow — a
+        // high-ANSI character — so with only the ascii slot set the mark falls back to
+        // the document default face on every blank line and every break's mark line,
+        // which is a different line height and repaginates the document. Runs already
+        // write all four.
+        if (p.MarkFontName is not null || p.MarkFontSizePt is not null
+            || p.MarkFontSizeCs is not null || !string.IsNullOrEmpty(p.MarkLanguage)
+            || p.MarkBold is not null || p.MarkItalic is not null
+            || p.MarkColor is not null || p.MarkUnderline is not null
+            || p.MarkBoldComplexScript is not null || p.MarkItalicComplexScript is not null)
         {
+            // The mark's block is a CT_RPr like any run's, so it is written by the one
+            // writer that already knows the schema's order rather than by a second
+            // hand-rolled list that has to be extended every time a property joins.
             var mark = new ParagraphMarkRunProperties();
-            if (markName is not null)
+            RunPropertyMapper.AppendRunFormatting(mark, new RunFormatting
             {
-                // All four script slots, not just w:ascii. The paragraph mark is the
-                // pilcrow — a high-ANSI character — so with only the ascii slot set the
-                // mark falls back to the document default face on every blank line and
-                // every break's mark line, which is a different line height and
-                // repaginates the document. Runs already write all four.
-                mark.AppendChild(RunPropertyMapper.BuildRunFonts(markName));
-            }
-            if (markSize is not null)
-                mark.AppendChild(new FontSize { Val = ((int)Math.Round(markSize.Value * 2)).ToString() });
-            // CT_RPr order inside the mark: w:szCs follows w:sz, and w:lang follows
-            // the script flags — the complex-script size and proofing language a
-            // loaded paragraph's mark stated, written back so they survive.
-            if (markSizeCs is not null)
-                mark.AppendChild(new FontSizeComplexScript { Val = ((int)Math.Round(markSizeCs.Value * 2)).ToString() });
-            if (!string.IsNullOrEmpty(markLanguage))
-                mark.AppendChild(new Languages { Val = markLanguage });
+                FontName = p.MarkFontName,
+                FontSize = p.MarkFontSizePt,
+                FontSizeCs = p.MarkFontSizeCs,
+                Language = p.MarkLanguage,
+                Bold = p.MarkBold is true,
+                Italic = p.MarkItalic is true,
+                Color = p.MarkColor,
+                UnderlineStyle = p.MarkUnderline,
+                BoldCs = p.MarkBoldComplexScript is true,
+                ItalicCs = p.MarkItalicComplexScript is true,
+            });
             pPr.AppendChild(mark);
         }
     }
@@ -1720,17 +1723,28 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         // and a mark that states only the ascii face falls back to the document's default
         // on the line the mark stands at.
         if (item.MarkFontName is not null || item.MarkFontSizePt is not null
-            || item.MarkFontSizeCs is not null || !string.IsNullOrEmpty(item.MarkLanguage))
+            || item.MarkFontSizeCs is not null || !string.IsNullOrEmpty(item.MarkLanguage)
+            || item.MarkBold is not null || item.MarkItalic is not null
+            || item.MarkColor is not null || item.MarkUnderline is not null
+            || item.MarkBoldComplexScript is not null
+            || item.MarkItalicComplexScript is not null)
         {
+            // The same writer the paragraph path uses, for the same reason: the mark's
+            // block is a CT_RPr and one place should own its order.
             var mark = new ParagraphMarkRunProperties();
-            if (item.MarkFontName is not null)
-                mark.AppendChild(RunPropertyMapper.BuildRunFonts(item.MarkFontName));
-            if (item.MarkFontSizePt is double markSize)
-                mark.AppendChild(new FontSize { Val = RunPropertyMapper.FontSizeHalfPoints(markSize) });
-            if (item.MarkFontSizeCs is double markSizeCs)
-                mark.AppendChild(new FontSizeComplexScript { Val = RunPropertyMapper.FontSizeHalfPoints(markSizeCs) });
-            if (!string.IsNullOrEmpty(item.MarkLanguage))
-                mark.AppendChild(new Languages { Val = item.MarkLanguage });
+            RunPropertyMapper.AppendRunFormatting(mark, new RunFormatting
+            {
+                FontName = item.MarkFontName,
+                FontSize = item.MarkFontSizePt,
+                FontSizeCs = item.MarkFontSizeCs,
+                Language = item.MarkLanguage,
+                Bold = item.MarkBold is true,
+                Italic = item.MarkItalic is true,
+                Color = item.MarkColor,
+                UnderlineStyle = item.MarkUnderline,
+                BoldCs = item.MarkBoldComplexScript is true,
+                ItalicCs = item.MarkItalicComplexScript is true,
+            });
             pPr.AppendChild(mark);
         }
 

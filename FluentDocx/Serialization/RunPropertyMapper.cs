@@ -14,6 +14,10 @@ internal sealed record RunFormatting
 {
     public bool Bold { get; init; }
     public bool Italic { get; init; }
+
+    // The complex-script halves of the two above: w:bCs and w:iCs.
+    public bool BoldCs { get; init; }
+    public bool ItalicCs { get; init; }
     public bool Underline { get; init; }
     public bool Strike { get; init; }
     public double? FontSize { get; init; }
@@ -82,6 +86,8 @@ internal static class RunPropertyMapper
     {
         Bold = (run.Bold ?? paragraph.Bold) is true,
         Italic = (run.Italic ?? paragraph.Italic) is true,
+        BoldCs = run.BoldComplexScript is true,
+        ItalicCs = run.ItalicComplexScript is true,
         Underline = (run.Underline ?? paragraph.Underline) is true,
         Strike = (run.Strike ?? paragraph.Strike) is true,
         FontSize = run.FontSize ?? paragraph.FontSize,
@@ -128,6 +134,8 @@ internal static class RunPropertyMapper
         {
             Bold = run.Bold is true,
             Italic = run.Italic is true,
+            BoldCs = run.BoldComplexScript is true,
+            ItalicCs = run.ItalicComplexScript is true,
             Underline = run.Underline is true,
             Strike = run.Strike is true,
             FontSize = run.FontSize,
@@ -188,8 +196,15 @@ internal static class RunPropertyMapper
         if (formatting.Bold)
             target.AppendChild(new Bold());
 
+        // CT_RPr places w:bCs right after w:b and w:iCs right after w:i.
+        if (formatting.BoldCs)
+            target.AppendChild(new BoldComplexScript());
+
         if (formatting.Italic)
             target.AppendChild(new Italic());
+
+        if (formatting.ItalicCs)
+            target.AppendChild(new ItalicComplexScript());
 
         if (formatting.AllCaps)
             target.AppendChild(new Caps());

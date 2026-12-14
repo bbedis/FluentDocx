@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text;
+using System.Xml.Linq;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
@@ -23,7 +24,8 @@ public sealed class ListItemStyleTests
     /// its numbering through numId 7, optionally naming a style beside it.
     /// </summary>
     /// <param name="styleId">The <c>w:pStyle</c> to state, or null for none.</param>
-    private static byte[] BuildSource(string? styleId)
+    /// <param name="mark">The paragraph mark's own run properties, or null for none.</param>
+    private static byte[] BuildSource(string? styleId, ParagraphMarkRunProperties? mark = null)
     {
         using var package = new MemoryStream();
         using (var word = WordprocessingDocument.Create(package, WordprocessingDocumentType.Document))
@@ -38,6 +40,9 @@ public sealed class ListItemStyleTests
             // CT_PPr admits exactly one pStyle and puts it first.
             if (styleId is not null)
                 properties.InsertAt(new ParagraphStyleId { Val = styleId }, 0);
+
+            if (mark is not null)
+                properties.AppendChild(mark);
 
             main.Document = new Document(
                 new Body(new Paragraph(properties, new Run(new Text("a bullet.")))));
@@ -107,6 +112,39 @@ public sealed class ListItemStyleTests
         // The synthesised ListParagraph is what made Word repaginate a document whose
         // own paragraphs stated no style — it must not reappear here.
         Assert.DoesNotContain("<w:pStyle", BodyXml(RoundTrip(doc)));
+    }
+
+    /// <summary>
+    /// A list item's paragraph mark is read and written the same way a paragraph's is:
+    /// the block is a full run-property block, so the weight and the colour of the pilcrow
+    /// travel with it rather than only its face and its size.
+    /// </summary>
+    [Fact]
+    public void A_list_item_keeps_its_marks_weight_and_colour()
+    {
+        using var doc = Load(BuildSource(null, new ParagraphMarkRunProperties(
+            new RunFonts { Ascii = "Arial" },
+            new Bold(),
+            new Color { Val = "333399" })));
+
+        var item = Assert.Single(doc.Elements.OfType<WordListItem>());
+
+        Assert.Equal("Arial", item.MarkFontName);
+        Assert.True(item.MarkBold);
+        Assert.Equal("333399", item.MarkColor?.Hex);
+        Assert.Null(item.MarkItalic);
+
+        // Looked up by local name: the document's elements are all in the w: namespace,
+        // and an Element("rPr") with no namespace matches none of them.
+        var body = XDocument.Parse(BodyXml(RoundTrip(doc))).Root!
+            .Elements().Single(e => e.Name.LocalName == "body");
+        var pPr = body.Elements().Single(e => e.Name.LocalName == "p")
+            .Elements().Single(e => e.Name.LocalName == "pPr");
+        var mark = pPr.Elements().Single(e => e.Name.LocalName == "rPr");
+
+        Assert.Equal(
+            ["rFonts", "b", "color"],
+            mark.Elements().Select(e => e.Name.LocalName));
     }
 
     [Fact]

@@ -220,6 +220,27 @@ never a dependency; it is only the oracle the *user* checks against.
     - **The other two differing paragraphs are the page breaks, and they are equivalent.** A paragraph
       whose only content is `w:br/@type="page"` and an empty paragraph carrying `pageBreakBefore`
       both put the pilcrow line at the top of the next page. Left as it is.
+- **The paragraph mark and the complex-script pair** *(slice 6 — BUILT 2026-12-14)* — the mark's
+  `w:rPr` is a full run-property block, and the loader read four properties out of it and dropped the
+  rest. On this CV that was the weight (**×75**), the colour (**×435**) and the underline (**×31**) of
+  the pilcrow, plus the complex-script weight (**×10**); at run level `w:bCs` (**×101**) and `w:iCs`
+  (**×7**) were unread in both directions. All of it travels now.
+
+    - **The writer stopped hand-rolling the block.** `ParagraphMarkRunProperties` *is* a `CT_RPr`, so
+      both mark sites — the paragraph's and the list item's — now call `RunPropertyMapper.AppendRunFormatting`
+      like every other run-property block does. The two hand-written lists that knew the schema's order
+      for four properties are gone; a property joins the mark by joining the model, not by being
+      remembered in two more places.
+    - **Verified by re-measuring the CV, which is the only measurement that counts here:** the mark's
+      property census came back **identical**, and the run-level one lost nothing. Suite 1223 + 57
+      green, line coverage 96.66%.
+    - **What is left, and why none of it is chased.** Two runs — one per page-break paragraph — carry a
+      `w:rPr` and no text at all; the split at the break has nowhere to put an empty run's formatting,
+      and there is nothing for it to format. `w:rsid*`, `w:proofErr` and `w:lastRenderedPageBreak` are
+      Word's own editing cache. `w:tblW type="auto"`, six of seven cell `w:shd fill="auto"`,
+      `w:tcBorders/*/w:space="0"` and `w:tblLook` are no-ops on this document. `w:br/@type="page"`
+      reads back as `pageBreakBefore`, which is equivalent. `w:docGrid/@w:linePitch` is still
+      hardcoded to 360 and matches by coincidence.
 - **`docDefaults`:** extend `DocumentDefaults` to carry `lang`, `kern`, `ligatures`, `rFonts` so a
   created-or-loaded document states what the source stated.
 - **Opaque body fragments:** any body element the typed model does not represent is preserved as

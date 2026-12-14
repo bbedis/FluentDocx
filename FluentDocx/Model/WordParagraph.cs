@@ -42,6 +42,12 @@ public sealed class WordParagraph : WordElement
         p.MarkFontSizePt = MarkFontSizePt;
         p.MarkFontSizeCs = MarkFontSizeCs;
         p.MarkLanguage = MarkLanguage;
+        p.MarkBold = MarkBold;
+        p.MarkItalic = MarkItalic;
+        p.MarkColor = MarkColor;
+        p.MarkUnderline = MarkUnderline;
+        p.MarkBoldComplexScript = MarkBoldComplexScript;
+        p.MarkItalicComplexScript = MarkItalicComplexScript;
         p.Alignment = Alignment;
         p.SpacingBefore = SpacingBefore;
         p.SpacingAfter = SpacingAfter;
@@ -149,6 +155,49 @@ public sealed class WordParagraph : WordElement
     /// (e.g. <c>en-US</c>), or <see langword="null"/>. Read at load and written back.
     /// </summary>
     public string? MarkLanguage { get; set; }
+
+    /// <summary>
+    /// The weight the paragraph mark states in <c>w:pPr/w:rPr w:b</c>, or
+    /// <see langword="null"/> when it stated none. Reads with
+    /// <see cref="MarkFontName"/>.
+    /// </summary>
+    /// <remarks>
+    /// The mark's <c>w:rPr</c> is a full run-property block, not only a face and a size:
+    /// it carries the weight, the colour and the underline of the pilcrow too. Reading
+    /// the four and dropping the rest lost a statement on every paragraph of a document
+    /// Word had formatted that way.
+    /// </remarks>
+    public bool? MarkBold { get; set; }
+
+    /// <summary>
+    /// The slant the paragraph mark states in <c>w:pPr/w:rPr w:i</c>, or
+    /// <see langword="null"/>. Reads with <see cref="MarkBold"/>.
+    /// </summary>
+    public bool? MarkItalic { get; set; }
+
+    /// <summary>
+    /// The colour the paragraph mark states in <c>w:pPr/w:rPr w:color</c>, or
+    /// <see langword="null"/>. Reads with <see cref="MarkBold"/>.
+    /// </summary>
+    public WordColor? MarkColor { get; set; }
+
+    /// <summary>
+    /// The underline the paragraph mark states in <c>w:pPr/w:rPr w:u</c>, or
+    /// <see langword="null"/>. Reads with <see cref="MarkBold"/>.
+    /// </summary>
+    public WordUnderline? MarkUnderline { get; set; }
+
+    /// <summary>
+    /// The complex-script weight the paragraph mark states in <c>w:pPr/w:rPr w:bCs</c>,
+    /// or <see langword="null"/>. Reads with <see cref="MarkBold"/>.
+    /// </summary>
+    public bool? MarkBoldComplexScript { get; set; }
+
+    /// <summary>
+    /// The complex-script slant the paragraph mark states in <c>w:pPr/w:rPr w:iCs</c>,
+    /// or <see langword="null"/>. Reads with <see cref="MarkBold"/>.
+    /// </summary>
+    public bool? MarkItalicComplexScript { get; set; }
 
     /// <summary>Paragraph text alignment (DOCX w:jc / PDF alignment). Default is Left.</summary>
     public WordAlignment? Alignment { get; set; }

@@ -31,6 +31,12 @@ public sealed class WordListItem : WordElement
             MarkFontSizePt = MarkFontSizePt,
             MarkFontSizeCs = MarkFontSizeCs,
             MarkLanguage = MarkLanguage,
+            MarkBold = MarkBold,
+            MarkItalic = MarkItalic,
+            MarkColor = MarkColor,
+            MarkUnderline = MarkUnderline,
+            MarkBoldComplexScript = MarkBoldComplexScript,
+            MarkItalicComplexScript = MarkItalicComplexScript,
         };
         foreach (var run in _runs)
             copy._runs.Add(run.CloneWithFormatting());
@@ -92,6 +98,24 @@ public sealed class WordListItem : WordElement
 
     /// <summary>The mark's proofing language, or <see langword="null"/> when it states none.</summary>
     internal string? MarkLanguage { get; set; }
+
+    /// <summary>The mark's weight, or <see langword="null"/> when it states none.</summary>
+    internal bool? MarkBold { get; set; }
+
+    /// <summary>The mark's slant, or <see langword="null"/> when it states none.</summary>
+    internal bool? MarkItalic { get; set; }
+
+    /// <summary>The mark's colour, or <see langword="null"/> when it states none.</summary>
+    internal WordColor? MarkColor { get; set; }
+
+    /// <summary>The mark's underline, or <see langword="null"/> when it states none.</summary>
+    internal WordUnderline? MarkUnderline { get; set; }
+
+    /// <summary>The mark's complex-script weight, or <see langword="null"/>.</summary>
+    internal bool? MarkBoldComplexScript { get; set; }
+
+    /// <summary>The mark's complex-script slant, or <see langword="null"/>.</summary>
+    internal bool? MarkItalicComplexScript { get; set; }
 
     /// <summary>Sets the item's runs, replacing whatever it held.</summary>
     /// <param name="runs">The runs, in document order.</param>
