@@ -363,6 +363,16 @@ internal sealed class PdfPigImporter : IPdfImporter
         var pitch = LinePitchOf(grouped);
         var mark = DominantFaceOf(letters);
 
+        // The column's left edge — where no glyph starts. The bullets' X is measured
+        // against it: the level a list item sits at is the rank of its indent among
+        // the page's own marker positions, and a line at the edge itself beginning
+        // with a letter is prose, not a marker.
+        var bodyLeft = HorizontalOf(letters)
+            .Select(letter => letter.Location.X)
+            .DefaultIfEmpty()
+            .Min();
+        var levelled = new List<(WordListItem Item, double Delta)>();
+
         for (var index = 0; index < grouped.Count; index++)
         {
             var line = grouped[index];
@@ -376,7 +386,8 @@ internal sealed class PdfPigImporter : IPdfImporter
             if (runs.Count == 0)
                 continue;
 
-            if (DetectMarker(runs) is { } marker)
+            var lineLeft = line.Min(letter => letter.Location.X);
+            if (DetectMarker(runs, lineLeft, bodyLeft) is { } marker)
             {
                 Flush();
                 StripMarker(runs, marker.Length);
@@ -385,6 +396,7 @@ internal sealed class PdfPigImporter : IPdfImporter
                 var item = new WordListItem(
                     string.Concat(runs.Select(run => run.Text)), marker.IsNumbered);
                 item.SetRuns(runs);
+                levelled.Add((item, lineLeft - bodyLeft));
                 elements.Add((item, top));
                 continue;
             }
@@ -441,9 +453,30 @@ internal sealed class PdfPigImporter : IPdfImporter
             current!.AddRange(runs);
         }
 
+        // The markers' indents cluster into the levels: Word steps a list one fixed
+        // indent per level, and the page's own X positions state it — the CV's three
+        // bullets at +18/+54/+90 pt are ranks 0/1/2. The hanging gap is Word's own
+        // quarter inch: the bullet sits at left − gap, which is the X measured, so
+        // the text lands one gap past it.
+        if (levelled.Count > 0)
+        {
+            var ranks = LevelsOf(levelled.Select(entry => entry.Delta), topDown: false);
+            foreach (var (item, delta) in levelled)
+            {
+                item.IndentLevel =
+                    ranks.FindIndex(rank => Math.Abs(rank - delta) <= LevelTolerancePt);
+                item.LeftIndent = delta + BulletGapPt;
+                item.HangingIndent = BulletGapPt;
+            }
+        }
+
         Flush();
         return elements;
     }
+
+    /// <summary>Word's bullet-to-text gap, a quarter inch — the hanging indent the
+    /// numbering part states, and the distance the CV's own bullets measure.</summary>
+    private const double BulletGapPt = 18;
 
     private static double TopOf(List<Letter> line) => line.Max(letter => letter.Location.Y);
 
@@ -567,10 +600,20 @@ internal sealed class PdfPigImporter : IPdfImporter
     /// the marker (with its trailing spaces) spans; <see langword="null"/> when the
     /// line is not a list line.
     /// </summary>
-    private static (bool IsNumbered, int Length)? DetectMarker(List<WordRun> runs)
+    private static (bool IsNumbered, int Length)? DetectMarker(
+        List<WordRun> runs, double lineLeft, double bodyLeft)
     {
         var text = string.Concat(runs.Select(run => run.Text));
-        if (text.Length > 0 && BulletGlyphs.Contains(text[0]))
+        if (text.Length > 0 && BulletGlyphs.Contains(text[0])
+            // 'o' is Word's second-level marker and an ordinary letter both. Two
+            // things say a line beginning with it is prose, not a marker: it sits at
+            // the column's left edge ("octobre 2025" running on from the line above,
+            // the CV's page 2), or the letter follows it unbroken ("opérations"
+            // wrapping at the bullet's column, the same page). Word's own marker is
+            // followed by a space or a capital, never by a lower-case letter.
+            && (text[0] != 'o'
+                || (lineLeft > bodyLeft + LevelTolerancePt
+                    && !(text.Length > 1 && char.IsLower(text[1])))))
         {
             var length = text.Length > 1 && (text[1] == ' ' || text[1] == '\t') ? 2 : 1;
             return (false, length);
