@@ -113,4 +113,28 @@ public sealed class SectionSetupTests : IDisposable
         Assert.Equal(44, loaded.Model.HeaderDistancePt);
         Assert.Equal(55, loaded.Model.FooterDistancePt);
     }
+
+    [Fact]
+    public void A_section_break_reads_back_as_one_element_not_two()
+    {
+        // The writer puts a section break on an empty paragraph carrying a w:sectPr.
+        // The loader must not read that paragraph back as both a WordParagraph and a
+        // WordSection — the section break is one element, not two.
+        var doc = WordDocument.Create();
+        doc.AddParagraph("One.");
+        doc.AddSection();
+        doc.AddParagraph("Two.");
+
+        var path = Tmp();
+        doc.SaveAs(path);
+
+        using var loaded = WordDocument.Load(path);
+        var elements = loaded.Model.Elements.ToList();
+
+        // Three elements: paragraph, section break, paragraph. Not four.
+        Assert.Equal(3, elements.Count);
+        Assert.IsType<WordParagraph>(elements[0]);
+        Assert.IsType<WordSection>(elements[1]);
+        Assert.IsType<WordParagraph>(elements[2]);
+    }
 }

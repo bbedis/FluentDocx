@@ -1117,6 +1117,18 @@ internal sealed class StyleInheritance
 
     private static void ExtractParagraph(WordDocument target, Paragraph paragraph, MainDocumentPart mainPart, NoteTexts notes, IReadOnlyDictionary<int, CommentData> comments, StyleInheritance inheritance)
     {
+        var sectPr = paragraph.ParagraphProperties?.GetFirstChild<SectionProperties>();
+
+        // A paragraph whose only content is a w:sectPr is a section break, not a
+        // paragraph: the writer puts the section's setup on an empty paragraph, and
+        // reading that paragraph back as both a WordParagraph and a WordSection
+        // doubles the element count and costs a page.
+        if (sectPr is not null && !paragraph.Elements<Run>().Any())
+        {
+            target.AddElement(ReadSection(mainPart, sectPr));
+            return;
+        }
+
         // A page-break run (w:br w:type="page") ends the page where it stands: the
         // paragraph splits at it, and every segment after the first starts on a new
         // page — the shape the composer already honours through PageBreakBefore.
@@ -1130,7 +1142,6 @@ internal sealed class StyleInheritance
         // after the paragraph's content, carrying the geometry and the chrome that
         // sectPr states — Word's own shape, the section's setup written on its last
         // paragraph.
-        var sectPr = paragraph.ParagraphProperties?.GetFirstChild<SectionProperties>();
         if (sectPr is not null)
             target.AddElement(ReadSection(mainPart, sectPr));
     }
