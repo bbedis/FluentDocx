@@ -21,3 +21,6 @@ samples-output/
 ## Personal files — never commit (name-bearing artifacts, any case)
 *bacem*
 *badis*
+
+## Temporary measurement tools
+Tmp*.cs
