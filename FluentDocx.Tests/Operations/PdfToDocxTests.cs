@@ -837,6 +837,36 @@ public sealed class PdfToDocxTests : IDisposable
     }
 
     [Fact]
+    public void LoadPdf_puts_back_as_many_blank_lines_as_the_gap_holds()
+    {
+        // The gap is a whole number of pitches, so it says how many blank lines the
+        // source had and not merely that one was there: the CV's 41.34 pt gap on a
+        // 12.65 pt pitch is three pitches, and reading it as a flag put one blank
+        // back where the source had two. The page carries ordinary lines too, because
+        // the pitch is the page's modal gap and two lines would measure the blank's
+        // own gap as the pitch. No size is stated: a blank stands at the mark's face
+        // and a stated size on the text alone would make the two different heights,
+        // which is not the gap a whole number of pitches is measured on.
+        var doc = WordDocument.Create();
+        doc.AddParagraph("Alpha");
+        doc.AddParagraph(string.Empty);
+        doc.AddParagraph(string.Empty);
+        doc.AddParagraph("Beta");
+        doc.AddParagraph("Gamma");
+        doc.AddParagraph("Delta");
+        doc.AddParagraph("Epsilon");
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(ExportPdf(doc)));
+
+        var paragraphs = reconstructed.Elements.OfType<WordParagraph>().ToList();
+        Assert.Equal(4, paragraphs.Count);
+        Assert.Equal("Alpha", paragraphs[0].FullText);
+        Assert.Equal(2, paragraphs.Count(p => string.IsNullOrEmpty(p.FullText)));
+        Assert.Contains("Beta", paragraphs[3].FullText);
+        Assert.Contains("Epsilon", paragraphs[3].FullText);
+    }
+
+    [Fact]
     public void LoadPdf_reads_the_column_the_page_draws_its_lines_from()
     {
         // No glyph starts left of the column, so the leftmost one is the margin. It
