@@ -163,9 +163,37 @@ never a dependency; it is only the oracle the *user* checks against.
     `u` (94→63) are **paragraph-mark** `w:rPr`, not runs; reading them as run loss would have chased
     the wrong layer. What the run layer really lacks is `w:bCs` (×111) and `w:iCs` (×7) — complex-script
     bold and italic, unimplemented in both directions — and the mark's own colour/underline.
-  - **The table layer is the next slice**, all confirmed by the same diff: `w:tblW` (×7, the table's own
-    width — never read, never written; the serializer writes per-cell `w:tcW` only), cell `w:shd`
-    (6 of 7 lost), `w:tcBorders/*/w:space` (×33), `w:tblLook` (×7), and `w:br/@type` (×2).
+  - **The table layer turned out not to be the drift, and this plan said otherwise.** The element census
+    reported `w:tblW` (×7) and cell `w:shd` (6 of 7) as lost; reading the *values* showed every one is a
+    no-op on this CV — all seven `w:tblW` are `w:w="0" w:type="auto"` and six of the seven `w:shd` are
+    `w:val="clear" w:color="auto" w:fill="auto"`, which states **no** fill. `w:tcBorders/*/w:space` is
+    `0` on all four sides, the default. `w:tblLook` is inert too: the CV's tables reference no
+    `w:tblStyle`, so there are no table-style parts for the look to select. Writing these back would
+    have been work that changed nothing.
+  - **A census counts occurrences; it cannot see a value.** That is the lesson the slice turned on. The
+    same probe re-run over the *values* found the one real difference: `<w:cols w:space="708"/>` on the
+    source's `w:sectPr` against a hardcoded `720` in the writer.
+- **The section's tab stop** *(slice 4 — BUILT 2026-12-14)* — `w:cols/@w:space` is the distance between
+  columns, which in a single-column section is the **default tab stop**: where every implicit tab in the
+  section lands. The serializer wrote the constant `"720"` whatever the document stated, so on a document
+  whose own stop is 708 every tab moved 12 twips — and a tabbed line inside its wrap threshold can cross
+  it, reflowing the section and repaginating everything below it. `WordSection.TabStopDistancePt` and
+  `DocumentModel.TabStopDistancePt` carry it in points, read at load from the section and the final
+  `w:sectPr` alike, and the writer states the section's over the document's over Word's half inch. The
+  twips are rounded and written **invariantly** — a culture that decimal-separates with a comma would
+  otherwise emit a value the schema rejects. Verified by `TabStopTests` (3): the stated stop comes back
+  untouched, an unstated one still writes 720, and a section's own outranks the document's. Suite
+  1218 + 57 green, line coverage 96.51%.
+  - **No authoring surface was added** — `PageSetup` does not state a tab stop. Nothing asked for one;
+    the slice is a round-trip fix. Adding `p.TabStopDistance(pt)` is a one-line follow-on if it is wanted.
+  - **`w:docGrid/@w:linePitch` is the same class of gap and was left alone.** It is hardcoded to 360 and
+    the CV happens to state 360, so it is correct here by coincidence; it is inert outside a document
+    grid. Recorded, not chased.
+  - **What the value diff left that is real but is not layout:** `w:bCs` (×111) and `w:iCs` (×7),
+    complex-script bold and italic, unimplemented in both directions; the paragraph mark's own `w:color`
+    (×438) and `w:u` (×31), which colour the pilcrow and nothing else; and `w:br/@type="page"` (×2),
+    which the loader recovers as `pageBreakBefore` on the paragraph after — a representation change, not
+    a lost break, with the paragraph count preserved at 444.
   - **Not a loss:** `w:rsid*`, `w:proofErr`, `w:lastRenderedPageBreak` — Word's own editing cache and
     proofing marks, correctly absent from a document we wrote.
 - **`docDefaults`:** extend `DocumentDefaults` to carry `lang`, `kern`, `ligatures`, `rFonts` so a

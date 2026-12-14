@@ -56,6 +56,19 @@ internal sealed class WordSection : WordElement
     /// <summary>The section's footer distance from the page edge in points (<c>w:pgMar/@w:footer</c>), or null.</summary>
     public double? FooterDistancePt { get; set; }
 
+    /// <summary>
+    /// The section's default tab stop in points (<c>w:cols/@w:space</c>), or null — the
+    /// section stated none, so the document-global one answers.
+    /// </summary>
+    /// <remarks>
+    /// <c>w:cols/@w:space</c> is the distance between columns, which in a single-column
+    /// section is the <b>default tab stop</b>: where every implicit tab in the section
+    /// lands. A writer that states its own constant instead of the source's moves every
+    /// tab, and a tabbed line that was inside its wrap threshold can cross it — which
+    /// reflows the section and repaginates everything below it.
+    /// </remarks>
+    public double? TabStopDistancePt { get; set; }
+
     /// <summary>The section's own header content, or null when it states none.</summary>
     public WordPageContent? HeaderContent { get; set; }
 
@@ -84,6 +97,7 @@ internal sealed class WordSection : WordElement
         MarginRightPt = MarginRightPt,
         HeaderDistancePt = HeaderDistancePt,
         FooterDistancePt = FooterDistancePt,
+        TabStopDistancePt = TabStopDistancePt,
         HeaderContent = HeaderContent,
         FooterContent = FooterContent,
     };

@@ -752,8 +752,20 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
             Footer = (uint)((section?.FooterDistancePt ?? model.FooterDistancePt ?? 36) * 20),
             Gutter = 0,
         });
-        // w:space is exposed as StringValue by the SDK 3.x schema binding.
-        sectionProperties.AppendChild(new Columns { Space = "720" });
+        // w:cols/@w:space — the default tab stop, in twips. The section's stated distance
+        // wins, else the document-global one, else Word's half inch. This used to be the
+        // constant "720" whatever the source stated: on a document whose own tab stop is
+        // 708 every implicit tab moved 12 twips, and a tabbed line inside its wrap
+        // threshold could cross it — reflowing the section and repaginating below it.
+        // w:space is exposed as StringValue by the SDK 3.x schema binding, and the
+        // twips are rounded and written invariantly: a culture that decimal-separates
+        // with a comma would otherwise emit a value the schema rejects.
+        var tabStopTwips = (long)Math.Round(
+            (section?.TabStopDistancePt ?? model.TabStopDistancePt ?? 36) * 20);
+        sectionProperties.AppendChild(new Columns
+        {
+            Space = tabStopTwips.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        });
         sectionProperties.AppendChild(new DocGrid { LinePitch = 360 });
 
         return sectionProperties;
