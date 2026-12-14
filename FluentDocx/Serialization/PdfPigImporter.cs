@@ -23,8 +23,9 @@ namespace FluentDocx.Serialization;
 /// <para>
 /// The reconstruction constants are the §9 calibration probe's measurements, not guesses:
 /// <see cref="Letter.PointSize"/> is the size in points 1:1; letters of one line share an
-/// exact baseline Y; a paragraph ends at a size change or at a gap wider than the
-/// page's own line pitch; font names carry a six-letter subset tag to strip.
+/// exact baseline Y; a paragraph ends at a size change, at a gap that holds blank
+/// lines, or where the next line's first word would not have fitted the column; font
+/// names carry a six-letter subset tag and a foundry suffix to strip.
 /// </para>
 /// <para>
 /// The document states no space around its paragraphs. A PDF shows the rendered pitch
@@ -35,14 +36,26 @@ namespace FluentDocx.Serialization;
 /// the source's.
 /// </para>
 /// <para>
-/// Two things the page does evidence are stated: the left margin, which is where no glyph
-/// starts, and the blank lines between paragraphs, which are a whole pitch of nothing —
-/// the height has to come back from an empty paragraph or the page closes up. A wrapped
-/// line is <em>not</em> among them: whether a line ended because the column ran out or
-/// because the paragraph did cannot be told from the glyphs, and the two anchors tried
-/// (the page's widest line, and the page width less the left margin) both fail on a
-/// paragraph that wraps more than once. Paragraphs are still merged there; the merge is
-/// the known residue of the import, not a fix.
+/// Three things the page does evidence are stated: the left margin, which is where no
+/// glyph starts; the blank lines between paragraphs, whose count is the gap divided by
+/// the pitch — the height has to come back from an empty paragraph or the page closes
+/// up; and where one paragraph ends and the next begins.
+/// </para>
+/// <para>
+/// That last was long recorded as unreadable, §9.4 holding two paragraphs at one size to
+/// be geometrically identical to one wrapped paragraph. They are not. A renderer breaks a
+/// line at the last word that fits, so the next line's first word <em>not</em> fitting in
+/// the column is what a wrap is — and if it would have fit, the renderer would have
+/// continued, so the line ended a paragraph. Both directions follow from one measurement,
+/// and it needs the column's right edge: the page's width less its leftmost glyph, which
+/// is as close as a page gets to stating a margin it does not state. The two anchors
+/// tried before it — the page's widest line, and that same edge read as a distance a line
+/// may stop short by — failed because a line's own end says nothing about the column.
+/// </para>
+/// <para>
+/// shortcut: the right edge assumes the two side margins are equal, which this CV states
+/// (all four 1417 twips) and most documents do; a document whose margins differ splits
+/// its paragraphs at the wrong place.
 /// </para>
 /// </remarks>
 internal sealed class PdfPigImporter : IPdfImporter
@@ -246,7 +259,8 @@ internal sealed class PdfPigImporter : IPdfImporter
 
         var items = new List<(double TopPt, WordElement Element)>();
 
-        foreach (var (element, topPt) in GroupIntoElements(letters, links, consumed))
+        foreach (var (element, topPt) in
+                 GroupIntoElements(letters, links, consumed, ColumnEdgeOf(page, letters)))
             items.Add((topPt, element));
 
         foreach (var table in tables)
@@ -326,7 +340,8 @@ internal sealed class PdfPigImporter : IPdfImporter
     /// images and tables are interleaved against.
     /// </summary>
     private static List<(WordElement Element, double TopPt)> GroupIntoElements(
-        IReadOnlyList<Letter> letters, Dictionary<Letter, string> links, ISet<Letter> consumed)
+        IReadOnlyList<Letter> letters, Dictionary<Letter, string> links, ISet<Letter> consumed,
+        double? columnEdge)
     {
         var elements = new List<(WordElement Element, double TopPt)>();
         List<WordRun>? current = null;
@@ -399,7 +414,14 @@ internal sealed class PdfPigImporter : IPdfImporter
                     elements.Add((BlankOf(mark), TopOf(previous) - step * blank));
             }
 
-            if (current is null || !Nullable.Equals(size, paragraphSize) || blanks > 0)
+            // This line starts a paragraph when the line above it did not run on into
+            // it. The question is asked of the line that begins, against the one before
+            // it — asked of the line that ends, it has no next line on the page's last
+            // line and the paragraph swallows whatever follows.
+            var ended = index > 0 && previous is not null && columnEdge is double edge &&
+                        !WrappedOnto(previous, line, edge);
+
+            if (current is null || !Nullable.Equals(size, paragraphSize) || blanks > 0 || ended)
             {
                 Flush();
                 current = new List<WordRun>();
@@ -424,6 +446,71 @@ internal sealed class PdfPigImporter : IPdfImporter
     }
 
     private static double TopOf(List<Letter> line) => line.Max(letter => letter.Location.Y);
+
+    /// <summary>
+    /// The right edge of the page's text column. A PDF states no margin, but the left
+    /// one is where no glyph starts, and a document's two side margins are equal far
+    /// more often than they are not — this CV states all four as 1417 twips — so the
+    /// page's width less its leftmost glyph is as close as a page gets to stating the
+    /// column's right edge.
+    ///
+    /// shortcut: a document whose margins differ reads the wrong edge and splits its
+    /// paragraphs there, upgrade to stating the margins if a document's are known.
+    /// </summary>
+    private static double? ColumnEdgeOf(Page page, IReadOnlyList<Letter> letters)
+    {
+        var left = HorizontalOf(letters)
+            .Select(letter => letter.Location.X)
+            .DefaultIfEmpty()
+            .Min();
+
+        return left is double start ? page.Width - start : null;
+    }
+
+    private static IEnumerable<Letter> HorizontalOf(IReadOnlyList<Letter> letters) =>
+        letters.Where(letter => letter.TextOrientation == TextOrientation.Horizontal);
+
+    /// <summary>
+    /// Whether the line ran onto the next one because the column ran out. A renderer
+    /// breaks a line at the last word that fits, so the next line's first word not
+    /// fitting in the column — the word plus the space the break consumed — is what a
+    /// wrap is. And if it would have fit, the renderer would have continued, so the
+    /// line ended a paragraph. Both directions follow from one measurement; the two
+    /// anchors tried before it (the page's widest line, and this same edge read as a
+    /// distance a line may stop short by) failed because a line's own end says nothing
+    /// about the column — it stops at the last word that fits, however short that left.
+    /// </summary>
+    private static bool WrappedOnto(List<Letter> line, List<Letter> next, double edge) =>
+        next.All(letter => letter.TextOrientation == TextOrientation.Horizontal) &&
+        EndOf(line) + FirstWordWidth(next) + next[0].PointSize * SpaceFraction > edge;
+
+    /// <summary>
+    /// A line's right edge: the furthest its glyphs reach, measured to the end of the
+    /// last one rather than to its start — the difference is a glyph's own width, and
+    /// the comparison is against the column's edge, which is where the ink stops.
+    /// </summary>
+    private static double EndOf(List<Letter> line) => line.Max(letter => letter.EndBaseLine.X);
+
+    /// <summary>
+    /// How far the line's first word reaches, from its own start to the end of its last
+    /// glyph. It is the word the renderer could not place, so it is the width the
+    /// column had to have room for.
+    /// </summary>
+    private static double FirstWordWidth(List<Letter> line)
+    {
+        var ordered = line.OrderBy(letter => letter.Location.X).ToList();
+        var end = ordered[0].EndBaseLine.X;
+
+        foreach (var letter in ordered)
+        {
+            if (letter.Value.Contains(' '))
+                break;
+
+            end = letter.EndBaseLine.X;
+        }
+
+        return end - ordered[0].Location.X;
+    }
 
     /// <summary>
     /// The page's line pitch: the distance two consecutive same-size horizontal lines
@@ -709,6 +796,14 @@ internal sealed class PdfPigImporter : IPdfImporter
 
         return name;
     }
+
+    /// <summary>
+    /// The space a wrap consumed, as a fraction of the size. The renderer broke at the
+    /// last word that fits, so what did not fit was the next word *and* the space
+    /// before it; a third of the size is what a space runs to in the faces a document
+    /// like this one is set in.
+    /// </summary>
+    private const double SpaceFraction = 0.3;
 
     private static readonly HashSet<string> EmphasisSuffixes =
         ["BoldItalic", "BoldOblique", "Italic", "Oblique", "Bold", "Regular"];
