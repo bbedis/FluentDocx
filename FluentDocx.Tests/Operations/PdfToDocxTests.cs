@@ -65,20 +65,30 @@ public sealed class PdfToDocxTests : IDisposable
     }
 
     [Fact]
-    public void LoadPdf_merges_same_size_paragraphs_into_one()
+    public void LoadPdf_tells_a_paragraph_break_from_a_wrap()
     {
-        // The stated limitation (§9.4): two paragraphs at one size are geometrically
-        // identical to one wrapped paragraph, so the reconstruction merges them.
+        // §9.4 recorded these two as geometrically identical, so the reconstruction
+        // merged them. They are not: a renderer breaks a line at the last word that
+        // fits, so a line whose next word would have fitted in the column ended a
+        // paragraph, and one whose next word did not fit ran on. The column is the
+        // page's width less the leftmost glyph, which is as close as a page gets to
+        // stating its right margin — and this document sets its two side margins
+        // equal, as most do.
         var doc = WordDocument.Create();
         doc.AddParagraph(r => r.FontSize(12).Text("First paragraph."));
         doc.AddParagraph(r => r.FontSize(12).Text("Second paragraph."));
+        doc.AddParagraph(r => r.FontSize(12).Text(
+            "A paragraph long enough that the renderer has to break it across two " +
+            "lines of the column, which is the case the other two are not."));
 
         using var reconstructed = WordDocument.LoadPdf(new MemoryStream(ExportPdf(doc)));
 
         var paragraphs = reconstructed.Elements.OfType<WordParagraph>().ToList();
-        Assert.Single(paragraphs);
-        Assert.Contains("First paragraph.", paragraphs[0].FullText);
-        Assert.Contains("Second paragraph.", paragraphs[0].FullText);
+        Assert.Equal(3, paragraphs.Count);
+        Assert.Equal("First paragraph.", paragraphs[0].FullText);
+        Assert.Equal("Second paragraph.", paragraphs[1].FullText);
+        Assert.Contains("break it across two", paragraphs[2].FullText);
+        Assert.Contains("which is the case", paragraphs[2].FullText);
     }
 
     [Fact]
@@ -818,7 +828,8 @@ public sealed class PdfToDocxTests : IDisposable
         // A blank line is a whole pitch of nothing, so the gap says the paragraph
         // ended where the size change could not: the CV's body is one size all the
         // way down and its paragraphs are told apart by the space between them. The
-        // blank line comes back as the empty paragraph that put the height there.
+        // blank line comes back as the empty paragraph that put the height there, and
+        // every paragraph the document had comes back — five in, five out.
         var doc = WordDocument.Create();
         doc.AddParagraph(r => r.FontSize(12).Text("Alpha"));
         doc.AddParagraph(r => r.FontSize(12).Text(""));
@@ -829,11 +840,12 @@ public sealed class PdfToDocxTests : IDisposable
         using var reconstructed = WordDocument.LoadPdf(new MemoryStream(ExportPdf(doc)));
 
         var paragraphs = reconstructed.Elements.OfType<WordParagraph>().ToList();
-        Assert.Equal(3, paragraphs.Count);
+        Assert.Equal(5, paragraphs.Count);
         Assert.Equal("Alpha", paragraphs[0].FullText);
         Assert.Equal(string.Empty, paragraphs[1].FullText);
-        Assert.Contains("Beta", paragraphs[2].FullText);
-        Assert.Contains("Delta", paragraphs[2].FullText);
+        Assert.Equal("Beta", paragraphs[2].FullText);
+        Assert.Equal("Gamma", paragraphs[3].FullText);
+        Assert.Equal("Delta", paragraphs[4].FullText);
     }
 
     [Fact]
@@ -859,11 +871,13 @@ public sealed class PdfToDocxTests : IDisposable
         using var reconstructed = WordDocument.LoadPdf(new MemoryStream(ExportPdf(doc)));
 
         var paragraphs = reconstructed.Elements.OfType<WordParagraph>().ToList();
-        Assert.Equal(4, paragraphs.Count);
+        Assert.Equal(7, paragraphs.Count);
         Assert.Equal("Alpha", paragraphs[0].FullText);
         Assert.Equal(2, paragraphs.Count(p => string.IsNullOrEmpty(p.FullText)));
-        Assert.Contains("Beta", paragraphs[3].FullText);
-        Assert.Contains("Epsilon", paragraphs[3].FullText);
+        Assert.Equal(string.Empty, paragraphs[1].FullText);
+        Assert.Equal(string.Empty, paragraphs[2].FullText);
+        Assert.Equal("Beta", paragraphs[3].FullText);
+        Assert.Equal("Epsilon", paragraphs[6].FullText);
     }
 
     [Fact]
