@@ -23,8 +23,8 @@ namespace FluentDocx.Serialization;
 /// <para>
 /// The reconstruction constants are the §9 calibration probe's measurements, not guesses:
 /// <see cref="Letter.PointSize"/> is the size in points 1:1; letters of one line share an
-/// exact baseline Y; a size change is the only paragraph boundary a default document
-/// evidences; font names carry a six-letter subset tag to strip.
+/// exact baseline Y; a paragraph ends at a size change or at a gap wider than the
+/// page's own line pitch; font names carry a six-letter subset tag to strip.
 /// </para>
 /// </remarks>
 internal sealed class PdfPigImporter : IPdfImporter
@@ -35,6 +35,13 @@ internal sealed class PdfPigImporter : IPdfImporter
     /// pitch (≥ 12 pt) apart; 0.5 pt sits between the two with room.
     /// </summary>
     private const double BaselineTolerancePt = 0.5;
+
+    /// <summary>
+    /// How far above the page's own line pitch a gap must be before the next line starts
+    /// a paragraph. The pitch repeats exactly, a blank paragraph measures exactly twice
+    /// it and a wrapped line is one pitch, so 1.5 sits between the two.
+    /// </summary>
+    private const double PitchFactor = 1.5;
 
     /// <summary>
     /// The bullet glyphs the reconstruction recognises as list markers (v7 §G.1, lists
@@ -94,19 +101,22 @@ internal sealed class PdfPigImporter : IPdfImporter
             return;
 
         // Page geometry is observable per page (plan §4.6); margins are not, so the
-        // document keeps its defaults. A page whose size differs from the group
-        // before it ends that group with a section break carrying the ended
-        // geometry (the per-page sections slice — the way Word states a setup that
-        // changes mid-document); the document-global statement — the last section's
-        // — is the last page's.
+        // document keeps its defaults. Every page after the first ends the group before
+        // it with a section break (the per-page sections slice — the way Word states a
+        // setup that changes mid-document): a PDF page is a page, and without stating
+        // the boundary the importer's own reflow runs the rest of the document onto the
+        // page the source ended. The break carries the ended geometry, and when the
+        // geometry changed the section is the one that says so; the document-global
+        // statement — the last section's — is the last page's.
         var pages = pdf.GetPages().ToList();
         var current = (pages[0].Width, pages[0].Height);
         var elements = new List<WordElement>();
 
-        foreach (var page in pages)
+        for (var index = 0; index < pages.Count; index++)
         {
+            var page = pages[index];
             var geometry = (page.Width, page.Height);
-            if (!SameGeometry(current, geometry))
+            if (index > 0 || !SameGeometry(current, geometry))
             {
                 elements.Add(new WordSection
                 {
@@ -304,8 +314,18 @@ internal sealed class PdfPigImporter : IPdfImporter
             current = null;
         }
 
-        foreach (var line in GroupIntoLines(letters, consumed))
+        var grouped = GroupIntoLines(letters, consumed);
+        var pitch = LinePitchOf(grouped);
+
+        for (var index = 0; index < grouped.Count; index++)
         {
+            var line = grouped[index];
+
+            // The line's top: for a horizontal line the baseline every letter
+            // shares, for a rotated line the top of its extent — the position
+            // the flow sorts on.
+            var top = line.Max(letter => letter.Location.Y);
+
             var runs = RunsOfLine(line, links);
             if (runs.Count == 0)
                 continue;
@@ -319,19 +339,18 @@ internal sealed class PdfPigImporter : IPdfImporter
                 var item = new WordListItem(
                     string.Concat(runs.Select(run => run.Text)), marker.IsNumbered);
                 item.SetRuns(runs);
-                elements.Add((item, line.Max(letter => letter.Location.Y)));
+                elements.Add((item, top));
                 continue;
             }
 
             var size = line[0].PointSize;
-            if (current is null || !Nullable.Equals(size, paragraphSize))
+            if (current is null || !Nullable.Equals(size, paragraphSize) ||
+                (pitch is { } step && index > 0 &&
+                 TopOf(grouped[index - 1]) - top > step * PitchFactor))
             {
                 Flush();
                 current = new List<WordRun>();
-                // The line's top — its highest letter's Y. For a horizontal line
-                // this is the baseline every letter shares; for a rotated line it
-                // is the top of its extent, the position the flow sorts on.
-                currentTop = line.Max(letter => letter.Location.Y);
+                currentTop = top;
                 paragraphSize = size;
             }
 
@@ -349,6 +368,44 @@ internal sealed class PdfPigImporter : IPdfImporter
 
         Flush();
         return elements;
+    }
+
+    private static double TopOf(List<Letter> line) => line.Max(letter => letter.Location.Y);
+
+    /// <summary>
+    /// The page's line pitch: the distance two consecutive same-size horizontal lines
+    /// most often stand apart. A PDF carries no paragraph marks, so a wrapped line and
+    /// the next paragraph's first line differ only by the gap between them — the CV
+    /// measures a 12.65 pt pitch and a blank paragraph exactly twice that, which is
+    /// what makes the gap a boundary at all. Returns <see langword="null"/> when no two
+    /// same-size horizontal lines follow one another, leaving the size rule alone.
+    /// </summary>
+    private static double? LinePitchOf(List<List<Letter>> lines)
+    {
+        double? previousY = null;
+        double? previousSize = null;
+        var gaps = new List<double>();
+
+        foreach (var line in lines)
+        {
+            var size = line[0].PointSize;
+            var horizontal = line.All(letter => letter.TextOrientation == TextOrientation.Horizontal);
+            if (previousY is { } last && horizontal && Nullable.Equals(size, previousSize))
+                gaps.Add(last - TopOf(line));
+
+            previousY = TopOf(line);
+            previousSize = size;
+        }
+
+        if (gaps.Count == 0)
+            return null;
+
+        // Quarter-point buckets: a real pitch repeats to the hundredth, so the mode is
+        // the pitch. A tie takes the smaller gap — a wrapped paragraph is likelier.
+        return gaps.GroupBy(gap => Math.Round(gap * 4))
+            .OrderByDescending(bucket => bucket.Count())
+            .ThenBy(bucket => bucket.Key)
+            .First().Key / 4.0;
     }
 
     /// <summary>

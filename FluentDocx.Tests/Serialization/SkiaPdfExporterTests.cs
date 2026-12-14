@@ -194,6 +194,25 @@ public sealed class SkiaPdfExporterTests
     }
 
     [Fact]
+    public void A_document_of_many_sections_composes_one_page_per_section()
+    {
+        // Every range's blocks are appended to the ones the flow already holds, so a
+        // range handing back the whole accumulated list re-appended the sections above
+        // it: two sections came back as two pages by coincidence and five as fifteen.
+        var doc = WordDocument.Create();
+        for (var i = 0; i < 5; i++)
+        {
+            doc.AddParagraph($"Section {i}.");
+            if (i < 4)
+                doc.AddSection();
+        }
+
+        using var pdf = PdfDocument.Open(new MemoryStream(Export(doc)));
+
+        Assert.Equal(5, pdf.NumberOfPages);
+    }
+
+    [Fact]
     public void AMulti_run_paragraph_renders_in_each_alignment()
     {
         var centered = WordDocument.Create();
