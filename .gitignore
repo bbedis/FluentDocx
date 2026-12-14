@@ -2,10 +2,55 @@
 bin/
 obj/
 *.user
+*.suo
+*.userprefs
+*.usertasks
 
-## Rider / VS
-.idea/
+## Visual Studio
 .vs/
+*.VisualState.xml
+TestResults/
+*.obj
+*.pdb
+*.ilk
+*.meta
+*.pdb
+*.txt
+*.lib
+*.sbr
+*.scc
+*.log
+*.apx
+*.log
+*.tmp
+*.temp
+*.tlog
+*.lastbuildstate
+
+## Rider / JetBrains
+.idea/
+*.ReSharper.user
+*.dotCover
+*.dotsettings
+*.dottrace
+*.dotCover
+*.dotsettings
+*.dottrace
+*.ReSharper
+*.ReSharper.user
+*.gitignore~
+
+## MonoDevelop / Xamarin Studio
+*.userprefs
+*.Users
+
+## NuGet
+*.nupkg
+*.nupkg.sha512
+packages/
+!packages/build/
+*.nuget.props
+*.nuget.targets
 
 ## Sample output artifacts
 *.docx
@@ -14,9 +59,16 @@ samples-output/
 
 ## Test output / coverage reports
 **/TestResults/
+*.coverage
+coverage*.xml
+coverage*.json
+coverage*.info
 
 ## OS
 .DS_Store
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/
 
 ## Personal files — never commit (name-bearing artifacts, any case)
 *bacem*
@@ -24,3 +76,10 @@ samples-output/
 
 ## Temporary measurement tools
 Tmp*.cs
+
+## Temporary files
+*.tmp
+*.temp
+*~
+*.swp
+*.swo
