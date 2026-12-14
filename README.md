@@ -79,7 +79,8 @@ italic are read from the font details (underline is not — a PDF draws it as a 
 margins default, and page size and orientation carry per page — a size change ends the
 section before it with a break. What survives is the
 text, the sizes, the fonts, the bold/italic flags, the hyperlinks (link annotations recover onto
-their runs), the lists (bullet and numbered markers are detected), the headings (sizes above the
+their runs), the lists (bullet and numbered markers are detected, and a bullet's indent recovers
+the level it sits at), the headings (sizes above the
 body promote by a size heuristic), the ruled tables (drawn rules recover the grid; cells keep
 their run formatting) and the image placement.
 
@@ -666,8 +667,9 @@ Aspose.Words.
   the font-metrics residue against Word is open by decision — a per-face line-metrics table
   effort that needs a plan of its own).
 - **v7 G.1**: PDF → DOCX — `LoadPdf` on `feature/g1-pdf-to-docx`: text, sizes, fonts, images,
-  bold/italic (slice 1), then hyperlinks, lists, headings and async `LoadPdfAsync` (2026-12-13);
-  the remaining slice (tables) is recorded in the plan, not scheduled.
+  bold/italic (slice 1), then hyperlinks, lists, headings and async `LoadPdfAsync` (2026-12-13),
+  tables through rule detection (2026-12-13), the layout and fidelity slices and bullet levels
+  from their indent (2026-12-14). Every slice has landed.
 - **v7 G.2**: DOCX → image — `ToImages()`, the PDF engine's pages rasterised (complete, 2026-12-13).
 - **v7 G.4**: Bundling a font — the package ships Inter, and `SkiaPdfExporter.Substitutions`
   reports what a render had to swap (complete, 2026-12-13).
@@ -678,7 +680,7 @@ Aspose.Words.
 - Header/footer is document-global, and **per-section chrome round-trips through `Load`** — a loaded `WordSection` carries its own geometry, chrome distances and header/footer content, and the serializer and PDF renderer honour them (v7 Phase G task 11). Per-section and document-global geometry are **authorable** through `PageSetup` (fidelity Phase 3, 2026-12-13) — including a section a document was *loaded* with, by index: `PageSetup(1, s => s.Landscape())`. The sections themselves are still not exposed as objects (`WordSection` is internal, and its chrome sides are internal too), so a section is addressed by index, never held. `Landscape()` / `Portrait()` turn a size a document already states, and the loader reads `w:pgSz/@w:orient` back — an orientation survives a round trip as a statement, not only as a size. First-page/even-page variants are absent.
 - **One alignment** per header/footer block (no mixed left/right on the same line); a header's paragraphs flatten into that single alignment.
 - Header/footer content supports only plain text + PAGE/NUMPAGES fields (no bold / italic / font size inside them).
-- Lists are single-level only (nested lists deferred).
+- Lists carry per-level indents and bullet glyphs in `.docx` (`WordListItem.IndentLevel` drives `w:ilvl` and the numbering part's per-level geometry); the Skia `.pdf` path renders every level at one indent.
 - Tables: ragged rows are normalized to the widest row.
 - The v7 §D3/§D4 formatting (run decorations, underline styles, line-spacing rules, tab stops, character spacing) is rendered by the Skia `.pdf` path as well as `.docx`; hyperlinks flatten to styled text and footnotes render inline in the PDF (recorded limits of the Skia path).
 - Run-level `WordRunBuilder.Hyperlink(...)` serializes (a `w:hyperlink` around the run, OPC hyperlink relationship, deterministic id) and body-level `AddHyperlink` round-trips (v7 §D4.5).
