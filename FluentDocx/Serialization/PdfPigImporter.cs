@@ -55,13 +55,6 @@ internal sealed class PdfPigImporter : IPdfImporter
     private const double BaselineTolerancePt = 0.5;
 
     /// <summary>
-    /// How far above the page's own line pitch a gap must be before the next line starts
-    /// a paragraph. The pitch repeats exactly, a blank paragraph measures exactly twice
-    /// it and a wrapped line is one pitch, so 1.5 sits between the two.
-    /// </summary>
-    private const double PitchFactor = 1.5;
-
-    /// <summary>
     /// The bullet glyphs the reconstruction recognises as list markers (v7 §G.1, lists
     /// slice). The exporter writes "•" and "▪"; the set covers the bullet characters a
     /// real PDF commonly carries. A marker outside the set — a private-use Dingbats
@@ -353,6 +346,7 @@ internal sealed class PdfPigImporter : IPdfImporter
 
         var grouped = GroupIntoLines(letters, consumed);
         var pitch = LinePitchOf(grouped);
+        var mark = DominantFaceOf(letters);
 
         for (var index = 0; index < grouped.Count; index++)
         {
@@ -383,25 +377,29 @@ internal sealed class PdfPigImporter : IPdfImporter
             var size = line[0].PointSize;
             var previous = index > 0 ? grouped[index - 1] : null;
 
-            // A blank line, and only one: the pitch is measured between lines of one
-            // size, so a gap across a size change is that change's own height and not
-            // space the source put there. Two lines of one size a pitch and a half
-            // apart are a blank line between two paragraphs.
-            var blank = pitch is { } step && previous is not null &&
-                        Nullable.Equals(size, previous[0].PointSize) &&
-                        TopOf(previous) - top > step * PitchFactor;
+            // How many blank lines the gap holds. The pitch is measured between lines of
+            // one size, so a gap across a size change is that change's own height and not
+            // space the source put there; within one size the gap is a whole number of
+            // pitches and the blanks are that number less the line between them. A gap of
+            // 41.34 pt on a 12.65 pt pitch is three pitches — two blanks, which is what
+            // the CV has — and reading it as "a blank line" rather than as a count put
+            // one back where the source had two.
+            var blanks = pitch is not null && previous is not null &&
+                         Nullable.Equals(size, previous[0].PointSize)
+                ? (int)Math.Round((TopOf(previous) - top) / pitch.Value) - 1
+                : 0;
 
-            if (current is not null && blank)
+            if (current is not null && blanks > 0 && previous is not null && pitch is { } step)
             {
-                // The gap is a blank line the source had. The document states no space
-                // around its paragraphs, so an empty paragraph is the only way to put
-                // the height back — without it the whole page closes up. It stands
-                // midway between the two lines: at either one's own Y the flow's sort
-                // would place it against the wrong neighbour.
-                elements.Add((new WordParagraph(), (TopOf(grouped[index - 1]) + top) / 2));
+                // The document states no space around its paragraphs, so an empty
+                // paragraph is the only way to put the height back — without it the whole
+                // page closes up. They stand a pitch apart below the line above: at either
+                // one's own Y the flow's sort would place them against the wrong neighbour.
+                for (var blank = 1; blank <= blanks; blank++)
+                    elements.Add((BlankOf(mark), TopOf(previous) - step * blank));
             }
 
-            if (current is null || !Nullable.Equals(size, paragraphSize) || blank)
+            if (current is null || !Nullable.Equals(size, paragraphSize) || blanks > 0)
             {
                 Flush();
                 current = new List<WordRun>();
@@ -600,7 +598,7 @@ internal sealed class PdfPigImporter : IPdfImporter
         foreach (var letter in line)
         {
             var size = letter.PointSize;
-            var font = StripSubsetPrefix(letter.FontName);
+            var font = StripResourceSuffixes(StripSubsetPrefix(letter.FontName));
             var details = letter.FontDetails;
             var bold = details?.IsBold ?? false;
             var italic = details?.IsItalic ?? false;
@@ -635,6 +633,87 @@ internal sealed class PdfPigImporter : IPdfImporter
 
         return runs;
     }
+
+    /// <summary>
+    /// A blank line stands at the paragraph mark's face, and the mark is the only thing
+    /// an empty paragraph has. The CV states one on every paragraph — <c>(Arial, 11)</c>
+    /// — so a blank left faceless falls to the engine's default and measures 11.00 pt
+    /// where the text around it measures 12.65, which is 2.43 pt short on every blank
+    /// line of the document. The page's dominant face is what its mark says.
+    /// </summary>
+    private static WordParagraph BlankOf((string Face, double Size)? mark) =>
+        mark is { } face
+            ? new() { MarkFontName = face.Face, MarkFontSizePt = face.Size }
+            : new();
+
+    /// <summary>
+    /// The face the page's glyphs most often carry, with its size: the face a paragraph
+    /// with no runs of its own would be drawn in. Null on a page with no glyphs, where
+    /// there is no blank line either and no face to state.
+    /// </summary>
+    private static (string Face, double Size)? DominantFaceOf(IReadOnlyList<Letter> letters)
+    {
+        var dominant = letters
+            .GroupBy(letter => (
+                Face: StripResourceSuffixes(StripSubsetPrefix(letter.FontName)),
+                Size: letter.PointSize))
+            .OrderByDescending(group => group.Count())
+            .ToList();
+
+        return dominant.Count == 0
+            ? null
+            : (dominant[0].Key.Face, dominant[0].Key.Size);
+    }
+
+    /// <summary>
+    /// The emphasis and foundry suffixes a PDF's font resource name carries and the
+    /// family name does not. A PDF names its fonts by PostScript resource name —
+    /// <c>AAAAAA+Arial-BoldMT</c> — while the family Word writes is <c>Arial</c>: the
+    /// tag is the subset's, <c>MT</c>/<c>MS</c>/<c>PS</c>/<c>OT</c> the foundry's, and
+    /// the emphasis is already read off the glyph's own font details, so writing
+    /// <c>Arial-Bold</c> as the family would state the weight twice. The suffixes are
+    /// matched in upper case at the end of the name only, which no common family
+    /// reaches.
+    ///
+    /// <c>MS</c> is deliberately not one of them: a family may genuinely end in it —
+    /// TrebuchetMS is the PostScript name of "Trebuchet MS" — and stripping it would
+    /// write a name that is wrong rather than merely unresolved.
+    ///
+    /// shortcut: a two-word PostScript name such as TrebuchetMS stays unresolved and
+    /// substitutes, upgrade to a per-family table if a document renders in a face it
+    /// should not.
+    /// </summary>
+    private static string StripResourceSuffixes(string fontName)
+    {
+        var name = fontName;
+
+        // The foundry's suffix goes first: it glues to the emphasis rather than
+        // standing behind it, so "Arial-BoldMT" is BoldMT and not Bold then MT.
+        foreach (var suffix in FoundrySuffixes)
+        {
+            if (name.EndsWith(suffix, StringComparison.Ordinal) && name.Length > suffix.Length)
+            {
+                name = name[..^suffix.Length];
+                break;
+            }
+        }
+
+        while (true)
+        {
+            var dash = name.LastIndexOf('-');
+            if (dash < 0 || !EmphasisSuffixes.Contains(name[(dash + 1)..]))
+                break;
+
+            name = name[..dash];
+        }
+
+        return name;
+    }
+
+    private static readonly HashSet<string> EmphasisSuffixes =
+        ["BoldItalic", "BoldOblique", "Italic", "Oblique", "Bold", "Regular"];
+
+    private static readonly string[] FoundrySuffixes = ["MT", "PS", "OT"];
 
     /// <summary>
     /// PDFs name subset faces with a six-letter tag and a plus ("AAAAAA+Carlito", §9.5);
