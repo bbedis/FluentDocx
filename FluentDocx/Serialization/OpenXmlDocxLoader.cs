@@ -2392,6 +2392,11 @@ internal sealed class StyleInheritance
             : null;
     }
 
+    // XML whitespace is #x20, #x9, #xA and #xD and nothing else. A non-breaking space is
+    // a character, not whitespace, however char.IsWhiteSpace calls it — and trimming it
+    // glues together the words it separated: "gRPC retenu" arrived as "gRPCretenu".
+    private static readonly char[] XmlWhitespace = [' ', '\t', '\r', '\n'];
+
     /// <summary>
     /// Reads one <c>w:t</c>'s text the way Word renders it: a <c>w:t</c> that does not
     /// carry <c>xml:space="preserve"</c> has its leading and trailing whitespace
@@ -2402,12 +2407,15 @@ internal sealed class StyleInheritance
     /// removed. Writing them back — the serializer marks every <c>w:t</c>
     /// <c>xml:space="preserve"</c> — puts them on the page: a space the source document
     /// never showed, on a line that then wraps somewhere else, and every line below it
-    /// moves with it.
+    /// moves with it. The strip stops at XML's own four characters: a non-breaking space
+    /// is outside them and is a character the author put there.
     /// </remarks>
     private static string ReadWordText(Text textElement)
     {
         var raw = textElement.Text ?? string.Empty;
-        return textElement.Space?.Value == SpaceProcessingModeValues.Preserve ? raw : raw.Trim();
+        return textElement.Space?.Value == SpaceProcessingModeValues.Preserve
+            ? raw
+            : raw.Trim(XmlWhitespace);
     }
 
     /// <summary>

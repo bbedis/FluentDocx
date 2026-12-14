@@ -196,6 +196,30 @@ never a dependency; it is only the oracle the *user* checks against.
     a lost break, with the paragraph count preserved at 444.
   - **Not a loss:** `w:rsid*`, `w:proofErr`, `w:lastRenderedPageBreak` — Word's own editing cache and
     proofing marks, correctly absent from a document we wrote.
+- **The text itself** *(slice 5 — BUILT 2026-12-14)* — **the structural diff was not enough; the next
+  probe compared the round trip's *characters* against the source's, and found a real one.** Both
+  sides held 444 paragraphs, but the source's 23,953 characters came back as 23,914. Eighteen of the
+  missing were **non-breaking spaces** — `gRPC retenu` arrived as `gRPCretenu`,
+  `« SMSAvenue »` as `«SMSAvenue»`, `Contexte technique :` as `Contexte technique:`
+  eight times over. Words glued together on the page.
+
+    The cause was one call. `ReadWordText` strips a `w:t`'s edge whitespace unless it carries
+    `xml:space="preserve"`, and it stripped with `string.Trim()`, which takes every character
+    `char.IsWhiteSpace` calls whitespace — **and U+00A0 is one.** XML's own whitespace is
+    `#x20`, `#x9`, `#xA` and `#xD`; a non-breaking space has never been in that set, in any spec,
+    under any reading of `xml:space`. The strip is now `Trim(XmlWhitespace)` over those four.
+    Verified by `Load_NonBreakingSpaceAtRunEdge_IsKept`, beside the existing rule it corrects; the
+    whole-CV measurement went from 18 differing paragraphs to 2, and from 39 lost characters to 22 —
+    the 22 being the two page-break paragraphs, whose text is a break and not a character.
+
+    - **The premise the strip was built on is still unverified.** It assumed Word removes edge
+      whitespace a `w:t` does not mark preserved, so that writing it back would put a space on the
+      page the source never showed. Nothing in the repo can confirm or refute that — it needs a Word
+      rendering. The change is safe under either answer: keeping a non-breaking space is right under
+      every reading, and plain spaces behave exactly as before.
+    - **The other two differing paragraphs are the page breaks, and they are equivalent.** A paragraph
+      whose only content is `w:br/@type="page"` and an empty paragraph carrying `pageBreakBefore`
+      both put the pilcrow line at the top of the next page. Left as it is.
 - **`docDefaults`:** extend `DocumentDefaults` to carry `lang`, `kern`, `ligatures`, `rFonts` so a
   created-or-loaded document states what the source stated.
 - **Opaque body fragments:** any body element the typed model does not represent is preserved as
