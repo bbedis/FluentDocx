@@ -34,6 +34,16 @@ namespace FluentDocx.Serialization;
 /// left unstated, because a pitch this engine drew is this engine's convention and not
 /// the source's.
 /// </para>
+/// <para>
+/// Two things the page does evidence are stated: the left margin, which is where no glyph
+/// starts, and the blank lines between paragraphs, which are a whole pitch of nothing —
+/// the height has to come back from an empty paragraph or the page closes up. A wrapped
+/// line is <em>not</em> among them: whether a line ended because the column ran out or
+/// because the paragraph did cannot be told from the glyphs, and the two anchors tried
+/// (the page's widest line, and the page width less the left margin) both fail on a
+/// paragraph that wraps more than once. Paragraphs are still merged there; the merge is
+/// the known residue of the import, not a fix.
+/// </para>
 /// </remarks>
 internal sealed class PdfPigImporter : IPdfImporter
 {
@@ -108,14 +118,15 @@ internal sealed class PdfPigImporter : IPdfImporter
         if (pdf.NumberOfPages == 0)
             return;
 
-        // Page geometry is observable per page (plan §4.6); margins are not, so the
-        // document keeps its defaults. Every page after the first ends the group before
-        // it with a section break (the per-page sections slice — the way Word states a
-        // setup that changes mid-document): a PDF page is a page, and without stating
-        // the boundary the importer's own reflow runs the rest of the document onto the
-        // page the source ended. The break carries the ended geometry, and when the
-        // geometry changed the section is the one that says so; the document-global
-        // statement — the last section's — is the last page's.
+        // Page geometry is observable per page (plan §4.6). Every page after the first
+        // ends the group before it with a section break (the per-page sections slice —
+        // the way Word states a setup that changes mid-document): a PDF page is a page,
+        // and without stating the boundary the importer's own reflow runs the rest of
+        // the document onto the page the source ended. The break carries the ended
+        // geometry, and when the geometry changed the section is the one that says so;
+        // the document-global statement — the last section's — is the last page's.
+        // Margins are not stated here: the left one is read once, over the whole
+        // document, further down.
         var pages = pdf.GetPages().ToList();
         var current = (pages[0].Width, pages[0].Height);
         var elements = new List<WordElement>();
@@ -136,6 +147,23 @@ internal sealed class PdfPigImporter : IPdfImporter
 
             elements.AddRange(ReconstructPage(page));
         }
+
+        // The page evidences its own left margin: no glyph starts left of the column,
+        // and a line's leftmost glyph is its edge. Stating it matters more than it
+        // looks — an unstated margin is this engine's 90 pt, and a column 19 pt
+        // narrower than the source's re-wraps every paragraph into more lines, which
+        // is pages the source never had. The right margin is *not* evidenced: a line
+        // stops at the last word that fits, not at the edge, so it stays unstated
+        // rather than guessed. shortcut: a hanging bullet or a negative overhang reads
+        // as the margin, upgrade to the modal line start if a document overhangs.
+        var leftmost = pages
+            .SelectMany(page => page.Letters)
+            .Where(letter => letter.TextOrientation == TextOrientation.Horizontal)
+            .Select(letter => letter.Location.X)
+            .DefaultIfEmpty()
+            .Min();
+        if (leftmost is double left)
+            target.Model.MarginLeftPt = left;
 
         target.Model.Defaults = new DocumentDefaults(0, 0, null, null, null);
         target.Model.PageWidthPt = current.Width;
@@ -353,9 +381,27 @@ internal sealed class PdfPigImporter : IPdfImporter
             }
 
             var size = line[0].PointSize;
-            if (current is null || !Nullable.Equals(size, paragraphSize) ||
-                (pitch is { } step && index > 0 &&
-                 TopOf(grouped[index - 1]) - top > step * PitchFactor))
+            var previous = index > 0 ? grouped[index - 1] : null;
+
+            // A blank line, and only one: the pitch is measured between lines of one
+            // size, so a gap across a size change is that change's own height and not
+            // space the source put there. Two lines of one size a pitch and a half
+            // apart are a blank line between two paragraphs.
+            var blank = pitch is { } step && previous is not null &&
+                        Nullable.Equals(size, previous[0].PointSize) &&
+                        TopOf(previous) - top > step * PitchFactor;
+
+            if (current is not null && blank)
+            {
+                // The gap is a blank line the source had. The document states no space
+                // around its paragraphs, so an empty paragraph is the only way to put
+                // the height back — without it the whole page closes up. It stands
+                // midway between the two lines: at either one's own Y the flow's sort
+                // would place it against the wrong neighbour.
+                elements.Add((new WordParagraph(), (TopOf(grouped[index - 1]) + top) / 2));
+            }
+
+            if (current is null || !Nullable.Equals(size, paragraphSize) || blank)
             {
                 Flush();
                 current = new List<WordRun>();
