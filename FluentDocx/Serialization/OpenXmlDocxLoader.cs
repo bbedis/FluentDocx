@@ -931,12 +931,20 @@ internal sealed class StyleInheritance
         // the mark is content — so a mark left unread hands the line to the document's
         // default face at the default size, a different height, and every list line in
         // the document moves with it.
-        var (itemMarkFont, itemMarkSize, itemMarkSizeCs, itemMarkLanguage) =
-            ReadParagraphMark(paragraph.ParagraphProperties);
-        item.MarkFontName = itemMarkFont;
-        item.MarkFontSizePt = itemMarkSize;
-        item.MarkFontSizeCs = itemMarkSizeCs;
-        item.MarkLanguage = itemMarkLanguage;
+        var itemMark = ReadParagraphMark(paragraph.ParagraphProperties);
+        item.MarkFontName = itemMark.FontName;
+        item.MarkFontSizePt = itemMark.FontSize;
+        item.MarkFontSizeCs = itemMark.FontSizeCs;
+        item.MarkLanguage = itemMark.Language;
+        // The record's flags are settled, not stated: false means "not bold here",
+        // which is the same statement as stating nothing, so it reads back as null.
+        item.MarkBold = itemMark.Bold ? true : null;
+        item.MarkItalic = itemMark.Italic ? true : null;
+        item.MarkColor = itemMark.Color;
+        item.MarkUnderline = itemMark.UnderlineStyle
+            ?? (itemMark.Underline ? WordUnderline.Single : null);
+        item.MarkBoldComplexScript = itemMark.BoldCs ? true : null;
+        item.MarkItalicComplexScript = itemMark.ItalicCs ? true : null;
 
         // The runs are read with the paragraph's own main part so a link inside a bullet
         // keeps its URL the way a paragraph's does.
@@ -1368,40 +1376,87 @@ internal sealed class StyleInheritance
     }
 
     /// <summary>
-    /// Reads the paragraph mark's own run properties off <c>w:pPr/w:rPr</c>: the face and
-    /// size the mark line stands at. Shared by the paragraph and the list-item paths so
-    /// both carry the same statement — a mark that is not read hands its line to the
-    /// document's default face, and a line sized that way is a different height.
+    /// Reads the paragraph mark's own run properties off <c>w:pPr/w:rPr</c>. Shared by
+    /// the paragraph and the list-item paths so both carry the same statement — a mark
+    /// that is not read hands its line to the document's default face, and a line sized
+    /// that way is a different height.
     /// </summary>
+    /// <remarks>
+    /// The block is a full run-property block, so it is read into the shape the writer
+    /// already consumes rather than into a list of the four properties it used to keep.
+    /// Reading the face and the size and dropping the weight, the colour and the
+    /// underline lost a statement on every paragraph of a document Word had formatted
+    /// that way — a run-property list that grows by one property each time somebody
+    /// notices one more.
+    /// </remarks>
     /// <returns>
-    /// The face, the size in points, the complex-script size in points and the proofing
-    /// language, each <see langword="null"/> when the mark states nothing of it.
+    /// The mark's formatting, every value <see langword="null"/> or <see langword="false"/>
+    /// when the mark states nothing of it.
     /// </returns>
-    private static (string? FontName, double? FontSizePt, double? FontSizeCs, string? Language)
-        ReadParagraphMark(ParagraphProperties? pPr)
+    private static RunFormatting ReadParagraphMark(ParagraphProperties? pPr)
     {
+        if (pPr?.ParagraphMarkRunProperties is not { } markRPr)
+            return new RunFormatting();
+
         string? fontName = null;
         double? fontSize = null;
         double? fontSizeCs = null;
         string? language = null;
+        var bold = ReadOnOff(markRPr.GetFirstChild<Bold>());
+        var italic = ReadOnOff(markRPr.GetFirstChild<Italic>());
+        var boldCs = ReadOnOff(markRPr.GetFirstChild<BoldComplexScript>());
+        var italicCs = ReadOnOff(markRPr.GetFirstChild<ItalicComplexScript>());
+        WordColor? color = null;
+        WordUnderline? underlineStyle = null;
+        var underlined = false;
 
-        if (pPr?.ParagraphMarkRunProperties is { } markRPr)
+        if (markRPr.GetFirstChild<RunFonts>() is RunFonts markFonts)
+            fontName = markFonts.Ascii?.ToString() ?? markFonts.AsciiTheme?.ToString();
+        if (markRPr.GetFirstChild<FontSize>() is FontSize markSize &&
+            int.TryParse(markSize.Val?.ToString(), out var markHalfPoints))
+            fontSize = markHalfPoints / 2.0;
+        if (markRPr.GetFirstChild<FontSizeComplexScript>() is FontSizeComplexScript markSzCs &&
+            int.TryParse(markSzCs.Val?.ToString(), out var markSzCsHalfPoints))
+            fontSizeCs = markSzCsHalfPoints / 2.0;
+        if (markRPr.GetFirstChild<Languages>() is Languages markLang &&
+            !string.IsNullOrEmpty(markLang.Val?.ToString()))
+            language = markLang.Val!.ToString();
+
+        var ink = markRPr.GetFirstChild<Color>()?.Val?.ToString();
+        if (IsHexColor(ink))
+            color = WordColor.FromHex(ink!);
+
+        if (markRPr.GetFirstChild<Underline>() is Underline markUnderline)
+            (underlined, underlineStyle) = ReadUnderline(markUnderline);
+
+        return new RunFormatting
         {
-            if (markRPr.GetFirstChild<RunFonts>() is RunFonts markFonts)
-                fontName = markFonts.Ascii?.ToString() ?? markFonts.AsciiTheme?.ToString();
-            if (markRPr.GetFirstChild<FontSize>() is FontSize markSize &&
-                int.TryParse(markSize.Val?.ToString(), out var markHalfPoints))
-                fontSize = markHalfPoints / 2.0;
-            if (markRPr.GetFirstChild<FontSizeComplexScript>() is FontSizeComplexScript markSzCs &&
-                int.TryParse(markSzCs.Val?.ToString(), out var markSzCsHalfPoints))
-                fontSizeCs = markSzCsHalfPoints / 2.0;
-            if (markRPr.GetFirstChild<Languages>() is Languages markLang &&
-                !string.IsNullOrEmpty(markLang.Val?.ToString()))
-                language = markLang.Val!.ToString();
-        }
-
-        return (fontName, fontSize, fontSizeCs, language);
+            FontName = fontName,
+            FontSize = fontSize,
+            FontSizeCs = fontSizeCs,
+            Language = language,
+            Bold = bold is true,
+            Italic = italic is true,
+            BoldCs = boldCs is true,
+            ItalicCs = italicCs is true,
+            Color = color,
+            Underline = underlined,
+            UnderlineStyle = underlineStyle,
+        };
     }
+
+    /// <summary>
+    /// Reads one <c>w:u</c>: a missing or <c>single</c> value is a plain line, <c>none</c>
+    /// is an explicit clear, and any other value names a style. The same reading the run
+    /// path makes, spelled once here.
+    /// </summary>
+    private static (bool Underlined, WordUnderline? Style) ReadUnderline(Underline underline) =>
+        underline.Val?.ToString() switch
+        {
+            null or "single" => (true, null),
+            "none" => (false, WordUnderline.None),
+            var value => (true, ParseUnderline(value!)),
+        };
 
     /// <summary>Whether the break is a page break (<c>w:br w:type="page"</c>).</summary>
     private static bool IsPageBreak(Break breakElement) =>
@@ -1490,7 +1545,7 @@ internal sealed class StyleInheritance
         // The paragraph mark's own run properties (w:pPr/w:rPr): the face an empty
         // line or a break's mark line stands at. Read so a blank line stands at the
         // height Word gives it, not at the resolver's default face.
-        var (markFontName, markFontSize, markFontSizeCs, markLanguage) = ReadParagraphMark(pPr);
+        var mark = ReadParagraphMark(pPr);
 
         // Every run the paragraph carries in document order — the runs inside its
         // links included — because a link's run states its own formatting like any
@@ -1710,10 +1765,17 @@ internal sealed class StyleInheritance
             wordParagraph.FontName = fontName;
         }
 
-        wordParagraph.MarkFontName = markFontName;
-        wordParagraph.MarkFontSizePt = markFontSize;
-        wordParagraph.MarkFontSizeCs = markFontSizeCs;
-        wordParagraph.MarkLanguage = markLanguage;
+        wordParagraph.MarkFontName = mark.FontName;
+        wordParagraph.MarkFontSizePt = mark.FontSize;
+        wordParagraph.MarkFontSizeCs = mark.FontSizeCs;
+        wordParagraph.MarkLanguage = mark.Language;
+        wordParagraph.MarkBold = mark.Bold ? true : null;
+        wordParagraph.MarkItalic = mark.Italic ? true : null;
+        wordParagraph.MarkColor = mark.Color;
+        wordParagraph.MarkUnderline = mark.UnderlineStyle
+            ?? (mark.Underline ? WordUnderline.Single : null);
+        wordParagraph.MarkBoldComplexScript = mark.BoldCs ? true : null;
+        wordParagraph.MarkItalicComplexScript = mark.ItalicCs ? true : null;
         wordParagraph.StyleName = styleId;
         wordParagraph.HeadingLevel = headingLevel;
         wordParagraph.Alignment = alignment;
@@ -1862,6 +1924,8 @@ internal sealed class StyleInheritance
         wordRun.Shadow = ReadOnOff(rPr.Shadow);
         wordRun.RightToLeft = ReadOnOff(rPr.RightToLeftText);
         wordRun.ComplexScript = ReadOnOff(rPr.ComplexScript);
+        wordRun.BoldComplexScript = ReadOnOff(rPr.BoldComplexScript);
+        wordRun.ItalicComplexScript = ReadOnOff(rPr.ItalicComplexScript);
         wordRun.SpecVanish = ReadOnOff(rPr.SpecVanish);
         wordRun.SnapToGrid = ReadOnOff(rPr.SnapToGrid);
 

@@ -242,6 +242,112 @@ public sealed class LoaderFidelityTests
         Assert.Equal("gRPC\u00a0retenu\u00a0(Windows)", paragraph.FullText);
     }
 
+    /// <summary>
+    /// The paragraph mark's block is a full run-property block, not only a face and a
+    /// size. The weight, the colour and the underline of the pilcrow travelled with it
+    /// or not at all, and a document Word had formatted that way lost all three on every
+    /// paragraph.
+    /// </summary>
+    [Fact]
+    public void Load_ParagraphMark_KeepsItsWeightColourAndUnderline()
+    {
+        var paragraphs = LoadParagraphs(body =>
+        {
+            body.Append(new Paragraph(
+                new ParagraphProperties(new ParagraphMarkRunProperties(
+                    new RunFonts { Ascii = "Arial" },
+                    new Bold(),
+                    new Color { Val = "333399" },
+                    new Underline { Val = UnderlineValues.Single })),
+                new Run(new Text("text."))));
+        });
+
+        var paragraph = Assert.Single(paragraphs);
+
+        Assert.Equal("Arial", paragraph.MarkFontName);
+        Assert.True(paragraph.MarkBold);
+        Assert.Equal("333399", paragraph.MarkColor?.Hex);
+        Assert.Equal(WordUnderline.Single, paragraph.MarkUnderline);
+        Assert.Null(paragraph.MarkItalic);
+    }
+
+    /// <summary>Loads <paramref name="body"/>, writes it back and returns the written <c>w:pPr</c>.</summary>
+    private static ParagraphProperties RoundTrip(Body body)
+    {
+        using var ms = new MemoryStream();
+        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+        {
+            var mainPart = doc.AddMainDocumentPart();
+            mainPart.Document = new Document(body);
+            mainPart.Document.Save();
+        }
+
+        ms.Seek(0, SeekOrigin.Begin);
+
+        var target = WordDocument.Create();
+        new OpenXmlDocxLoader().Load(target, ms);
+        using (target)
+        {
+            using var output = new MemoryStream();
+            new OpenXmlDocxSerializer().Serialize(target, output);
+            output.Seek(0, SeekOrigin.Begin);
+
+            using var written = WordprocessingDocument.Open(output, false);
+            return written.MainDocumentPart!.Document!
+                .Elements<Body>().Single()
+                .Elements<Paragraph>().Single()
+                .ParagraphProperties!;
+        }
+    }
+
+    /// <summary>The mark's own statements come back out of the package, in schema order.</summary>
+    [Fact]
+    public void RoundTrip_ParagraphMark_StatesWhatTheSourceStated()
+    {
+        var pPr = RoundTrip(new Body(
+            new Paragraph(
+                new ParagraphProperties(new ParagraphMarkRunProperties(
+                    new RunFonts { Ascii = "Arial" },
+                    new Bold(),
+                    new Color { Val = "333399" },
+                    new Underline { Val = UnderlineValues.Single })),
+                new Run(new Text("text.")))));
+
+        var mark = pPr!.ParagraphMarkRunProperties;
+
+        Assert.NotNull(mark);
+
+        // CT_RPr is a sequence: w:b follows w:rFonts, w:color the decorations, w:u the
+        // size. A block written out of order is a document the schema rejects.
+        Assert.Equal(
+            ["rFonts", "b", "color", "u"],
+            mark!.Elements().Select(e => e.LocalName));
+    }
+
+    /// <summary>
+    /// A run's complex-script weight and slant are separate statements from its weight
+    /// and slant: <c>w:bCs</c> and <c>w:iCs</c> are what a right-to-left script takes,
+    /// and Word writes them beside every bold run.
+    /// </summary>
+    [Fact]
+    public void Load_Run_KeepsItsComplexScriptWeightAndSlant()
+    {
+        var paragraphs = LoadParagraphs(body =>
+        {
+            body.Append(new Paragraph(
+                new Run(new RunProperties(
+                    new Bold(),
+                    new BoldComplexScript(),
+                    new ItalicComplexScript()), new Text("text."))));
+        });
+
+        var paragraph = Assert.Single(paragraphs);
+        var run = Assert.Single(paragraph.Runs);
+
+        Assert.True(run.BoldComplexScript);
+        Assert.True(run.ItalicComplexScript);
+    }
+
     /// <summary>A flag carrying an off value says "not here" — it must not inherit the paragraph's.</summary>
     [Fact]
     public void Load_RunWithOffValue_ReadsFalse()

@@ -110,6 +110,25 @@ internal sealed class WordRun
     /// <summary>Whether the text is complex-script (<c>w:cs</c>).</summary>
     public bool? ComplexScript { get; set; }
 
+    /// <summary>
+    /// Whether the text is bold in a complex script (<c>w:bCs</c>), or
+    /// <see langword="null"/> when the run did not say.
+    /// </summary>
+    /// <remarks>
+    /// <c>w:bCs</c> is the complex-script half of <c>w:b</c>: the weight a right-to-left
+    /// script takes while <c>w:cs</c> is on. Word writes it beside every bold run of a
+    /// document that has ever held one, and a round trip that dropped it lost the
+    /// statement for every such run.
+    /// </remarks>
+    public bool? BoldComplexScript { get; set; }
+
+    /// <summary>
+    /// Whether the text is italic in a complex script (<c>w:iCs</c>), or
+    /// <see langword="null"/> when the run did not say. Reads with
+    /// <see cref="BoldComplexScript"/>.
+    /// </summary>
+    public bool? ItalicComplexScript { get; set; }
+
     /// <summary>Whether the text never prints (<c>w:specVanish</c>).</summary>
     public bool? SpecVanish { get; set; }
 
@@ -132,6 +151,7 @@ internal sealed class WordRun
         Emboss.HasValue || Imprint.HasValue || Hidden.HasValue ||
         WebHidden.HasValue || NoProof.HasValue || Outline.HasValue ||
         Shadow.HasValue || RightToLeft.HasValue || ComplexScript.HasValue ||
+        BoldComplexScript.HasValue || ItalicComplexScript.HasValue ||
         SpecVanish.HasValue || SnapToGrid.HasValue;
 
     /// <summary>
@@ -166,6 +186,8 @@ internal sealed class WordRun
         if (source.Shadow.HasValue)          Shadow = source.Shadow;
         if (source.RightToLeft.HasValue)     RightToLeft = source.RightToLeft;
         if (source.ComplexScript.HasValue)   ComplexScript = source.ComplexScript;
+        if (source.BoldComplexScript.HasValue) BoldComplexScript = source.BoldComplexScript;
+        if (source.ItalicComplexScript.HasValue) ItalicComplexScript = source.ItalicComplexScript;
         if (source.SpecVanish.HasValue)      SpecVanish = source.SpecVanish;
         if (source.SnapToGrid.HasValue)      SnapToGrid = source.SnapToGrid;
     }
@@ -201,6 +223,8 @@ internal sealed class WordRun
             Shadow = Shadow,
             RightToLeft = RightToLeft,
             ComplexScript = ComplexScript,
+            BoldComplexScript = BoldComplexScript,
+            ItalicComplexScript = ItalicComplexScript,
             SpecVanish = SpecVanish,
             SnapToGrid = SnapToGrid,
         };
