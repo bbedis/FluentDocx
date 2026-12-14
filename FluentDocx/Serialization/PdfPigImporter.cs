@@ -26,6 +26,14 @@ namespace FluentDocx.Serialization;
 /// exact baseline Y; a paragraph ends at a size change or at a gap wider than the
 /// page's own line pitch; font names carry a six-letter subset tag to strip.
 /// </para>
+/// <para>
+/// The document states no space around its paragraphs. A PDF shows the rendered pitch
+/// and says nothing about the space between paragraphs, so leaving the question to the
+/// package let the template's own ten points after and 1.15 line answer it — space the
+/// source never had. Zero is what the page evidences; the line pitch and the face are
+/// left unstated, because a pitch this engine drew is this engine's convention and not
+/// the source's.
+/// </para>
 /// </remarks>
 internal sealed class PdfPigImporter : IPdfImporter
 {
@@ -129,6 +137,7 @@ internal sealed class PdfPigImporter : IPdfImporter
             elements.AddRange(ReconstructPage(page));
         }
 
+        target.Model.Defaults = new DocumentDefaults(0, 0, null, null, null);
         target.Model.PageWidthPt = current.Width;
         target.Model.PageHeightPt = current.Height;
         target.Model.PageOrientation = current.Width > current.Height
