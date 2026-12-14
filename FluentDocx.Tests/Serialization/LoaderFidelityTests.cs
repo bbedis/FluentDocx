@@ -223,6 +223,25 @@ public sealed class LoaderFidelityTests
         Assert.Equal("A BC", paragraph.FullText);
     }
 
+    /// <summary>
+    /// The strip stops at XML's four whitespace characters. A non-breaking space is not
+    /// one of them however <see cref="char.IsWhiteSpace(char)"/> calls it, and trimming
+    /// it glued the words it separated together on a real CV.
+    /// </summary>
+    [Fact]
+    public void Load_NonBreakingSpaceAtRunEdge_IsKept()
+    {
+        var paragraphs = LoadParagraphs(body =>
+        {
+            body.Append(new Paragraph(
+                new Run(new Text("gRPC")),
+                new Run(new Text("\u00a0retenu\u00a0(Windows)"))));
+        });
+
+        var paragraph = Assert.Single(paragraphs);
+        Assert.Equal("gRPC\u00a0retenu\u00a0(Windows)", paragraph.FullText);
+    }
+
     /// <summary>A flag carrying an off value says "not here" — it must not inherit the paragraph's.</summary>
     [Fact]
     public void Load_RunWithOffValue_ReadsFalse()
