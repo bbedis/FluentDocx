@@ -766,7 +766,13 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
         {
             Space = tabStopTwips.ToString(System.Globalization.CultureInfo.InvariantCulture),
         });
-        sectionProperties.AppendChild(new DocGrid { LinePitch = 360 });
+        // w:docGrid/@w:linePitch — the grid a snap-to-grid paragraph lays out on, in
+        // twips. The section's stated pitch wins, else the document-global one, else
+        // Word's own 18 pt (360 twips). A writer that states its own constant instead
+        // of the source's overrides the grid the source laid out on.
+        var linePitchTwips = (int)Math.Round(
+            (section?.DocGridLinePitchPt ?? model.DocGridLinePitchPt ?? 18) * 20);
+        sectionProperties.AppendChild(new DocGrid { LinePitch = linePitchTwips });
 
         return sectionProperties;
     }

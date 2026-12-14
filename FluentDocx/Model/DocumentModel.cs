@@ -86,6 +86,17 @@ internal sealed class DocumentModel
     /// </remarks>
     public double? TabStopDistancePt { get; set; }
 
+    /// <summary>
+    /// The document grid's line pitch in points (<c>w:docGrid/@w:linePitch</c>), or null
+    /// when nothing states one. A section that states its own outranks it.
+    /// </summary>
+    /// <remarks>
+    /// Word's template default is 18 pt (360 twips); a writer that states its own
+    /// constant instead of the source's overrides the grid a snap-to-grid paragraph
+    /// lays out on.
+    /// </remarks>
+    public double? DocGridLinePitchPt { get; set; }
+
     /// <summary>The watermark configuration, or <see langword="null"/> if none was set.</summary>
     public WordWatermark? Watermark { get; set; }
 
