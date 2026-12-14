@@ -75,6 +75,17 @@ internal sealed class DocumentModel
     /// </summary>
     public double? FooterDistancePt { get; set; }
 
+    /// <summary>
+    /// The document-global default tab stop in points (<c>w:cols/@w:space</c>), or null
+    /// when nothing states one. A section that states its own outranks it.
+    /// </summary>
+    /// <remarks>
+    /// In a single-column section this is the distance every implicit tab lands at —
+    /// Word's own half inch, 36 pt, unless the document says otherwise. A writer that
+    /// states its own constant instead of the source's moves every tab in the document.
+    /// </remarks>
+    public double? TabStopDistancePt { get; set; }
+
     /// <summary>The watermark configuration, or <see langword="null"/> if none was set.</summary>
     public WordWatermark? Watermark { get; set; }
 

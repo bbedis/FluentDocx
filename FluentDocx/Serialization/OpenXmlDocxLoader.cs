@@ -1156,6 +1156,12 @@ internal sealed class StyleInheritance
             section.FooterDistancePt = ReadMarginPoints(pgMar.Footer?.ToString());
         }
 
+        // w:cols/@w:space — the default tab stop. In a single-column section this is
+        // where every implicit tab lands, so a writer that substitutes its own constant
+        // moves every tabbed line in the section.
+        section.TabStopDistancePt =
+            ReadMarginPoints(sectPr.GetFirstChild<Columns>()?.Space?.ToString());
+
         section.HeaderContent = ReadPageContent(mainPart, sectPr.GetFirstChild<HeaderReference>()?.Id);
         section.FooterContent = ReadPageContent(mainPart, sectPr.GetFirstChild<FooterReference>()?.Id);
 
@@ -2435,6 +2441,10 @@ internal sealed class StyleInheritance
             model.HeaderDistancePt = ReadMarginPoints(pgMar.Header?.ToString());
             model.FooterDistancePt = ReadMarginPoints(pgMar.Footer?.ToString());
         }
+
+        // The document-global default tab stop, read the same way — the final sectPr's.
+        model.TabStopDistancePt =
+            ReadMarginPoints(sectPr.GetFirstChild<Columns>()?.Space?.ToString());
     }
 
     #endregion
