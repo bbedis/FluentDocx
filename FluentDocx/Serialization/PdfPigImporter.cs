@@ -764,11 +764,8 @@ internal sealed class PdfPigImporter : IPdfImporter
     ///
     /// <c>MS</c> is deliberately not one of them: a family may genuinely end in it —
     /// TrebuchetMS is the PostScript name of "Trebuchet MS" — and stripping it would
-    /// write a name that is wrong rather than merely unresolved.
-    ///
-    /// shortcut: a two-word PostScript name such as TrebuchetMS stays unresolved and
-    /// substitutes, upgrade to a per-family table if a document renders in a face it
-    /// should not.
+    /// write a name that is wrong rather than merely unresolved. A per-family table
+    /// maps the names that need it.
     /// </summary>
     private static string StripResourceSuffixes(string fontName)
     {
@@ -794,7 +791,7 @@ internal sealed class PdfPigImporter : IPdfImporter
             name = name[..dash];
         }
 
-        return name;
+        return FamilyNames.TryGetValue(name, out var family) ? family : name;
     }
 
     /// <summary>
@@ -809,6 +806,19 @@ internal sealed class PdfPigImporter : IPdfImporter
         ["BoldItalic", "BoldOblique", "Italic", "Oblique", "Bold", "Regular"];
 
     private static readonly string[] FoundrySuffixes = ["MT", "PS", "OT"];
+
+    /// <summary>
+    /// PostScript resource names that map to a different family name. The PDF names
+    /// fonts by their PostScript name, which is not always the family name Word
+    /// recognises — "TrebuchetMS" is the PostScript name of "Trebuchet MS", and
+    /// writing it as the family would leave the face unresolved.
+    /// </summary>
+    private static readonly Dictionary<string, string> FamilyNames = new()
+    {
+        ["TrebuchetMS"] = "Trebuchet MS",
+        ["CourierNew"] = "Courier New",
+        ["TimesNewRoman"] = "Times New Roman",
+    };
 
     /// <summary>
     /// PDFs name subset faces with a six-letter tag and a plus ("AAAAAA+Carlito", §9.5);
