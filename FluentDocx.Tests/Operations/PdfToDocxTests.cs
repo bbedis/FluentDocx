@@ -812,6 +812,50 @@ public sealed class PdfToDocxTests : IDisposable
         Assert.All(plain, run => Assert.Null(run.Bold));
     }
 
+    [Fact]
+    public void LoadPdf_ends_a_paragraph_at_a_gap_wider_than_the_line_pitch()
+    {
+        // A blank line is a whole pitch of nothing, so the gap says the paragraph
+        // ended where the size change could not: the CV's body is one size all the
+        // way down and its paragraphs are told apart by the space between them.
+        var doc = WordDocument.Create();
+        doc.AddParagraph(r => r.FontSize(12).Text("Alpha"));
+        doc.AddParagraph(r => r.FontSize(12).Text(""));
+        doc.AddParagraph(r => r.FontSize(12).Text("Beta"));
+        doc.AddParagraph(r => r.FontSize(12).Text("Gamma"));
+        doc.AddParagraph(r => r.FontSize(12).Text("Delta"));
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(ExportPdf(doc)));
+
+        var paragraphs = reconstructed.Elements.OfType<WordParagraph>().ToList();
+        Assert.Equal(2, paragraphs.Count);
+        Assert.Equal("Alpha", paragraphs[0].FullText);
+        Assert.Contains("Beta", paragraphs[1].FullText);
+        Assert.Contains("Delta", paragraphs[1].FullText);
+    }
+
+    [Fact]
+    public void LoadPdf_states_a_page_boundary_where_the_pdf_ends_a_page()
+    {
+        // The PDF's pages are the only pagination evidence there is. Without stating
+        // them the reconstruction's own reflow runs the rest of the document onto the
+        // page the source ended — a thirteen-page CV came back as nine.
+        var doc = WordDocument.Create();
+        for (var i = 0; i < 150; i++)
+            doc.AddParagraph($"Line {i} of a document long enough to run past a page.");
+
+        var bytes = ExportPdf(doc);
+        int pages;
+        using (var pdf = PdfDocument.Open(new MemoryStream(bytes)))
+            pages = pdf.NumberOfPages;
+
+        Assert.True(pages > 1, "the fixture must span more than one page.");
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(bytes));
+
+        Assert.Equal(pages - 1, reconstructed.Elements.OfType<WordSection>().Count());
+    }
+
     /// <summary>The text of a reconstructed cell — its elements' runs, concatenated.</summary>
     private static string CellText(WordCell cell) =>
         string.Concat(cell.Elements.OfType<WordParagraph>().SelectMany(p => p.Runs).Select(r => r.Text));

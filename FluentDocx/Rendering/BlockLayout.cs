@@ -203,7 +203,7 @@ internal sealed class BlockLayout : IElementVisitor
     /// </summary>
     /// <param name="elements">The section's elements, in order.</param>
     /// <param name="geometry">The geometry the section states.</param>
-    /// <returns>The blocks, appended to the ones already laid.</returns>
+    /// <returns>The blocks this call added, in order — the ones already laid stay laid.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="elements"/> is null.</exception>
     internal IReadOnlyList<LayoutBlock> LayoutRange(IReadOnlyList<WordElement> elements, PageGeometry geometry)
     {
@@ -211,6 +211,12 @@ internal sealed class BlockLayout : IElementVisitor
         ArgumentNullException.ThrowIfNull(geometry);
 
         _geometry = geometry;
+
+        // The caller appends what comes back to the blocks it already holds, so the
+        // return is this range's alone: handing back the whole accumulated list made a
+        // second section re-append the first one's, and a third re-append both — the
+        // page count grew with the square of the section count.
+        var laid = _blocks.Count;
 
         foreach (var element in elements)
         {
@@ -223,7 +229,7 @@ internal sealed class BlockLayout : IElementVisitor
             element.Accept(this, null);
         }
 
-        return _blocks;
+        return _blocks.GetRange(laid, _blocks.Count - laid);
     }
 
     /// <inheritdoc/>
