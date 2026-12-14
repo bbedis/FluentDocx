@@ -514,6 +514,74 @@ public sealed class PdfToDocxTests : IDisposable
     }
 
     [Fact]
+    public void LoadPdf_reads_the_bullet_levels_from_their_indent()
+    {
+        // The level is geometric: the markers' X clusters into ranks and the hanging
+        // gap puts the text one gap past the bullet — the CV's page 2 states three
+        // levels at +18/+54/+90 pt and the import wrote one flat indent for all.
+        // The last two lines are the guard's case: a line beginning with the letter
+        // 'o' is prose, not a marker — at the column's left edge ("octobre 2025") or
+        // wrapped at a bullet's column ("operations", the 'o' unbroken by a space).
+        var bytes = BuildPdfWithBullets();
+
+        using var reconstructed = WordDocument.LoadPdf(new MemoryStream(bytes));
+
+        var items = reconstructed.Elements.OfType<WordListItem>().ToList();
+        Assert.Equal(3, items.Count);
+        Assert.Equal(new[] { 0, 1, 2 }, items.Select(item => item.IndentLevel));
+        Assert.Equal(new double?[] { 36, 72, 90 }, items.Select(item => item.LeftIndent));
+        Assert.All(items, item => Assert.Equal(18.0, item.HangingIndent));
+
+        var paragraphs = reconstructed.Elements.OfType<WordParagraph>().ToList();
+        Assert.Equal(2, paragraphs.Count);
+        Assert.Equal("octobre 2025", paragraphs[0].FullText);
+        Assert.Equal("operations logistiques.", paragraphs[1].FullText);
+    }
+
+    /// <summary>
+    /// A minimal PDF with three markers at three indents and one prose line at the
+    /// column's left edge — the bullet-levels slice needs the geometry the Skia
+    /// exporter does not draw (it states no per-level offset). The text is never
+    /// escaped (test-only, plain ASCII).
+    /// </summary>
+    private static byte[] BuildPdfWithBullets()
+    {
+        var stream = string.Join("\n", new[]
+        {
+            "BT /F1 12 Tf 90 700 Td (o First level.) Tj ET",
+            "BT /F1 12 Tf 126 686 Td (o Second level.) Tj ET",
+            "BT /F1 12 Tf 144 672 Td (o Third level.) Tj ET",
+            "BT /F1 12 Tf 72 658 Td (octobre 2025) Tj ET",
+            "BT /F1 10 Tf 108 630 Td (operations logistiques.) Tj ET",
+        });
+
+        var objs = new[]
+        {
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            $"<< /Length {Encoding.UTF8.GetByteCount(stream)} >>\nstream\n{stream}\nendstream",
+        };
+
+        var sb = new StringBuilder("%PDF-1.4\n");
+        var offsets = new List<int>();
+        for (var i = 0; i < objs.Length; i++)
+        {
+            offsets.Add(Encoding.UTF8.GetByteCount(sb.ToString()));
+            sb.Append(i + 1).Append(" 0 obj\n").Append(objs[i]).Append("\nendobj\n");
+        }
+
+        var xrefPos = Encoding.UTF8.GetByteCount(sb.ToString());
+        sb.Append("xref\n0 ").Append(objs.Length + 1).Append("\n0000000000 65535 f \n");
+        foreach (var off in offsets)
+            sb.Append(off.ToString("D10")).Append(" 00000 n \n");
+        sb.Append("trailer\n<< /Size ").Append(objs.Length + 1)
+            .Append(" /Root 1 0 R >>\nstartxref\n").Append(xrefPos).Append("\n%%EOF");
+        return Encoding.UTF8.GetBytes(sb.ToString());
+    }
+
+    [Fact]
     public void LoadPdf_recovers_numbered_items()
     {
         var doc = WordDocument.Create();
