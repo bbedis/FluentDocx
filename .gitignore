@@ -83,3 +83,6 @@ Tmp*.cs
 *~
 *.swp
 *.swo
+
+## Graphify knowledge-graph output (local, rebuilt on demand)
+graphify-out/
