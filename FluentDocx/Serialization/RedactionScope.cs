@@ -4,10 +4,19 @@ using FluentDocx.Model;
 
 /// <summary>One piece of text a redactor may clear: what it reads as, and how it is replaced.</summary>
 /// <remarks>
+/// <para>
 /// A paragraph or bullet is matched on its whole text (every run joined) and the replacement
-/// lands on its first run, the rest emptied — the text survives, the formatting of the runs
-/// after the first does not. That is the right trade for redaction: the secret is gone, and
-/// what remains reads as one span.
+/// lands on its first run, the rest emptied — the text survives, and what remains reads as one
+/// span carrying that first run's formatting.
+/// </para>
+/// <para>
+/// The collapse is the security-correct half of the trade and it is not negotiable: a secret
+/// split across two runs is caught here and would be missed by redacting each run on its own.
+/// What it costs is visible — the text that survives a <c>RegexRedactor</c> pass takes the
+/// first run's weight and colour rather than each span's own, because the replacement is one
+/// string and no run boundary can be read back out of it. Preserving both would need a redactor
+/// that replaces spans rather than whole carriers, which is a different contract.
+/// </para>
 /// </remarks>
 internal sealed record RedactionTarget(string Text, Action<string> Set);
 

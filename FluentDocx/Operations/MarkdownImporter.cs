@@ -18,9 +18,11 @@ using InlineBuffer = ImportMapping.InlineBuffer;
 /// is a dependency here rather than a hand-rolled scanner.
 /// </summary>
 /// <remarks>
-/// Raw HTML in either position is skipped and recorded rather than fed through
-/// <see cref="HtmlImporter"/> — a decision, not a default, and a one-line change if a
-/// caller asks for it.
+/// Raw HTML is skipped rather than fed through <see cref="HtmlImporter"/> — a decision, not a
+/// default, and a one-line change if a caller asks for it. The two positions are not the same
+/// loss: a raw HTML <em>block</em> holds words the model has nowhere to put, so it is named in
+/// <see cref="WordDocument.LoadIssues"/>; a raw HTML <em>span</em> holds only tags, and the
+/// words between them arrive as ordinary text, so nothing is lost and nothing is named.
 /// </remarks>
 internal static class MarkdownImporter
 {
@@ -254,8 +256,7 @@ internal static class MarkdownImporter
     /// </summary>
     private static Collected CollectItem(Scope scope, ListItemBlock item)
     {
-        var runs = new InlineBuffer();
-        var images = new List<string>();
+        var blocks = new List<Collected>();
 
         foreach (var block in item)
         {
@@ -267,33 +268,45 @@ internal static class MarkdownImporter
                 continue;
             }
 
-            if (block is not (LeafBlock or CodeBlock))
+            // A code block is a leaf block too, so it is told apart first: its content is its
+            // raw lines rather than an inline. A leaf block stating no inline — raw HTML, a
+            // thematic break — is named rather than read as the text it is not, and so is
+            // anything else with nowhere to sit in one list item.
+            switch (block)
             {
-                Record(scope, $"markdown/list: a {block.GetType().Name} inside a list item is not mapped, dropped");
-                continue;
-            }
+                case CodeBlock code:
+                    blocks.Add(new Collected(CodeRuns(code.Lines.ToSlice().ToString()), []));
+                    break;
 
+                case LeafBlock { Inline: not null } leaf:
+                    blocks.Add(CollectRuns(scope, leaf.Inline));
+                    break;
+
+                default:
+                    Record(scope, $"markdown/list: a {block.GetType().Name} inside a list item is not mapped, dropped");
+                    break;
+            }
+        }
+
+        // One list item is one paragraph in the model, so the break between the item's own
+        // blocks is a line break — what a hard break in a line becomes on the way out. The
+        // runs are appended as built: a run restated property by property is a property the
+        // restatement can leave out.
+        var runs = new InlineBuffer();
+        var images = new List<string>();
+        foreach (var collected in blocks)
+        {
             if (runs.Runs.Count > 0)
             {
                 runs.Add("\n", default);
             }
 
-            // A code block first: it is a leaf block too, and its content is its raw lines
-            // rather than an inline.
-            switch (block)
+            foreach (var run in collected.Runs)
             {
-                case CodeBlock code:
-                    foreach (var run in CodeRuns(code.Lines.ToSlice().ToString()))
-                    {
-                        runs.Add(run.Text, new RunState { FontName = MonospaceFamily });
-                    }
-
-                    break;
-
-                case LeafBlock leaf:
-                    CollectInline(scope, runs, images, leaf.Inline);
-                    break;
+                runs.AddRun(run);
             }
+
+            images.AddRange(collected.Images);
         }
 
         return new Collected(runs.Runs, images);

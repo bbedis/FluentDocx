@@ -442,15 +442,19 @@ public class MarkdownToDocxTests
         Assert.Equal("Courier New", item.Runs[^1].FontName);
     }
 
-    [Fact]
-    public void FromMarkdown_UnmappableBlockInsideListItem_IsRecorded()
+    [Theory]
+    // A table inside an item has nowhere to sit — a list item is one paragraph — and raw HTML
+    // and a thematic break are leaf blocks stating no inline content, so read as text they
+    // would have been dropped without a word. All three are named.
+    [InlineData("- text\n\n  | a | b |\n  |---|---|\n  | 1 | 2 |\n", "Table")]
+    [InlineData("- text\n\n  <!-- note -->\n", "HtmlBlock")]
+    [InlineData("- text\n\n  ---\n", "ThematicBreakBlock")]
+    public void FromMarkdown_UnmappableBlockInsideListItem_IsRecorded(string markup, string kind)
     {
-        // A table inside an item has nowhere to sit — a list item is one paragraph — so the
-        // block is named rather than walked past.
-        var doc = WordDocument.FromMarkdown("- text\n\n  | a | b |\n  |---|---|\n  | 1 | 2 |\n");
+        var doc = WordDocument.FromMarkdown(markup);
 
         Assert.Single(doc.Elements.OfType<WordListItem>());
-        Assert.Contains(doc.LoadIssues, issue => issue.Contains("Table", StringComparison.Ordinal));
+        Assert.Contains(doc.LoadIssues, issue => issue.Contains(kind, StringComparison.Ordinal));
     }
 
     [Fact]

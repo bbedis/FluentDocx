@@ -145,8 +145,14 @@ internal static class ImportMapping
         try
         {
             var baseFull = Path.GetFullPath(baseFolder);
+            // A folder that already is a root ends in its separator, so appending one would
+            // make a prefix no path beneath it can start with — "/" plus "/" is "//".
+            var prefix = baseFull.EndsWith(Path.DirectorySeparatorChar)
+                ? baseFull
+                : baseFull + Path.DirectorySeparatorChar;
+
             full = Path.GetFullPath(Path.Combine(baseFull, src));
-            if (!full.StartsWith(baseFull + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            if (!full.StartsWith(prefix, StringComparison.Ordinal))
             {
                 refusal = "a src that normalises outside the input's folder";
                 return false;
@@ -357,6 +363,13 @@ internal static class ImportMapping
         private readonly List<WordRun> _runs = [];
 
         public List<WordRun> Runs => _runs;
+
+        /// <summary>
+        /// Appends a run already built, keeping the formatting it states. Merging one block's
+        /// runs into another's through <see cref="Add"/> would restate every property the run
+        /// carries, and a property left out of the restatement is a property lost.
+        /// </summary>
+        public void AddRun(WordRun run) => _runs.Add(run);
 
         public void Add(string value, RunState state)
         {
