@@ -1,4 +1,5 @@
 using FluentDocx.Model;
+using FluentDocx.Operations;
 
 namespace FluentDocx.Tests.Operations;
 
@@ -413,6 +414,117 @@ public class MarkdownToDocxTests
     {
         Assert.Throws<ArgumentNullException>(() => WordDocument.FromMarkdown(null!));
         Assert.Throws<ArgumentNullException>(() => WordDocument.LoadMarkdown((Stream)null!));
+    }
+
+    #endregion
+
+    #region A review found these — the losses were silent
+
+    [Fact]
+    public void FromMarkdown_LooseListItem_KeepsEveryBlockOfTheItem()
+    {
+        // A blank line makes the item loose, and a loose item holds two blocks. One list item
+        // is one paragraph in the model, so the break between them is a line break.
+        var doc = WordDocument.FromMarkdown("- first\n\n  second\n");
+
+        var item = Assert.Single(doc.Elements.OfType<WordListItem>());
+        Assert.Equal("first\nsecond", item.FullText);
+        Assert.Empty(doc.LoadIssues);
+    }
+
+    [Fact]
+    public void FromMarkdown_CodeBlockInsideListItem_IsReadAsMonospace()
+    {
+        var doc = WordDocument.FromMarkdown("- text\n\n  ```\n  var x = 1;\n  ```\n");
+
+        var item = Assert.Single(doc.Elements.OfType<WordListItem>());
+        Assert.Contains("var x = 1;", item.FullText, StringComparison.Ordinal);
+        Assert.Equal("Courier New", item.Runs[^1].FontName);
+    }
+
+    [Fact]
+    public void FromMarkdown_UnmappableBlockInsideListItem_IsRecorded()
+    {
+        // A table inside an item has nowhere to sit — a list item is one paragraph — so the
+        // block is named rather than walked past.
+        var doc = WordDocument.FromMarkdown("- text\n\n  | a | b |\n  |---|---|\n  | 1 | 2 |\n");
+
+        Assert.Single(doc.Elements.OfType<WordListItem>());
+        Assert.Contains(doc.LoadIssues, issue => issue.Contains("Table", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void FromMarkdown_ListItemHoldingOnlyASublist_DoesNotRepeatTheSublistsWords()
+    {
+        // The parent states nothing of its own; reading down into the nested list would have
+        // written "sub" as the parent's text as well, so it came out twice.
+        var doc = WordDocument.FromMarkdown("-   - sub\n- top\n");
+
+        Assert.Equal(["", "sub", "top"], doc.Elements.OfType<WordListItem>().Select(item => item.FullText).ToArray());
+        Assert.Equal([0, 1, 0], doc.Elements.OfType<WordListItem>().Select(item => item.IndentLevel).ToArray());
+    }
+
+    [Fact]
+    public void FromMarkdown_TableCell_KeepsItsRuns()
+    {
+        // A cell's runs are what the serializer writes when its elements are populated, so a
+        // link's target and a span's weight survive into the cell.
+        var doc = WordDocument.FromMarkdown("| a | b |\n|---|---|\n| [x](https://e.com) | `c` |\n");
+
+        var cell = doc.Elements.OfType<WordTable>().Single().Rows[1].Cells[0];
+        var paragraph = Assert.Single(cell.Elements.OfType<WordParagraph>());
+
+        Assert.Equal("x", paragraph.FullText);
+        Assert.Equal("https://e.com", paragraph.Runs[0].HyperlinkUrl);
+        Assert.Equal("Courier New", doc.Elements.OfType<WordTable>().Single().Rows[1].Cells[1].Elements
+            .OfType<WordParagraph>().Single().Runs[0].FontName);
+    }
+
+    [Fact]
+    public void FromMarkdown_ImageInATableCell_FollowsTheTable()
+    {
+        // shortcut: a cell's picture cannot be written inside the cell — ToCellImage is a
+        // placeholder — so it follows the table rather than landing ahead of it.
+        var doc = WordDocument.FromMarkdown("| a |\n|---|\n| ![logo](data:image/png;base64,"
+            + Convert.ToBase64String(MinimalPng) + ") |\n");
+
+        var kinds = doc.Elements.Select(element => element.GetType()).ToArray();
+
+        // The table comes first, the picture after it — not the other way round.
+        Assert.Equal([typeof(WordTable), typeof(WordImage)], kinds);
+        Assert.Equal(MinimalPng, Assert.Single(doc.Elements.OfType<WordImage>()).Data);
+    }
+
+    [Fact]
+    public void FromMarkdown_HighlightOutsideTheEnumeration_StatesNothing()
+    {
+        // Enum.TryParse reads "1" as a member's number and "Black,White" as a combination of
+        // two. Neither is a highlight, so neither is one.
+        Assert.False(ImportMapping.TryHighlight("1", out _));
+        Assert.False(ImportMapping.TryHighlight("Black,White", out _));
+        Assert.False(ImportMapping.TryHighlight("   ", out _));
+        Assert.True(ImportMapping.TryHighlight(" yellow ", out var highlight));
+        Assert.Equal(WordHighlight.Yellow, highlight);
+    }
+
+    [Fact]
+    public void TryReadImageData_LeadingWhitespace_ResolvesTheSameSrcItClassified()
+    {
+        // The classification trimmed the src and the path was built from the untrimmed one, so
+        // the file was reported missing.
+        var folder = Path.Combine(Path.GetTempPath(), $"fluentdocx-trim-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            File.WriteAllBytes(Path.Combine(folder, "logo.png"), MinimalPng);
+
+            Assert.True(ImportMapping.TryReadImageData("  logo.png", folder, out var data, out _));
+            Assert.Equal(MinimalPng, data);
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
     }
 
     #endregion

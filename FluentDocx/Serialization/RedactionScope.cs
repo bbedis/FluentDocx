@@ -60,8 +60,12 @@ internal static class RedactionScope
                 yield return new RedactionTarget(item.FullText, value =>
                 {
                     item.Text = value;
-                    foreach (var run in item.Runs.Skip(1))
-                        run.Text = string.Empty;
+
+                    // The serializer writes an item's runs when it has any and its Text only
+                    // when it has none, so setting Text alone would leave the secret in the
+                    // written document for a run-backed item.
+                    foreach (var (run, index) in item.Runs.Select((run, index) => (run, index)))
+                        run.Text = index == 0 ? value : string.Empty;
                 });
                 break;
 

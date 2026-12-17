@@ -1,7 +1,8 @@
 # HTML and Markdown → DOCX — a plan
 
-**Date:** 2026-12-17. **Status:** complete — slices 1–6 built, 173 import tests, 1428 + 55 green,
-97.45% line coverage. **Branch:** `feature/html-md-to-docx`.
+**Date:** 2026-12-17. **Status:** complete and merged on main (PR #10) — slices 1–6 built plus the
+ten losses a review of the PR found, all ten closed; 181 import tests, 1437 + 55 green, 97.47% line
+coverage. **Branch:** `feature/html-md-to-docx`, deleted after the merge.
 
 ---
 

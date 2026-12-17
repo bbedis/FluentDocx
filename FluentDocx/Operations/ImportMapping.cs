@@ -92,7 +92,11 @@ internal static class ImportMapping
             return false;
         }
 
-        if (src!.TrimStart().StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+        // Trimmed once, here: IsBesideTheInput classifies the trimmed text and the path
+        // below is built from this one, so the two cannot disagree about the same src.
+        src = src.Trim();
+
+        if (src.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
         {
             var comma = src.IndexOf(',');
             if (comma < 0)
@@ -141,7 +145,7 @@ internal static class ImportMapping
         try
         {
             var baseFull = Path.GetFullPath(baseFolder);
-            full = Path.GetFullPath(Path.Combine(baseFull, src!));
+            full = Path.GetFullPath(Path.Combine(baseFull, src));
             if (!full.StartsWith(baseFull + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             {
                 refusal = "a src that normalises outside the input's folder";
@@ -308,18 +312,22 @@ internal static class ImportMapping
     public static bool TryHighlight(string? name, out WordHighlight? highlight)
     {
         highlight = null;
-        if (string.IsNullOrEmpty(name))
+        if (string.IsNullOrWhiteSpace(name))
         {
             return false;
         }
 
-        if (Enum.TryParse(name, ignoreCase: true, out WordHighlight parsed))
+        // Enum.TryParse would also read "1" as a member's number and "Black,White" as a
+        // combination of two, neither of which a highlight is — so the name has to be one
+        // the enumeration actually spells.
+        var spelling = name.Trim();
+        if (!Enum.GetNames<WordHighlight>().Contains(spelling, StringComparer.OrdinalIgnoreCase))
         {
-            highlight = parsed;
-            return true;
+            return false;
         }
 
-        return false;
+        highlight = Enum.Parse<WordHighlight>(spelling, ignoreCase: true);
+        return true;
     }
 
     /// <summary>

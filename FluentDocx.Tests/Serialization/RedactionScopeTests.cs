@@ -97,6 +97,22 @@ public class RedactionScopeTests : IDisposable
     }
 
     [Fact]
+    public void Redact_RunBackedBullet_TextGoneFromTheWrittenFile()
+    {
+        // The serializer writes an item's runs when it has any and its Text only when it has
+        // none, so a bullet imported with runs kept its secret in the written document until
+        // the runs were redacted too.
+        var path = Path.Combine(_root, Guid.NewGuid().ToString("N") + ".docx");
+        var doc = WordDocument.FromMarkdown("- bullet SECRET\n");
+
+        doc.Redact(s => s.Contains("SECRET"));
+        doc.SaveAs(path);
+
+        var reloaded = WordDocument.Load(path);
+        Assert.Equal(string.Empty, reloaded.Elements.OfType<WordListItem>().Single().FullText);
+    }
+
+    [Fact]
     public void Redact_HeaderAndFooter_Cleared()
     {
         var doc = WordDocument.Create()
