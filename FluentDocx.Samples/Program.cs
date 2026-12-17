@@ -754,6 +754,35 @@ Console.WriteLine(
     $"LoadPdfAsync: {fromPdfAsync.Elements.Count} elements reconstructed.");
 
 // ---------------------------------------------------------------------------
+//  31. HTML and Markdown → DOCX — read a document back in (FR-25)
+// ---------------------------------------------------------------------------
+// The two names cannot be merged: Load* takes a file or bytes, From* takes markup
+// in hand, and a path and a markup string are both a string — sniffing content to
+// tell them apart would be a silent fallback.
+doc.AddHeading("HTML and Markdown import (FR-25)", 2);
+
+using var fromHtmlFile = WordDocument.LoadHtml(Out("converted.html"));
+using var fromHtmlText = WordDocument.FromHtml("<h1>Imported</h1><p>With <strong>bold</strong>.</p>");
+using var fromMarkdownFile = WordDocument.LoadMarkdown(Out("converted.md"));
+using var fromMarkdownText = WordDocument.FromMarkdown("# Imported\n\n- a bullet\n");
+
+// Load routes by extension, so the same two files reach the same importers.
+using var routed = WordDocument.Load(Out("converted.md"));
+
+// What the markup could not carry is recorded rather than dropped silently.
+var untrusted = WordDocument.FromHtml("""
+    <p>a</p>
+    <img src="https://example.com/a.png" />
+    <script>alert(1)</script>
+    """);
+
+Console.WriteLine(
+    $"Import: HTML {fromHtmlFile.Elements.Count} elements from a file, " +
+    $"{fromHtmlText.Elements.Count} from text; Markdown {fromMarkdownFile.Elements.Count} " +
+    $"from a file, {fromMarkdownText.Elements.Count} from text; Load routed " +
+    $"{routed.Elements.Count}; the untrusted document recorded {untrusted.LoadIssues.Count} issue(s).");
+
+// ---------------------------------------------------------------------------
 //  Done. `using` disposes every document above.
 // ---------------------------------------------------------------------------
 bare.Dispose();

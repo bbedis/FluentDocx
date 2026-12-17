@@ -14,7 +14,8 @@ namespace FluentDocx.Serialization;
 public interface IDocxRedactor
 {
     /// <summary>
-    /// Redacts (clears) paragraph/bullet/number text matching the selector on a document.
+    /// Redacts (clears) the document's text matching the selector — paragraphs, bullets,
+    /// table cells, headers and footers, notes, comments and every other text carrier.
     /// </summary>
     void Redact(WordDocument document, System.Func<string, bool> selector);
 }

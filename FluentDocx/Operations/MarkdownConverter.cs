@@ -33,8 +33,35 @@ internal static class MarkdownConverter
         return sb.ToString().TrimEnd('\n') + (sb.Length > 0 ? "\n" : string.Empty);
     }
 
+    /// <summary>
+    /// The characters that carry Markdown meaning: a backslash, the code and emphasis
+    /// delimiters, the link and token delimiters, the heading and image starts, the
+    /// table pipe, and the angle brackets a renderer would pass through as HTML.
+    /// </summary>
+    private const string MarkdownSpecials = "\\`*_{}[]#!|<>";
+
+    /// <summary>
+    /// Escapes every Markdown-significant character in <paramref name="text"/>, so
+    /// document content renders as content — a <c>*</c> in a CV is a star, not the
+    /// start of emphasis.
+    /// </summary>
+    private static string Escape(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return text;
+
+        var sb = new StringBuilder(text.Length + 16);
+        foreach (var c in text)
+        {
+            if (MarkdownSpecials.Contains(c))
+                sb.Append('\\');
+            sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
     private static string EscapeCell(string text)
-        => text.Replace("|", "\\|").Replace("\r\n", "<br>").Replace("\n", "<br>");
+        => Escape(text).Replace("\r\n", "<br>").Replace("\n", "<br>");
 
     /// <summary>The visitor that writes Markdown into the document's StringBuilder.</summary>
     private sealed class BodyVisitor(StringBuilder sb) : IElementVisitor
@@ -87,6 +114,10 @@ internal static class MarkdownConverter
         {
             if (string.IsNullOrEmpty(text))
                 return text;
+
+            // Escape first: the markers below are ours, the content's own
+            // significance is neutralised.
+            text = Escape(text);
 
             var lead = text.Length - text.TrimStart().Length;
             var trail = text.Length - text.TrimEnd().Length;
@@ -148,16 +179,18 @@ internal static class MarkdownConverter
         public void Visit(WordHyperlink hyperlink, IRenderTarget? target)
         {
             _numberedCounter = 0;
-            sb.AppendLine($"[{hyperlink.Text}]({hyperlink.Url})");
+            // shortcut: the URL is emitted as stated — a URL carrying ) or ( would
+            // end the link early; escaping it would change the destination.
+            sb.AppendLine($"[{Escape(hyperlink.Text)}]({hyperlink.Url})");
             sb.AppendLine();
         }
 
         public void Visit(WordListItem listItem, IRenderTarget? target)
         {
             if (listItem.IsNumbered)
-                sb.AppendLine($"{++_numberedCounter}. {listItem.Text}");
+                sb.AppendLine($"{++_numberedCounter}. {Escape(listItem.Text)}");
             else
-                sb.AppendLine($"- {listItem.Text}");
+                sb.AppendLine($"- {Escape(listItem.Text)}");
         }
 
         /// <summary>Ends the document: nothing is open in Markdown between blocks.</summary>
@@ -169,13 +202,16 @@ internal static class MarkdownConverter
         public void Visit(WordField field, IRenderTarget? target)
         {
             _numberedCounter = 0;
+            // shortcut: field text is not escaped — the placeholders are this
+            // converter's own markup, and a resolved value is a date, a name or
+            // a URL, none of which the renderer treats as markup in practice.
             AppendLine(FieldText.Of(field));
         }
 
         public void Visit(WordBookmark bookmark, IRenderTarget? target)
         {
             _numberedCounter = 0;
-            AppendLine(bookmark.Text);
+            AppendLine(Escape(bookmark.Text));
         }
 
         public void Visit(WordFootnote footnote, IRenderTarget? target)
@@ -183,42 +219,43 @@ internal static class MarkdownConverter
             _numberedCounter = 0;
             // Markdown has no page-bottom note area — same inline rendering as the PDF.
             var number = footnote.ReferenceNumber > 0 ? footnote.ReferenceNumber : ++_footnoteCounter;
-            AppendLine($"{number}. {footnote.Text}");
+            AppendLine($"{number}. {Escape(footnote.Text)}");
         }
 
         public void Visit(WordEndnote endnote, IRenderTarget? target)
         {
             _numberedCounter = 0;
             var number = endnote.ReferenceNumber > 0 ? endnote.ReferenceNumber : ++_endnoteCounter;
-            AppendLine($"{number}. {endnote.Text}");
+            AppendLine($"{number}. {Escape(endnote.Text)}");
         }
 
         public void Visit(WordComment comment, IRenderTarget? target)
         {
             _numberedCounter = 0;
-            var author = string.IsNullOrWhiteSpace(comment.Author) ? null : $" — {comment.Author}";
-            AppendLine($"[comment{author}] {comment.Text}");
+            var author = string.IsNullOrWhiteSpace(comment.Author) ? null : $" — {Escape(comment.Author)}";
+            AppendLine($"[comment{author}] {Escape(comment.Text)}");
         }
 
         public void Visit(WordContentControl control, IRenderTarget? target)
         {
             _numberedCounter = 0;
-            var label = string.IsNullOrWhiteSpace(control.Alias) ? control.Tag : $"{control.Tag} — {control.Alias}";
-            AppendLine($"[{label}] {control.Text}");
+            var tag = Escape(control.Tag);
+            var label = string.IsNullOrWhiteSpace(control.Alias) ? tag : $"{tag} — {Escape(control.Alias)}";
+            AppendLine($"[{label}] {Escape(control.Text)}");
         }
 
         public void Visit(WordTableOfContents toc, IRenderTarget? target)
         {
             _numberedCounter = 0;
-            AppendLine(toc.Placeholder ?? "Table of contents.");
+            AppendLine(Escape(toc.Placeholder ?? "Table of contents."));
         }
 
         public void Visit(WordRevision revision, IRenderTarget? target)
         {
             _numberedCounter = 0;
-            var author = string.IsNullOrWhiteSpace(revision.Author) ? null : $" — {revision.Author}";
+            var author = string.IsNullOrWhiteSpace(revision.Author) ? null : $" — {Escape(revision.Author)}";
             var kind = revision.Kind == WordRevisionKind.Insertion ? "insertion" : "deletion";
-            AppendLine($"[{kind}{author}] {revision.Text}");
+            AppendLine($"[{kind}{author}] {Escape(revision.Text)}");
         }
 
         private void AppendLine(string text)

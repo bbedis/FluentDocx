@@ -4,8 +4,8 @@ using FluentDocx.Serialization;
 namespace FluentDocx.Tests.Serialization;
 
 /// <summary>
-/// Targeted tests for RegexRedactor — the single biggest coverage gap (0%).
-/// Note: Redact() ignores the selector param, only uses regex matching.
+/// Targeted tests for RegexRedactor — the selector decides which text is considered,
+/// the regex decides what of it is removed.
 /// </summary>
 public class RegexRedactorTests
 {
@@ -22,16 +22,40 @@ public class RegexRedactorTests
         Assert.Throws<ArgumentNullException>(() => redactor.Redact(null!, _ => true));
     }
 
-    /// <summary>Null selector is ignored — the loop runs with regex match only.</summary>
+    /// <summary>Null selector throws — the same contract the other redactors keep.</summary>
     [Fact]
-    public void Redact_NullSelector_PassesThrough()
+    public void Redact_NullSelector_Throws()
     {
-        var doc = WordDocument.Create();
         var redactor = new RegexRedactor(@"\d+");
+        Assert.Throws<ArgumentNullException>(() => redactor.Redact(WordDocument.Create(), null!));
+    }
 
-        // Null selector: the loop runs with no elements — no crash.
-        redactor.Redact(doc, null!);
-        Assert.Empty(doc.Elements);
+    /// <summary>A pathological pattern hits the match timeout instead of hanging forever.</summary>
+    [Fact]
+    public void Redact_PathologicalPattern_TimesOut()
+    {
+        // (a+)+$ backtracks catastrophically on a long run of a's followed by a non-match.
+        var redactor = new RegexRedactor(@"(a+)+$", TimeSpan.FromMilliseconds(100));
+        var doc = WordDocument.Create().AddParagraph(new string('a', 40) + "!");
+
+        Assert.Throws<System.Text.RegularExpressions.RegexMatchTimeoutException>(
+            () => redactor.Redact(doc, _ => true));
+    }
+
+    /// <summary>The selector filters: only text it accepts is redacted, even when the pattern matches.</summary>
+    [Fact]
+    public void Redact_SelectorFilters_OnlyAcceptedRedacted()
+    {
+        var doc = WordDocument.Create()
+            .AddParagraph("Salary 123 here")
+            .AddParagraph("Count 456 here");
+
+        var redactor = new RegexRedactor(@"\d+");
+        redactor.Redact(doc, text => text.Contains("Salary"));
+
+        var paras = doc.Elements.OfType<WordParagraph>().ToList();
+        Assert.Equal("Salary  here", paras[0].Text);   // accepted + matched → digits gone
+        Assert.Equal("Count 456 here", paras[1].Text); // pattern matched but selector said no
     }
 
     /// <summary>Regex matches WordParagraph text — text gets redacted.</summary>
@@ -140,9 +164,9 @@ public class RegexRedactorTests
         Assert.Equal("Item ", item.Text);  // "456" removed → "Item " (one trailing space)
     }
 
-    /// <summary>Both paragraph types — all processed regardless of selector.</summary>
+    /// <summary>A selector that accepts nothing redacts nothing — the filter is honoured.</summary>
     [Fact]
-    public void Redact_SelectiveFilterIgnored_AllRedacted()
+    public void Redact_SelectorRejectsAll_NothingRedacted()
     {
         var doc = WordDocument.Create()
             .AddParagraph("Keep me")
@@ -150,12 +174,11 @@ public class RegexRedactorTests
             .AddBullet("Also redact");
 
         var redactor = new RegexRedactor(@"\d+");
-        // Selector returns false for all — but regex still runs.
         redactor.Redact(doc, _ => false);
 
         var paras = doc.Elements.OfType<WordParagraph>().ToList();
-        Assert.Equal("Keep me", paras[0].Text);   // No digits → unchanged
-        Assert.Equal("Redact  here", paras[1].Text);    // "123" removed
+        Assert.Equal("Keep me", paras[0].Text);
+        Assert.Equal("Redact 123 here", paras[1].Text); // selector said no → untouched
     }
 
     /// <summary>Pattern matches multiple occurrences — all replaced.</summary>

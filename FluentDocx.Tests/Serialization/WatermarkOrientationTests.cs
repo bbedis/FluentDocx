@@ -184,6 +184,28 @@ public class WatermarkOrientationTests
     }
 
     [Fact]
+    public void SetWatermark_InjectsExactlyOneBgAndWatermark()
+    {
+        var doc = WordDocument.Create().SetWatermark("DRAFT");
+        var bytes = SerializeDocx(doc);
+        using var mem = new MemoryStream(bytes);
+        using var wordDoc = WordprocessingDocument.Open(mem, false);
+
+        // The removal path parses the XML and drops any pre-existing
+        // <w:bg>/<w:watermark> before adding its own — count instead of
+        // "has", so a second injection would fail here.
+        var bgCount = 0;
+        var watermarkCount = 0;
+        foreach (var el in wordDoc.MainDocumentPart!.Document!.Body!.Descendants())
+        {
+            if (el.LocalName == "bg") bgCount++;
+            if (el.LocalName == "watermark") watermarkCount++;
+        }
+        Assert.Equal(1, bgCount);
+        Assert.Equal(1, watermarkCount);
+    }
+
+    [Fact]
     public void NoWatermark_NoBackgroundInjectedinSectPr()
     {
         var doc = WordDocument.Create();

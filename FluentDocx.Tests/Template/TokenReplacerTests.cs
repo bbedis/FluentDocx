@@ -30,7 +30,7 @@ public class TokenReplacerTests
     }
 
     [Fact]
-    public void Replace_SkipsElementsThatAreNotParagraphs()
+    public void Replace_SkipsElementsThatAreNotTextCarriers()
     {
         // A table among the elements must not break the walk, and must not be substituted.
         var doc = WordDocument.Create()
@@ -42,6 +42,30 @@ public class TokenReplacerTests
 
         Assert.Equal("value", doc.Elements.OfType<WordParagraph>().Single().Text);
         Assert.Equal("{{Name}}", doc.Elements.OfType<WordTable>().Single().Rows[0].Cells[0].Text);
+    }
+
+    [Fact]
+    public void Replace_SubstitutesABulletAndANumberedItemToken()
+    {
+        var doc = WordDocument.Create()
+            .AddBullet("Hello, {{Name}}!")
+            .AddNumber("Item {{N}}");
+
+        TokenReplacer.Replace(doc, "Name", "World");
+        TokenReplacer.Replace(doc, "N", "1");
+
+        Assert.Equal("Hello, World!", doc.Elements.OfType<WordListItem>().First(i => !i.IsNumbered).FullText);
+        Assert.Equal("Item 1", doc.Elements.OfType<WordListItem>().First(i => i.IsNumbered).FullText);
+    }
+
+    [Fact]
+    public void Replace_NullValue_RemovesTheBulletToken()
+    {
+        var doc = WordDocument.Create().AddBullet("a{{X}}b");
+
+        TokenReplacer.Replace(doc, "X", null);
+
+        Assert.Equal("ab", doc.Elements.OfType<WordListItem>().Single().FullText);
     }
 
     [Fact]

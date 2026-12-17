@@ -13,8 +13,8 @@ public sealed class WordHyperlink : WordElement
     internal override void ApplyTo(DocumentModel target) =>
         target.Add(new WordHyperlink(Text, Url));
 
-    /// <summary>Display text shown to the user.</summary>
-    public string Text { get; }
+    /// <summary>Display text shown to the user. Settable inside the assembly so redaction can clear it.</summary>
+    public string Text { get; internal set; }
 
     /// <summary>The external URL this hyperlink resolves to.</summary>
     public string Url { get; }

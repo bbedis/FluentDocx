@@ -516,6 +516,48 @@ in the target format render as inline markers, the same way the PDF path renders
 them. What each format cannot state (alignment, colour, page breaks in Markdown;
 the watermark in HTML) is dropped by statement, documented on `ToHtml`/`ToMarkdown`.
 
+### Import — HTML and Markdown into a document
+
+The same two formats read back in (FR-25). Six methods, each taking a file, a stream
+or markup in hand:
+
+```csharp
+var doc  = WordDocument.LoadHtml("report.html");   // or LoadHtml(stream)
+var doc2 = WordDocument.FromHtml(html);            // markup in hand
+var md   = WordDocument.LoadMarkdown("notes.md");  // or LoadMarkdown(stream)
+var md2  = WordDocument.FromMarkdown(markdown);
+```
+
+`Load(path)` and `LoadAsync(path)` route by extension — `.docx` loads as it always
+did, `.html`/`.htm` and `.md`/`.markdown` import. `Load(stream)` has no extension to
+route on and stays `.docx`. The two names cannot be merged: a path and a markup string
+are both a `string`, and sniffing content to tell them apart would be a silent
+fallback. There are no async variants — parsing is CPU work, and `LoadAsync(path)`
+routes.
+
+The mapping covers what the model can state: headings, paragraphs, flow containers,
+rules, bulleted and numbered lists with nesting, monospace code, tables with
+`colspan`/`rowspan` and a repeat header, hyperlinks, images, document properties from
+`title`/`meta`, and six inline CSS properties in HTML. Malformed markup imports
+best-effort rather than throwing. What the markup could not carry is recorded once per
+kind in `LoadIssues` rather than dropped silently:
+
+```csharp
+foreach (var issue in doc.LoadIssues)
+    Console.WriteLine(issue);   // "html/img: the src names a URL or an absolute path, …"
+```
+
+**Images are the trust boundary.** An image comes from a `data:` URI or from a
+scheme-less relative path resolved against **the input file's folder**. Absolute
+paths, `file:` URLs, a path normalising outside that folder, and every network scheme
+are refused and recorded: an import performs no fetch and reads nothing outside the
+input's folder. A stream or text input states no folder, so a relative `src` is
+recorded rather than resolved against the working directory. `javascript:`,
+`vbscript:` and `data:` link hrefs become their text with no anchor.
+
+`ToHtml()` → `FromHtml` → `ToHtml()` is byte-identical, so our own output comes back
+as our own output.
+
 ### Conversion — DOCX to image
 
 `ToImages()` draws the document as PNGs, one per page (v7 §G.2). These are the PDF
@@ -622,6 +664,10 @@ FluentDocx has exactly **five** dependencies, all free under permissive licenses
 - **`PdfPig`** 0.1.16 — Apache-2.0; PDF → `.docx` reconstruction (`LoadPdf`, v7 §G.1). Stops
   behind the `IPdfImporter` seam (public contract, internal implementation) — no `PdfPig` type
   crosses the public boundary. Pinned: pre-1.0.
+- **`AngleSharp`** 1.11.1 — MIT; HTML → `.docx` import (FR-25). A spec-compliant HTML5 parser that
+  throws nothing on malformed input. No `AngleSharp` type crosses the public boundary.
+- **`Markdig`** 1.6.0 — MIT; Markdown → `.docx` import (FR-25). One `UseAdvancedExtensions`
+  pipeline. No `Markdig` type crosses the public boundary.
 
 `Bogus` is test-only (never referenced by a shipped assembly);
 `BenchmarkDotNet` is permitted but not yet added.
@@ -641,7 +687,8 @@ controls, table of contents, section breaks, images, hyperlinks, lists, named
 styles, document properties, a template engine (token replace, `{{#each}}`/`{{#if}}`
 blocks, schema inspection, batch merge), document operations (merge, split, compare,
 tracked changes, redaction), **deterministic output**, **HTML/Markdown conversion**
-(v7 §F), and **PDF → DOCX reconstruction** (`LoadPdf`, v7 §G.1 — slice 1 on
+(v7 §F), **HTML/Markdown import** (`LoadHtml`/`FromHtml`/`LoadMarkdown`/`FromMarkdown`, FR-25),
+and **PDF → DOCX reconstruction** (`LoadPdf`, v7 §G.1 — slice 1 on
 `feature/g1-pdf-to-docx`). The python-docx formatting-property gaps are closed (v7 §D3/§D4) — the measured comparison, and the
 architectural tail it deliberately deferred, are in `docs/features-gap-python-docx.md`
 — and saves are byte-reproducible (v7 §E.0).

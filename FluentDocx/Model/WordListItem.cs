@@ -203,6 +203,63 @@ public sealed class WordListItem : WordElement
     /// <summary>The line spacing rule stated with <see cref="LineSpacing"/>, or null.</summary>
     public WordLineSpacingRule? LineSpacingRule { get; set; }
 
+    /// <summary>
+    /// Substitutes <paramref name="token"/> with <paramref name="replacement"/>, across
+    /// whatever runs the text happens to be split into. A <see langword="null"/>
+    /// replacement removes the token.
+    /// </summary>
+    /// <remarks>
+    /// The same mechanics as <see cref="WordParagraph.ReplaceText"/>: a writer fragments
+    /// text across runs as it likes, so a token can arrive split in two — this joins,
+    /// substitutes and hands the text back across the original spans. Only run text
+    /// changes; the numbering, the indent and the runs' formatting stay where they were.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="token"/> is null.</exception>
+    public void ReplaceText(string token, string? replacement)
+    {
+        ArgumentNullException.ThrowIfNull(token);
+        var value = replacement ?? string.Empty;
+
+        if (!string.IsNullOrEmpty(Text) && Text.Contains(token))
+            Text = Text.Replace(token, value);
+
+        ReplaceAcrossRuns(token, value);
+    }
+
+    /// <summary>
+    /// Substitutes within the item's runs, then redistributes the substituted text back
+    /// across the same spans, proportionally.
+    /// </summary>
+    private void ReplaceAcrossRuns(string token, string replacement)
+    {
+        var runs = _runs.ToList();
+        var combined = string.Concat(runs.Select(r => r.Text));
+        if (!combined.Contains(token))
+            return;
+
+        var replaced = combined.Replace(token, replacement);
+
+        var index = 0;
+        foreach (var run in runs)
+        {
+            var span = Math.Min(replaced.Length - index, run.Text.Length);
+            if (span > 0)
+            {
+                run.Text = replaced.Substring(index, span);
+                index += span;
+            }
+            else
+            {
+                run.Text = string.Empty;
+            }
+        }
+
+        // A substitution can lengthen the text past what the original spans covered;
+        // whatever is left over belongs to the last run.
+        if (index < replaced.Length && runs.Count > 0)
+            runs[runs.Count - 1].Text += replaced.Substring(index);
+    }
+
     internal WordListItem(string text, bool isNumbered)
     {
         Text = text ?? string.Empty;
