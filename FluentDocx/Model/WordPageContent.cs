@@ -36,12 +36,12 @@ internal sealed class WordPageContent
     public WordPageContent(PageContentAlignment alignment, IReadOnlyList<WordPageContentItem> items)
     {
         Alignment = alignment;
-        Items = items;
+        Items = items.ToList();
     }
 
     /// <summary>The alignment applied to the whole header/footer. Defaults to left.</summary>
     public PageContentAlignment Alignment { get; }
 
-    /// <summary>The text spans and fields, in order.</summary>
-    public IReadOnlyList<WordPageContentItem> Items { get; }
+    /// <summary>The text spans and fields, in order. Mutable so redaction can replace a span.</summary>
+    internal List<WordPageContentItem> Items { get; }
 }

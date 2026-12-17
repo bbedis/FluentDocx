@@ -337,6 +337,47 @@ public class TemplateEngineTests
 
     #endregion
 
+    #region List items
+
+    [Fact]
+    public void Token_InABullet_ResolvesAgainstTheData()
+    {
+        var doc = WordDocument.Create();
+        doc.AddBullet("Name: {{Title}}");
+
+        doc.ApplyTemplate(new Data("Report", true, []));
+
+        Assert.Equal("Name: Report", doc.Elements.OfType<WordListItem>().Single().FullText);
+    }
+
+    [Fact]
+    public void Each_BodyWithABullet_ResolvesPerItem()
+    {
+        // Blocks stay paragraph-level; the list item inside the body is content,
+        // and its token resolves against each repeated item.
+        var doc = WordDocument.Create();
+        doc.AddParagraph("{{#each Rows}}");
+        doc.AddBullet("{{Label}}");
+        doc.AddParagraph("{{/each}}");
+
+        doc.ApplyTemplate(new Data("", true, [new Row("a"), new Row("b")]));
+
+        Assert.Equal(["a", "b"], doc.Elements.OfType<WordListItem>().Select(i => i.FullText));
+    }
+
+    [Fact]
+    public void Inspect_BulletToken_IsReported()
+    {
+        var doc = WordDocument.Create();
+        doc.AddBullet("Name: {{Title}}");
+
+        var schema = doc.InspectTemplate();
+
+        Assert.Contains("Title", schema.Tokens);
+    }
+
+    #endregion
+
     #region Integration
 
     [Fact]

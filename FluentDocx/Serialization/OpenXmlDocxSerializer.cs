@@ -275,14 +275,22 @@ public sealed class OpenXmlDocxSerializer : IDocxSerializer
   </w:txbx>
 </w:watermark>";
 
+            // Neither <w:bg> nor <w:watermark> is a schema element, so there is no typed
+            // SDK class to remove — but the old ones are removed by parsing the XML, not
+            // by matching text shapes: a Word-authored <w:bg> with its attributes in any
+            // order (or without w:color at all) is removed exactly like ours is.
+            var wml = System.Xml.Linq.XNamespace.Get("http://schemas.openxmlformats.org/wordprocessingml/2006/main");
             foreach (var sectPr in body.Descendants<SectionProperties>())
             {
-                var oldXml = sectPr.OuterXml;
-                // Remove any existing watermark/bg to allow overwriting.
-                var cleaned = System.Text.RegularExpressions.Regex.Replace(oldXml, @"<w:watermark[^>]*/?>[\s\S]*?</w:watermark>|<w:watermark[^>]*/>", "");
-                cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"<w:bg\s+w:color=""[^""]*""\s*/>", "");
-                // Append background color and watermark before </w:sectPr>.
-                sectPr.InnerXml = cleaned.Replace("</w:sectPr>", bgXml + "\n" + watermarkXml + "</w:sectPr>");
+                var xml = System.Xml.Linq.XDocument.Parse(sectPr.OuterXml);
+                var root = xml.Root!;
+                foreach (var old in root.Elements(wml + "bg").ToList())
+                    old.Remove();
+                foreach (var old in root.Elements(wml + "watermark").ToList())
+                    old.Remove();
+                root.Add(System.Xml.Linq.XDocument.Parse(bgXml).Root!);
+                root.Add(System.Xml.Linq.XDocument.Parse(watermarkXml).Root!);
+                sectPr.InnerXml = root.ToString();
             }
         }
 

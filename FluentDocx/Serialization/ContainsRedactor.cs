@@ -3,7 +3,7 @@ namespace FluentDocx.Serialization;
 using FluentDocx.Model;
 
 /// <summary>
-/// Redacts paragraphs where text contains the selector substring.
+/// Redacts document text where the selector matches.
 /// </summary>
 public sealed class ContainsRedactor : IDocxRedactor
 {
@@ -13,12 +13,10 @@ public sealed class ContainsRedactor : IDocxRedactor
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(selector);
 
-        foreach (var element in document.Model.Elements)
+        foreach (var target in RedactionScope.Carriers(document))
         {
-            if (element is WordParagraph para && !string.IsNullOrEmpty(para.Text) && selector(para.Text))
-                para.Text = string.Empty;
-            else if (element is WordListItem item && !string.IsNullOrEmpty(item.Text) && selector(item.Text))
-                item.Text = string.Empty;
+            if (selector(target.Text))
+                target.Set(string.Empty);
         }
     }
 }

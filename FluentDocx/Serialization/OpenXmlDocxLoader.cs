@@ -38,7 +38,7 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         // save. Load used to drop them — ExtractProperties existed and was tested,
         // but Load never called it, so a loaded document came back with empty metadata.
         try { ReadPackageProperties(target.Model.Properties, doc); }
-        catch { /* Best-effort: an unreadable properties block leaves the model's defaults. */ }
+        catch (Exception ex) { target.Model.LoadIssues.Add($"properties: {ex.Message}"); }
 
         var mainPart = doc.MainDocumentPart;
         if (mainPart?.Document?.Body == null)
@@ -57,7 +57,7 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         // otherwise re-save the document under Word's template defaults, and a source
         // whose w:pPrDefault is empty would come back carrying spacing it never stated.
         try { target.Model.Defaults = ReadDocumentDefaults(mainPart.StyleDefinitionsPart?.Styles); }
-        catch { /* Best-effort: an unreadable defaults block leaves the model's null. */ }
+        catch (Exception ex) { target.Model.LoadIssues.Add($"defaults: {ex.Message}"); }
 
         // Resolve note text once per load so a w:footnoteReference / w:endnoteReference
         // in the body can be turned back into a model element.
@@ -70,7 +70,7 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
         // and margins. Loaded into the model so a renderer can honour them; absent
         // elements leave the model's nulls in place — "unset" stays "unset".
         try { ExtractPageSetup(target, mainPart); }
-        catch { /* Best-effort: a document without readable geometry still loads. */ }
+        catch (Exception ex) { target.Model.LoadIssues.Add($"page setup: {ex.Message}"); }
 
         // One pass over the body's children in document order: a document whose
         // paragraphs and tables interleave must load interleaved, so the extraction
@@ -114,14 +114,14 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
                         break;
                 }
             }
-            catch { /* Best-effort: skip failing elements. */ }
+            catch (Exception ex) { target.Model.LoadIssues.Add($"body/{element.LocalName}: {ex.Message}"); }
         }
 
         // Named styles last: the body has to be read first for the references to
         // collect, and a document whose styles part is unreadable still loads — the
         // paragraphs keep whatever the runs state directly.
         try { RegisterReferencedStyles(target, doc); }
-        catch { /* Best-effort: a document without readable styles still loads. */ }
+        catch (Exception ex) { target.Model.LoadIssues.Add($"styles: {ex.Message}"); }
     }
 
     /// <summary>
@@ -155,9 +155,9 @@ public sealed class OpenXmlDocxLoader : IDocxLoader
                 model.PreservePart(key, buffer.ToArray());
             }
         }
-        catch
+        catch (Exception ex)
         {
-            /* Best-effort: an unreadable package still loads via the SDK. */
+            model.LoadIssues.Add($"package: {ex.Message}");
         }
     }
 

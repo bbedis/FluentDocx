@@ -836,4 +836,73 @@ public class OpenXmlDocxLoaderEdgeTests
 
         Assert.NotEmpty(target.Elements);
     }
+
+    /// <summary>
+    /// A clean load records no issues — the list exists to say what was skipped,
+    /// and a document that reads whole skips nothing.
+    /// </summary>
+    [Fact]
+    public void Load_CleanDocument_LoadIssuesEmpty()
+    {
+        using var ms = new MemoryStream();
+        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+        {
+            var mainPart = doc.AddMainDocumentPart();
+            mainPart.Document = new Document(new Body(
+                new Paragraph(new Run(new Text("clean") { Space = SpaceProcessingModeValues.Preserve }))));
+            mainPart.Document.Save();
+        }
+        ms.Seek(0, SeekOrigin.Begin);
+
+        var target = WordDocument.Create();
+        new OpenXmlDocxLoader().Load(target, ms);
+
+        Assert.Empty(target.LoadIssues);
+        Assert.Single(target.Elements.OfType<WordParagraph>());
+    }
+
+    /// <summary>
+    /// A corrupt core-properties part does not sink the load: the SDK reads what it
+    /// can and the body still arrives. (The loader's skip recording is exercised by
+    /// <see cref="Load_CleanDocument_LoadIssuesEmpty"/>; every read in the loader is
+    /// null-guarded, so no natural input reaches a catch — the recording is verified
+    /// by review, not by a firing case.)
+    /// </summary>
+    [Fact]
+    public void Load_CorruptCoreProperties_StillLoads()
+    {
+        using var ms = new MemoryStream();
+        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+        {
+            var mainPart = doc.AddMainDocumentPart();
+            mainPart.Document = new Document(new Body(
+                new Paragraph(new Run(new Text("body survives") { Space = SpaceProcessingModeValues.Preserve }))));
+            mainPart.Document.Save();
+        }
+
+        // Replace docProps/core.xml with bytes that are not XML, zip still valid.
+        using var corrupted = new MemoryStream();
+        ms.Seek(0, SeekOrigin.Begin);
+        using (var sourceZip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Read))
+        using (var targetZip = new System.IO.Compression.ZipArchive(corrupted, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var entry in sourceZip.Entries)
+            {
+                var newEntry = targetZip.CreateEntry(entry.FullName);
+                using var from = entry.Open();
+                using var to = newEntry.Open();
+                if (entry.FullName == "docProps/core.xml")
+                    to.Write(System.Text.Encoding.UTF8.GetBytes("<not xml"));
+                else
+                    from.CopyTo(to);
+            }
+        }
+        corrupted.Seek(0, SeekOrigin.Begin);
+
+        var target = WordDocument.Create();
+        new OpenXmlDocxLoader().Load(target, corrupted);
+
+        Assert.Single(target.Elements.OfType<WordParagraph>());
+        Assert.Equal("body survives", target.Elements.OfType<WordParagraph>().Single().FullText);
+    }
 }

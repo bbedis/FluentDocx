@@ -53,6 +53,12 @@ These are not requirements with alternatives — they are the ground the library
   | `HarfBuzzSharp` | MIT | 15.0.0.100 | the shaping engine (transitive) |
   | `BenchmarkDotNet` | MIT | — | benchmarks — **test-only** |
   | `Bogus` | MIT | 35.6.5 | fake CV data — **test-only** |
+  | `AngleSharp` | MIT | 1.11.1 | HTML → `.docx` import (FR-25) |
+  | `Markdig` | MIT | 1.6.0 | Markdown → `.docx` import (FR-25) |
+
+  Both markup rows are the amendment FR-25's plan requires, and each became real in the slice that
+  landed its code; the version recorded is the one `dotnet restore` resolves, not the one nuget.org
+  advertised when the plan was written. A package is never in this table ahead of its code.
 
 - **NFR-3 Clean boundary.** No public API signature leaks Open XML SDK, PdfPig, SkiaSharp or
   SkiaSharp.HarfBuzz types. The in-memory document model is the public surface; converter
@@ -94,6 +100,9 @@ These are not requirements with alternatives — they are the ground the library
 - `WordDocument.Create()`, `Create(path)`, both with an `EngineOptions` overload.
 - `WordDocument.Load(path)`, `Load(stream)`, `LoadAsync(path)` — load an existing `.docx`
   into the model; all with an `EngineOptions` overload.
+- `Load(path)` and `LoadAsync(path)` **route by extension**: `.docx` → the DOCX loader,
+  `.html`/`.htm` → the HTML importer, `.md`/`.markdown` → the Markdown importer (FR-25); an
+  unrecognised extension throws. `Load(stream)` has no extension to route on and stays `.docx`.
 - `Save()`, `SaveAs(path)`, `SavePdf(path)` and `SaveAsync()`/`SaveAsAsync`/`SavePdfAsync`.
   Routing is by extension (`.docx` → serializer, `.pdf` → exporter); `SavePdf` forces PDF.
 
@@ -106,6 +115,8 @@ These are not requirements with alternatives — they are the ground the library
    a limitation. *(PersistenceTests, LoaderFidelityTests, PackagePreservationTests)*
 3. Async variants complete with the same result as their sync counterparts and return
    `Task`. *(WordDocumentAsyncTests, MergeAsyncCoverageTests)*
+4. `Load("report.html")` and `Load("notes.md")` import instead of failing oddly; an
+   unrecognised extension still throws; `Load(stream)` remains `.docx`-only. *(ImportRoutingTests)*
 
 ### FR-02 Paragraphs and runs
 
@@ -511,6 +522,69 @@ section labels from data (`CvSectionLabels`).
    CvClassicTemplateWorkflowTests, CvFidelityTests, CvIntegrationTests,
    SectionedTemplateTests, TimelineTemplateTests)*
 
+### FR-25 HTML and Markdown import — *built*
+
+Plan: `docs/superpowers/plans/2026-12-17-fluentdocx-html-md-to-docx.md`. Six methods, no seam —
+both parsers are `internal` and no parser type reaches a public signature (NFR-3), so these take no
+`EngineOptions` parameter:
+
+- `LoadHtml(path)`, `LoadHtml(stream)`, `FromHtml(html)` — **built**
+- `LoadMarkdown(path)`, `LoadMarkdown(stream)`, `FromMarkdown(markdown)` — **built**
+
+`Load*` takes a file or bytes; `From*` takes markup in hand — a path and a markup string are both
+`string`, and telling them apart by sniffing content is the silent fallback FR-01 rules out. No
+async variants: parsing is CPU work, and `LoadAsync(path)` routes (FR-01).
+
+- **HTML** is parsed by a spec-compliant HTML5 parser: any markup is accepted, malformed markup
+  recovers without throwing, and the mapping covers what the model can state — headings `h1`–`h9`,
+  paragraphs, flow containers (`div`/`section`/`article`/`main`), `hr` → `WordRule`, `ul`/`ol`/`li`
+  → list items with nesting as `IndentLevel`, `pre`/`code` → monospace, `table` with
+  `colspan`/`rowspan` and a `thead` → repeat header, `a[href]` → hyperlink (run-level inside a
+  block, a document element when it stands in the flow), `br` → `w:br`, `img` → `WordImage`,
+  `title`/`meta` → document properties, and `style="page-break-before:always"` → a section break.
+  Inline tags (`b`/`strong`, `i`/`em`, `u`/`ins`, `s`/`del`, `code`/`kbd`, `sup`/`sub`, `mark`,
+  `font[color]`, `span[style]`) compose into run formatting, and a block's own `style` reaches the
+  runs it holds; the `style` attribute is read for six properties and nothing else — `text-align`,
+  `font-weight`, `font-style`, `text-decoration`, `color`, `background-color`. `small` states no
+  size: a relative size has no absolute meaning without the base it scales from, and the document
+  states no base.
+- **Markdown** is parsed to an AST and mapped to the same target: ATX headings, paragraphs,
+  bullet/ordered lists with nesting, blockquotes, fenced and indented code, thematic breaks, pipe
+  tables, links, images, emphasis (`DelimiterCount` 1/2/3+ → italic/bold/both, `~~` → strike), code
+  spans, line breaks, autolinks and HTML entities.
+- **Images** come from a `data:` URI or a scheme-less relative path resolved against the input
+  file's folder. Absolute paths, `file:` URLs, a path normalising outside that folder, and every
+  non-`data:` scheme are refused and recorded — an import performs **no network fetch** and cannot
+  read the caller's disk by walking `..`. A stream or text input has no folder, so a relative `src`
+  is recorded rather than resolved against the working directory.
+- **Link schemes** `javascript:`, `vbscript:` and `data:` become their text with no anchor, the
+  same allowlist the outbound converter applies, through one shared guard so the two directions
+  cannot drift.
+- **What is dropped is recorded**, once per kind, in `LoadIssues` — the loader's own idiom:
+  script/style/nav/form/SVG/comments, CSS classes and layout. A blockquote's implied indent is not
+  recorded and not stated: CSS's 40 px is a browser's number, not a document's.
+
+**Acceptance criteria**
+
+1. Every element and every formatting property above lands in the model and survives a
+   save → load cycle. *(HtmlToDocxTests, MarkdownToDocxTests)*
+2. `ToHtml()` → `FromHtml` → `ToHtml()` is **byte-identical** to the first output for a document
+   stating everything `ToHtml` can state; `ToMarkdown()` → `FromMarkdown` → `ToMarkdown()`
+   preserves the element census, Markdown having dropped alignment and colour by statement (FR-20).
+   *(HtmlToDocxTests.ToHtml_ThenFromHtml_ThenToHtml_IsTheSameDocument — built, and measured
+   byte-identical on a real 45 KB document)*
+3. `Load`/`LoadAsync` route an `.html`/`.htm`/`.md`/`.markdown` path to the right importer; an
+   unrecognised extension still throws. *(ImportRoutingTests)*
+4. Importing untrusted markup reads nothing outside the input's folder and fetches nothing: a
+   `data:` image embeds, a relative one resolves, an absolute or `..`-escaping one is refused and
+   recorded, and a malformed document imports best-effort with its issues recorded rather than
+   throwing. *(HtmlToDocxTests, MarkdownToDocxTests)*
+
+**Measured, not assumed** (plan §7.7): the import's *rendered* layout drifts from the source
+document's, and every cause is outbound — `HtmlConverter` states no paragraph spacing, no page
+geometry, no table borders and no column widths, and it never nests a `<ul>` inside an `<li>`. The
+fixed point of criterion 2 is about what `ToHtml` *can* state, and it closes exactly.
+
 ---
 
 ## 5. PDF export engine (the Skia path)
@@ -544,6 +618,7 @@ Absence here is a decision, not an oversight.
 | Absolute positioning, text boxes, vector shapes | Not a layout engine |
 | Embedded (XAdES-style) signatures | Out of scope by decision (§E) |
 | Legacy form fields (`w:ffData`) | Content controls are the ECMA-376 standard; a second deprecated path would double the DOM surface |
+| CSS-driven layout on import (classes, stylesheets, the cascade, `float`/`flex`/`grid`) | A browser's job, not a document's. Six inline properties are read (FR-25); a document whose formatting lives in CSS classes imports as plain text — correct, and why dropped kinds are recorded rather than guessed |
 
 ## 7. Recorded limitations
 
@@ -567,6 +642,15 @@ Stated deviations — known, measured, and accepted until a decision says otherw
    Lato — re-pointing them is a visual decision, not a consequence of bundling.
 8. **Font metrics**: Skia's line metrics differ from Word's in ways confirmed unbounded —
    the per-face line-metrics table (§23 of the Phase G plan) is deferred by decision.
+9. **HTML/Markdown import (FR-25)** — a blockquote's implied indent is not stated, and Markdown
+   records that it did (`markdown/quote:`); a nested table travels as the cell's own element on the
+   way in but the **loader** flattens it into the cell's text on the way back, so the import writes
+   one and the read does not reconstruct it; `<small>` states
+   no size; raw HTML inside Markdown is skipped rather than mapped through the HTML importer; there
+   is no YAML/TOML front matter → properties; code is monospaced with a family the package does not
+   ship, so it substitutes (FR-22); a table imported from HTML states no borders and no column
+   widths, so it looks like any other table built here rather than like the browser's default; and
+   a nested list arrives flat, because `HtmlConverter` never nests one on the way out.
 
 ## 8. Verification map
 
@@ -598,6 +682,7 @@ Requirement → the test classes that verify it. A requirement with no row is no
 | FR-22 fonts | BundledFontsTests, SkiaFontResolverTests |
 | FR-23 engine options | EngineOptionsTests |
 | FR-24 CvStudio | CvClassicTemplateTests, CvClassicTemplateWorkflowTests, CvFidelityTests, CvIntegrationTests, SectionedTemplateTests, TimelineTemplateTests |
+| FR-25 HTML & Markdown import | HtmlToDocxTests, MarkdownToDocxTests, ImportMappingTests, ImportRoutingTests |
 | NFR-3 clean boundary | PublicBoundaryTests |
 | PDF engine | SkiaPdfExporterTests, PageComposerTests, PageGeometryTests, BlockLayoutTests, TextLineLayoutTests, SkiaTextMeasurerTests, SkiaCanvasRendererTests, TableLayoutTests, SkiaPdfRoundTripTests, RunResolverTests, DriverRetargetTests |
 | Loader & serializer | OpenXmlDocxLoaderTests, OpenXmlDocxLoaderEdgeTests, OpenXmlDocxSerializerTests, DefaultTemplateTests, LoaderInterfaceTests |

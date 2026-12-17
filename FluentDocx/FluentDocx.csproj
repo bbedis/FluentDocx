@@ -24,6 +24,7 @@
          DocumentFormat.OpenXml (MIT) for .docx; SkiaSharp (MIT) for .pdf — the Skia
          layout engine replaced the QuestPDF exporter in v7 Phase G task 5. -->
     <PackageReference Include="DocumentFormat.OpenXml" Version="3.5.1" />
+    <PackageReference Include="Markdig" Version="1.6.0" />
     <!-- v7 Phase E: CMS/PKCS#7 digital signatures (MIT, Microsoft first-party). -->
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="11.0.0" />
     <!-- v7 Phase G: the Skia PDF layout engine (SKDocument.CreatePdf writes vector PDF;
@@ -39,6 +40,10 @@
          reconstruction consumes; it stops at Operations/PdfToDocxConverter (internal),
          so no PdfPig type appears in a public signature. Pinned — PdfPig is pre-1.0. -->
     <PackageReference Include="PdfPig" Version="0.1.16" />
+    <!-- FR-25: HTML -> DOCX. AngleSharp (MIT) is a spec-compliant HTML5 parser, so
+         malformed markup recovers instead of throwing. It stops at Operations/HtmlImporter
+         (internal), so no AngleSharp type appears in a public signature. -->
+    <PackageReference Include="AngleSharp" Version="1.11.1" />
   </ItemGroup>
 
   <ItemGroup>

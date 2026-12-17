@@ -64,16 +64,24 @@ internal static class TemplateEngine
 
         foreach (var element in document.Elements)
         {
-            if (element is not WordParagraph paragraph)
+            // Blocks are paragraph-level; a list item states tokens only.
+            string text = element switch
+            {
+                WordParagraph paragraph => paragraph.FullText,
+                WordListItem item => item.FullText,
+                _ => string.Empty,
+            };
+            if (text.Length == 0)
                 continue;
 
-            var text = paragraph.FullText;
+            if (element is WordParagraph)
+            {
+                foreach (Match match in EachOpen.Matches(text))
+                    Add(loops, match.Groups["name"].Value);
 
-            foreach (Match match in EachOpen.Matches(text))
-                Add(loops, match.Groups["name"].Value);
-
-            foreach (Match match in IfOpen.Matches(text))
-                Add(conditionals, match.Groups["name"].Value);
+                foreach (Match match in IfOpen.Matches(text))
+                    Add(conditionals, match.Groups["name"].Value);
+            }
 
             foreach (Match match in Token.Matches(text))
                 Add(tokens, match.Groups["name"].Value);
@@ -111,6 +119,14 @@ internal static class TemplateEngine
 
         for (var i = 0; i < elements.Count; i++)
         {
+            // A list item carries tokens but never opens a block — blocks are
+            // paragraph-level — so it resolves and moves on.
+            if (elements[i] is WordListItem listItem)
+            {
+                result.Add(ResolveTokens(listItem, scope));
+                continue;
+            }
+
             if (elements[i] is not WordParagraph paragraph)
             {
                 result.Add(elements[i]);
@@ -231,19 +247,39 @@ internal static class TemplateEngine
     }
 
     /// <summary>
-    /// Resolves every bound token in <paramref name="paragraph"/>. Unbound names are left
+    /// Resolves every bound token in a paragraph or a list item. Unbound names are left
     /// alone, so the output shows what did not fill.
     /// </summary>
-    private static WordElement ResolveTokens(WordParagraph paragraph, TemplateScope scope)
+    private static WordElement ResolveTokens(WordElement element, TemplateScope scope)
     {
-        foreach (Match match in Token.Matches(paragraph.FullText))
+        var text = element switch
+        {
+            WordParagraph paragraph => paragraph.FullText,
+            WordListItem item => item.FullText,
+            _ => null,
+        };
+        if (text is null)
+            return element;
+
+        foreach (Match match in Token.Matches(text))
         {
             var name = match.Groups["name"].Value;
             if (scope.TryGet(name, out var value))
-                paragraph.ReplaceText(match.Value, Format(value));
+            {
+                var replacement = Format(value);
+                switch (element)
+                {
+                    case WordParagraph paragraph:
+                        paragraph.ReplaceText(match.Value, replacement);
+                        break;
+                    case WordListItem listItem:
+                        listItem.ReplaceText(match.Value, replacement);
+                        break;
+                }
+            }
         }
 
-        return paragraph;
+        return element;
     }
 
     private static string Format(object? value) => value switch

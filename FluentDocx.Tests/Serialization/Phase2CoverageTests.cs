@@ -277,9 +277,11 @@ public class Phase2CoverageTests
     }
 
     [Fact]
-    public void AddImage_WebpFormat_DetectedFromExtension()
+    public void AddImage_WebpFormat_DetectedFromSignature()
     {
-        var data = new byte[] { 0x57, 0x45, 0x42, 0x50, 0x4F, 0x46 };
+        // A real WebP signature: RIFF, a size, then WEBP.
+        var data = new byte[] { 0x52, 0x49, 0x46, 0x46, 0x1A, 0x00, 0x00, 0x00,
+                                0x57, 0x45, 0x42, 0x50 };
 
         var tempPath = Path.GetTempFileName() + ".webp";
         try
@@ -287,13 +289,13 @@ public class Phase2CoverageTests
             File.WriteAllBytes(tempPath, data);
 
             var doc = WordDocument.Create().AddImage(tempPath);
-            Assert.NotEmpty(doc.Elements.OfType<WordImage>().ToList());
+            Assert.Equal("webp", Assert.Single(doc.Elements.OfType<WordImage>()).Format);
         }
         finally { if (File.Exists(tempPath)) File.Delete(tempPath); }
     }
 
     [Fact]
-    public void AddImage_UnknownExtension_DefaultsToPng()
+    public void AddImage_UnknownBytes_ThrowsArgumentException()
     {
         var data = new byte[] { 0x00, 0x01, 0x02, 0x03 };
 
@@ -302,9 +304,9 @@ public class Phase2CoverageTests
         {
             File.WriteAllBytes(tempPath, data);
 
-            var doc = WordDocument.Create().AddImage(tempPath);
-            var img = Assert.Single(doc.Elements.OfType<WordImage>());
-            Assert.Equal("png", img.Format); // Unknown → PNG default.
+            // Bytes that match no signature throw — a guessed PNG would write a
+            // part type the image is not.
+            Assert.Throws<ArgumentException>(() => WordDocument.Create().AddImage(tempPath));
         }
         finally { if (File.Exists(tempPath)) File.Delete(tempPath); }
     }

@@ -3,7 +3,7 @@ namespace FluentDocx.Serialization;
 using FluentDocx.Model;
 
 /// <summary>
-/// Redacts paragraphs where text matches the selector exactly.
+/// Redacts document text where the selector matches exactly.
 /// </summary>
 public sealed class ExactMatchRedactor : IDocxRedactor
 {
@@ -13,12 +13,10 @@ public sealed class ExactMatchRedactor : IDocxRedactor
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(selector);
 
-        foreach (var element in document.Model.Elements)
+        foreach (var target in RedactionScope.Carriers(document))
         {
-            if (element is WordParagraph para && selector(para.Text))
-                para.Text = string.Empty;
-            else if (element is WordListItem item && selector(item.Text))
-                item.Text = string.Empty;
+            if (selector(target.Text))
+                target.Set(string.Empty);
         }
     }
 }

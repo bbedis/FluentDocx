@@ -30,6 +30,12 @@ internal sealed class DocumentModel
     /// <summary>Document metadata — author, title and the rest.</summary>
     public WordProperties Properties { get; } = new();
 
+    /// <summary>
+    /// One line per element or layer the loader could not read and skipped, so a
+    /// best-effort load says what it dropped. Empty on a document created here.
+    /// </summary>
+    public List<string> LoadIssues { get; } = new();
+
     /// <summary>The document-global header content, or <see langword="null"/> if none was set.</summary>
     public WordPageContent? HeaderContent { get; set; }
 

@@ -119,6 +119,24 @@ public class ConversionTests
         Assert.Contains("</html>", html);
     }
 
+    [Fact]
+    public void ToHtml_JavascriptHref_RendersAsPlainText()
+    {
+        var doc = WordDocument.Create();
+        doc.AddHyperlink("click me", "javascript:alert(1)");
+        doc.AddHyperlink("mail", "mailto:someone@example.com");
+        doc.AddHyperlink("relative", "docs/file.html");
+
+        var html = doc.ToHtml();
+
+        // A scheme that runs script never becomes an anchor — the text stays, the link goes.
+        Assert.DoesNotContain("javascript:", html);
+        Assert.Contains("click me", html);
+        Assert.Contains("<a href=\"mailto:someone@example.com\">mail</a>", html);
+        Assert.Contains("<a href=\"docs/file.html\">relative</a>", html);
+        Assert.DoesNotContain("<a href=\"javascript", html);
+    }
+
     #endregion
 
     #region Markdown
@@ -163,6 +181,27 @@ public class ConversionTests
     public void ToMarkdown_EmptyDocument_IsEmpty()
     {
         Assert.Equal(string.Empty, WordDocument.Create().ToMarkdown());
+    }
+
+    [Fact]
+    public void ToMarkdown_SpecialCharacters_AreEscaped()
+    {
+        var doc = WordDocument.Create();
+        doc.AddParagraph("2 * 3 < 4 & 5 > 2 [x] {y} #tag");
+        doc.AddBullet("a|b");
+        doc.AddParagraph(r => r.Bold().Text("a*b"));
+        doc.AddHyperlink("[click](up)", "https://example.com");
+        doc.AddTable(t => t.AddRow("c*d"));
+
+        var md = doc.ToMarkdown();
+
+        // Content that looks like markup renders as content.
+        Assert.Contains(@"2 \* 3 \< 4 & 5 \> 2 \[x\] \{y\} \#tag", md);
+        Assert.Contains(@"- a\|b", md);
+        Assert.Contains(@"**a\*b**", md);
+        // The inner brackets are escaped content; the outer pair is the link's own syntax.
+        Assert.Contains(@"[\[click\](up)](https://example.com)", md);
+        Assert.Contains(@"| c\*d |", md);
     }
 
     #endregion

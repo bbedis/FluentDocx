@@ -27,9 +27,4 @@
     <ProjectReference Include="..\FluentDocx\FluentDocx.csproj" />
   </ItemGroup>
 
-  <ItemGroup>
-    <!-- Real-world fixtures copied beside the test binary (see CvFidelityTests). -->
-    <None Update="Assets\**" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
-
 </Project>

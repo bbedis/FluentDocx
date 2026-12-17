@@ -213,6 +213,13 @@ internal static class HtmlConverter
         public void Visit(WordHyperlink hyperlink, IRenderTarget? target)
         {
             CloseList();
+            if (!ImportMapping.IsSafeScheme(hyperlink.Url))
+            {
+                // javascript: / data: / vbscript: hrefs execute in the browser;
+                // render the text without the anchor instead.
+                sb.AppendLine(Escape(hyperlink.Text));
+                return;
+            }
             sb.Append("<a href=\"").Append(Escape(hyperlink.Url)).Append("\">")
               .Append(Escape(hyperlink.Text)).AppendLine("</a>");
         }

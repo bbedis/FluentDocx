@@ -3,7 +3,7 @@ using FluentDocx.Model;
 namespace FluentDocx.Template;
 
 /// <summary>
-/// Replaces <c>{{key}}</c> tokens in a document's paragraphs.
+/// Replaces <c>{{key}}</c> tokens in a document's paragraphs and list items.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -36,8 +36,15 @@ internal static class TokenReplacer
 
         foreach (var element in document.Elements)
         {
-            if (element is WordParagraph paragraph)
-                paragraph.ReplaceText(token, value);
+            switch (element)
+            {
+                case WordParagraph paragraph:
+                    paragraph.ReplaceText(token, value);
+                    break;
+                case WordListItem item:
+                    item.ReplaceText(token, value);
+                    break;
+            }
         }
     }
 }

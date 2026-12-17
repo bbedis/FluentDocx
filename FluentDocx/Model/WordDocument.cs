@@ -35,6 +35,14 @@ public sealed class WordDocument : IDisposable
     /// <summary>The elements in document order.</summary>
     public IReadOnlyList<WordElement> Elements => _model.Elements;
 
+    /// <summary>
+    /// What <see cref="Load(string)"/> had to skip: one line per element or layer the
+    /// loader could not read (a corrupt properties block, an unreadable style chain, a
+    /// failing element). A best-effort load stays best-effort, but it no longer hides
+    /// what it dropped. Empty on a document created here.
+    /// </summary>
+    public IReadOnlyList<string> LoadIssues => _model.LoadIssues;
+
     #region Page orientation
 
     /// <summary>
@@ -214,6 +222,16 @@ public sealed class WordDocument : IDisposable
     {
         ArgumentNullException.ThrowIfNull(path);
         ArgumentNullException.ThrowIfNull(options);
+
+        // Markup imports rather than being handed to the DOCX loader, which is not an
+        // HTML reader and would fail on bytes it cannot read as a package (FR-25).
+        if (ImportMapping.IsMarkupPath(path) || ImportMapping.IsMarkdownPath(path))
+        {
+            var markup = new WordDocument(options);
+            ImportMarkupText(markup, path, File.ReadAllText(path));
+            return markup;
+        }
+
         using var stream = File.OpenRead(path);
         return LoadInternal(options.DocxLoader(), stream, options);
     }
@@ -243,8 +261,34 @@ public sealed class WordDocument : IDisposable
         string path, CancellationToken ct = default, EngineOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(path);
+        if (ImportMapping.IsMarkupPath(path) || ImportMapping.IsMarkdownPath(path))
+        {
+            var markup = new WordDocument(options ?? EngineOptions.Default);
+            ImportMarkupText(markup, path, await File.ReadAllTextAsync(path, ct));
+            return markup;
+        }
+
         var bytes = await File.ReadAllBytesAsync(path, ct);
         return Load(new MemoryStream(bytes), options ?? EngineOptions.Default);
+    }
+
+    /// <summary>
+    /// Reads the text a markup path holds into <paramref name="target"/>, choosing the
+    /// importer by extension. A path and a markup string are both a <see cref="string"/>, so
+    /// the extension is the only thing that tells the two formats apart — and
+    /// <see cref="Load(Stream)"/> has none, which is why it stays .docx-only.
+    /// </summary>
+    private static void ImportMarkupText(WordDocument target, string path, string text)
+    {
+        var folder = Path.GetDirectoryName(Path.GetFullPath(path));
+        if (ImportMapping.IsMarkdownPath(path))
+        {
+            MarkdownImporter.Import(target, text, folder);
+        }
+        else
+        {
+            HtmlImporter.Import(target, text, folder);
+        }
     }
 
     private static WordDocument LoadInternal(IDocxLoader loader, Stream source, EngineOptions options)
@@ -338,6 +382,111 @@ public sealed class WordDocument : IDisposable
     {
         var doc = new WordDocument(options);
         importer.Import(doc, source);
+        return doc;
+    }
+
+    #endregion
+
+    #region Load HTML (FR-25)
+
+    /// <summary>
+    /// Imports an HTML file into a new <see cref="WordDocument"/>. The format is stated by
+    /// the method's name, not read off the extension — <c>LoadHtml</c> reads the file as
+    /// HTML whatever it is called.
+    /// </summary>
+    /// <param name="path">Path to the HTML file.</param>
+    /// <remarks>
+    /// A relative <c>src</c> resolves against this file's folder; nothing outside it is
+    /// read, and no URL is fetched (FR-25 §6).
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="path"/> is <see langword="null"/>.</exception>
+    public static WordDocument LoadHtml(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        var doc = new WordDocument(EngineOptions.Default);
+        HtmlImporter.Import(doc, File.ReadAllText(path), Path.GetDirectoryName(Path.GetFullPath(path)));
+        return doc;
+    }
+
+    /// <summary>
+    /// Imports HTML from <paramref name="source"/>. The stream is read with a BOM honoured
+    /// and UTF-8 the fallback, and is left open.
+    /// </summary>
+    /// <param name="source">The stream carrying the HTML.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="source"/> is <see langword="null"/>.</exception>
+    public static WordDocument LoadHtml(Stream source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var doc = new WordDocument(EngineOptions.Default);
+        HtmlImporter.Import(doc, source);
+        return doc;
+    }
+
+    /// <summary>
+    /// Imports HTML the caller already holds. <see cref="Load(string)"/> routes a
+    /// <c>.html</c>/<c>.htm</c> path here; this is the overload for markup with no file
+    /// behind it — a path and a markup string are both a <see cref="string"/>, and telling
+    /// them apart by sniffing the content would be a silent fallback.
+    /// </summary>
+    /// <param name="html">The markup. Malformed markup imports best-effort.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="html"/> is <see langword="null"/>.</exception>
+    public static WordDocument FromHtml(string html)
+    {
+        ArgumentNullException.ThrowIfNull(html);
+        var doc = new WordDocument(EngineOptions.Default);
+        HtmlImporter.Import(doc, html);
+        return doc;
+    }
+
+    #endregion
+
+    #region Load Markdown (FR-25)
+
+    /// <summary>
+    /// Imports a Markdown file into a new <see cref="WordDocument"/>. The format is stated by
+    /// the method's name, not read off the extension — <c>LoadMarkdown</c> reads the file as
+    /// Markdown whatever it is called.
+    /// </summary>
+    /// <param name="path">Path to the Markdown file.</param>
+    /// <remarks>
+    /// A relative image destination resolves against this file's folder; nothing outside it
+    /// is read, and no URL is fetched (FR-25 §6).
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="path"/> is <see langword="null"/>.</exception>
+    public static WordDocument LoadMarkdown(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        var doc = new WordDocument(EngineOptions.Default);
+        MarkdownImporter.Import(doc, File.ReadAllText(path), Path.GetDirectoryName(Path.GetFullPath(path)));
+        return doc;
+    }
+
+    /// <summary>
+    /// Imports Markdown from <paramref name="source"/>. The stream is read with a BOM honoured
+    /// and UTF-8 the fallback, and is left open.
+    /// </summary>
+    /// <param name="source">The stream carrying the markup.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="source"/> is <see langword="null"/>.</exception>
+    public static WordDocument LoadMarkdown(Stream source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var doc = new WordDocument(EngineOptions.Default);
+        MarkdownImporter.Import(doc, source);
+        return doc;
+    }
+
+    /// <summary>
+    /// Imports Markdown the caller already holds. <see cref="Load(string)"/> routes a
+    /// <c>.md</c>/<c>.markdown</c> path here; this is the overload for markup with no file
+    /// behind it.
+    /// </summary>
+    /// <param name="markdown">The markup.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="markdown"/> is <see langword="null"/>.</exception>
+    public static WordDocument FromMarkdown(string markdown)
+    {
+        ArgumentNullException.ThrowIfNull(markdown);
+        var doc = new WordDocument(EngineOptions.Default);
+        MarkdownImporter.Import(doc, markdown);
         return doc;
     }
 
@@ -610,16 +759,9 @@ public sealed class WordDocument : IDisposable
     {
         ArgumentNullException.ThrowIfNull(path);
         var data = File.ReadAllBytes(path);
-        var format = Path.GetExtension(path).TrimStart('.').ToLowerInvariant() switch
-        {
-            "png"  => "png",
-            "jpg" or "jpeg" => "jpeg",
-            "gif"  => "gif",
-            "bmp"  => "bmp",
-            "webp" => "webp",
-            _      => "png", // default to PNG for unknown formats
-        };
-        return AddImage(data, format, widthPt);
+        // The format comes off the bytes' signature, not the extension — an
+        // unrecognised file throws instead of being written as a broken PNG.
+        return AddImage(data, WordImage.InferFormat(data), widthPt);
     }
 
     #endregion

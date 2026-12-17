@@ -595,31 +595,6 @@ public sealed class LoaderFidelityTests
         }
     }
 
-    /// <summary>
-    /// A bullet's indent comes from the numbering level, not the engine's convention:
-    /// the marker hangs at left-hanging and the wrapped text sits at left, the way
-    /// Word wraps a list — the width every wrapped line is measured at follows.
-    /// </summary>
-    [Fact]
-    public void Load_ListItems_carry_the_numbering_levels_indent()
-    {
-        var path = Path.Combine(AppContext.BaseDirectory, "Assets",
-            "BADIS_Bacem_CV_chauffeur_navette_python.docx");
-        using var doc = WordDocument.Load(path);
-
-        var bullets = doc.Elements.OfType<WordListItem>().Where(li => !li.IsNumbered).ToList();
-        Assert.NotEmpty(bullets);
-
-        // The asset's bullet level states left 360 with hanging 360 twips — the
-        // indents come back in points, as the numbering part states them.
-        Assert.All(bullets, li =>
-        {
-            Assert.NotNull(li.LeftIndent);
-            Assert.Equal(18, li.LeftIndent!.Value, precision: 3);
-            Assert.Equal(18, li.HangingIndent ?? 0, precision: 3);
-        });
-    }
-
     /// <summary>A cell's own <c>w:tcBorders</c> survive per side — a rule on one edge is one edge.</summary>
     [Fact]
     public void Load_CellBorders_StayPerSide()

@@ -30,6 +30,9 @@ public class PublicBoundaryTests
         "DocumentFormat.OpenXml",
         "PdfPig",
         "SkiaSharp",
+        // FR-25: the HTML parser stops at Operations/HtmlImporter, so no AngleSharp type
+        // may reach a public signature either.
+        "AngleSharp",
     ];
 
     private static Assembly Library => typeof(WordDocument).Assembly;
