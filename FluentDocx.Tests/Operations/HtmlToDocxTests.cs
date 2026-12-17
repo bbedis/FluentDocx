@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using FluentDocx.Model;
 
 namespace FluentDocx.Tests.Operations;
@@ -366,13 +367,23 @@ public class HtmlToDocxTests
         var nested = Assert.Single(cell.Elements.OfType<WordTable>());
         Assert.Equal("inner", nested.Rows[0].Cells[0].Text);
 
-        // It also writes: a cell holding nested elements is the serializer's own shape.
+        // It also writes, and the written file is what is checked: a cell holding nested
+        // elements is the serializer's own shape, so the package carries both tables.
         // shortcut: the loader flattens a nested table into the cell's text on the way
         // back, so this is a write, not a round trip — the loader never filled Elements.
         var path = Path.Combine(Path.GetTempPath(), $"fluentdocx-nested-{Guid.NewGuid():N}.docx");
         try
         {
             doc.SaveAs(path);
+
+            using var package = System.IO.Compression.ZipFile.OpenRead(path);
+            var entry = Assert.Single(package.Entries, e => e.FullName == "word/document.xml");
+            using var reader = new StreamReader(entry.Open());
+            var xml = reader.ReadToEnd();
+
+            // Two tables — the outer one and the one inside its cell — and the inner word.
+            Assert.Equal(2, Regex.Matches(xml, "<w:tbl[ >]").Count);
+            Assert.Contains("inner", xml, StringComparison.Ordinal);
         }
         finally
         {

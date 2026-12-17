@@ -145,7 +145,7 @@ internal static class MarkdownImporter
 
             // Text and runs both, the way the DOCX loader builds one: Text is what the
             // outbound converters state, the runs are what carries its formatting.
-            var collected = CollectRuns(scope, InlineOf(item));
+            var collected = CollectItem(scope, item);
             var entry = new WordListItem(
                 string.Concat(collected.Runs.Select(run => run.Text)), list.IsOrdered)
             {
@@ -171,11 +171,12 @@ internal static class MarkdownImporter
     {
         var word = new WordTable();
         var repeatHeader = false;
+        var images = new List<string>();
 
         foreach (var row in table.OfType<TableRow>())
         {
             repeatHeader |= row.IsHeader;
-            word.AddRow(BuildRow(scope, row));
+            word.AddRow(BuildRow(scope, row, images));
         }
 
         if (repeatHeader)
@@ -184,17 +185,22 @@ internal static class MarkdownImporter
         }
 
         scope.Target.AddElement(word);
+
+        // shortcut: a cell's picture cannot be written inside the cell — ToCellImage writes a
+        // "[Image]" placeholder — so the cell's pictures follow the table they came from.
+        AppendImages(scope, images);
     }
 
-    private static WordRow BuildRow(Scope scope, TableRow row)
+    private static WordRow BuildRow(Scope scope, TableRow row, List<string> images)
     {
         var word = new WordRow();
         var isHeader = row.IsHeader;
 
         foreach (var cell in row.OfType<TableCell>())
         {
-            // A cell states its text, not its runs: the model's cell carries one string,
-            // and that is what the outbound converters write back.
+            // The cell states its runs, not one string: a link's target and a span's weight
+            // live on the run, and a cell whose elements are populated is what the serializer
+            // writes. Text stays too, for a caller reading the cell without its elements.
             var collected = CollectRuns(scope, InlineOf(cell));
             var text = string.Concat(collected.Runs.Select(run => run.Text));
 
@@ -202,9 +208,22 @@ internal static class MarkdownImporter
             {
                 entry.Text = text;
                 entry.Bold = isHeader;
+
+                if (collected.Runs.TrueForAll(run => string.IsNullOrWhiteSpace(run.Text)))
+                {
+                    return;
+                }
+
+                var paragraph = new WordParagraph { Bold = isHeader };
+                foreach (var run in collected.Runs)
+                {
+                    paragraph.AddRun(run);
+                }
+
+                entry.Elements.Add(paragraph);
             });
 
-            AppendImages(scope, collected.Images);
+            images.AddRange(collected.Images);
         }
 
         return word;
@@ -229,8 +248,60 @@ internal static class MarkdownImporter
     private readonly record struct Collected(List<WordRun> Runs, List<string> Images);
 
     /// <summary>
+    /// A list item's whole content. A loose item holds more than one block, and one list item
+    /// is one paragraph in the model — so the break between them is a line break, which is
+    /// what a hard break in a line becomes on the way out.
+    /// </summary>
+    private static Collected CollectItem(Scope scope, ListItemBlock item)
+    {
+        var runs = new InlineBuffer();
+        var images = new List<string>();
+
+        foreach (var block in item)
+        {
+            // A nested list is walked one level deeper by AppendList. Reading its words as
+            // this item's would state them twice, and an item that holds nothing but a nested
+            // list states nothing of its own.
+            if (block is ListBlock)
+            {
+                continue;
+            }
+
+            if (block is not (LeafBlock or CodeBlock))
+            {
+                Record(scope, $"markdown/list: a {block.GetType().Name} inside a list item is not mapped, dropped");
+                continue;
+            }
+
+            if (runs.Runs.Count > 0)
+            {
+                runs.Add("\n", default);
+            }
+
+            // A code block first: it is a leaf block too, and its content is its raw lines
+            // rather than an inline.
+            switch (block)
+            {
+                case CodeBlock code:
+                    foreach (var run in CodeRuns(code.Lines.ToSlice().ToString()))
+                    {
+                        runs.Add(run.Text, new RunState { FontName = MonospaceFamily });
+                    }
+
+                    break;
+
+                case LeafBlock leaf:
+                    CollectInline(scope, runs, images, leaf.Inline);
+                    break;
+            }
+        }
+
+        return new Collected(runs.Runs, images);
+    }
+
+    /// <summary>
     /// The inline content a block holds. A leaf block states it directly; a container — a
-    /// list item, a table cell — holds it in the leaf blocks below.
+    /// table cell — holds it in the leaf blocks below.
     /// </summary>
     private static ContainerInline? InlineOf(Block block)
     {
@@ -263,12 +334,16 @@ internal static class MarkdownImporter
     {
         var runs = new InlineBuffer();
         var images = new List<string>();
+        CollectInline(scope, runs, images, inline);
+        return new Collected(runs.Runs, images);
+    }
+
+    private static void CollectInline(Scope scope, InlineBuffer runs, List<string> images, ContainerInline? inline)
+    {
         for (var node = inline?.FirstChild; node is not null; node = node.NextSibling)
         {
             AppendInline(scope, runs, images, node, default);
         }
-
-        return new Collected(runs.Runs, images);
     }
 
     private static void AppendInline(Scope scope, InlineBuffer runs, List<string> images, Inline node, RunState state)
